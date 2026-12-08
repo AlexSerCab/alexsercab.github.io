@@ -212,7 +212,7 @@ footer{color:var(--muted);font-size:12.5px;line-height:1.6;margin-top:18px;text-
     <div class="step"><b>1</b><h3>Ábrelo en el Quest</h3><p>Abre esta página en el Quest Browser de tu 3S <strong>desde su enlace https://</strong>. No la abras desde el HTML descargado en Descargas: como archivo local (content://) el visor bloquea AR/VR, micrófono y permisos.</p></div>
     <div class="step"><b>2</b><h3>Activa manos</h3><p>En el visor: Ajustes → Movimiento → Seguimiento de manos activado. Quítate los controles.</p></div>
     <div class="step"><b>3</b><h3>Entra en AR</h3><p>Toca “Entrar en AR” arriba y acepta el permiso. El panel aparece frente a ti, a la altura de tus ojos. Si queda fuera de lugar, di “centra el panel”.</p></div>
-    <div class="step"><b>4</b><h3>Pellizca para elegir</h3><p>Dentro de AR manda el pellizco: apunta a una tarjeta y junta pulgar e índice para activarla. La voz solo funciona fuera de AR, en esta página — dentro de la sesión el navegador no escucha el micrófono.</p></div>
+    <div class="step"><b>4</b><h3>Pellizca para elegir</h3><p>Dentro de AR manda el pellizco: apunta a una tarjeta y junta pulgar e índice para activarla. El resultado se ve en el propio panel 3D: cada tarjeta muestra lo que hizo (qué aparato se encendió o apagó, qué música se buscó, qué app se abrió) y la línea inferior del panel dice siempre la última acción. La voz solo funciona fuera de AR, en esta página — dentro de la sesión el navegador no escucha el micrófono.</p></div>
   </div>
 
   <div class="note"><strong>Lo que el Quest sí y no permite (para que no te frustres):</strong> Meta no deja que una app web vea el video crudo de las cámaras ni controle apps nativas del sistema — por eso este agente trabaja con passthrough, manos, voz y versiones web de los servicios. Es el máximo aprovechable hoy sin una app nativa en Unity, que sería el paso 2 si este prototipo te convence.</div>
@@ -238,12 +238,19 @@ function renderDevices(){
   Object.keys(state.devices).forEach(function(k){ var d=state.devices[k]; var div=document.createElement('div'); div.className='device'+(d.on?' on':''); div.innerHTML='<div class="icon">'+d.icon+'</div><strong>'+d.label+'</strong><span>'+d.detail+' · '+(d.on?'Encendido':'Apagado')+'</span><button class="switch">'+(d.on?'Apagar':'Encender')+'</button>'; div.querySelector('button').addEventListener('click',function(){ toggleDevice(k, !d.on, true); }); box.appendChild(div); });
 }
 var webhookUrl='';
-function toggleDevice(key,on,announce){ state.devices[key].on=on; if(key==='porton'){ state.devices[key].detail=on?'Abierto':'Cerrado'; } renderDevices(); highlightCard(key==='porton'?2:0); var base=state.devices[key].label+(on?' encendido':' apagado'); if(key==='porton') base=on?'Portón abierto':'Portón cerrado';
+function toggleDevice(key,on,announce){ state.devices[key].on=on; if(key==='porton'){ state.devices[key].detail=on?'Abierto':'Cerrado'; } renderDevices(); highlightCard(key==='porton'?2:0);
+ // Visible result ON the 3D panel: the Casa card changes colour with the new
+ // state and its label + the status strip say exactly what changed — inside
+ // XR this is the only feedback the user can actually see.
+ if(cards[0]){ cards[0].material.emissive.setHex(on?0x2ee6a8:0xff4455); }
+ var stateWord = key==='porton' ? (on?'ABIERTO':'CERRADO') : (key==='fan'||key==='clima') ? (on?'ENCENDIDO':'APAGADO') : (on?'ENCENDIDA':'APAGADA');
+ drawCardLabel(0,'CASA',state.devices[key].label,stateWord,on?'#2ee6a8':'#ff6b7a');
+ drawStatusBoard('Última acción: '+state.devices[key].label+' → '+stateWord+(webhookUrl?'':' (simulación)'),on?'#2ee6a8':'#ff6b7a'); var base=state.devices[key].label+(on?' encendido':' apagado'); if(key==='porton') base=on?'Portón abierto':'Portón cerrado';
  if(webhookUrl){ fetch(webhookUrl,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({device:key,label:state.devices[key].label,on:on})}).then(function(r){ log('Webhook '+(r.ok?'OK':'error '+r.status)+': '+base); if(announce) say(r.ok?base+'. Confirmado por tu webhook.':base+' — el webhook respondió con error.'); }).catch(function(e){ log('Webhook falló: '+e.message); if(announce) say('No pude contactar tu webhook para: '+base); }); log('Enviando a webhook: '+base); if(announce) say('Enviando orden a tu casa: '+base); }
  else { log('SIMULACIÓN '+(on?'ON ':'OFF ')+state.devices[key].label); if(announce) say('Simulación: '+base+'. Conecta tu webhook de Home Assistant o n8n para que pase de verdad en tu casa.'); } }
 
 // ---------- Three.js scene ----------
-var scene,camera,renderer,panelGroup,anchorGroup,cards=[],discMesh,rayPulse,xrPlaced=false;
+var scene,camera,renderer,panelGroup,anchorGroup,cards=[],discMesh,rayPulse,xrPlaced=false,cardLabels=[],statusBoard=null,_fv=null,_pw=null;
 function initThree(){
   var canvas=document.getElementById('xr-canvas');
   renderer=new THREE.WebGLRenderer({canvas:canvas,antialias:true,alpha:true}); renderer.setClearColor(0x000000,0);
@@ -266,20 +273,30 @@ function initThree(){
   anchorGroup=new THREE.Group(); scene.add(anchorGroup);
   panelGroup=new THREE.Group(); panelGroup.position.set(0,1.25,0); anchorGroup.add(panelGroup);
   var panelMat=new THREE.MeshPhysicalMaterial({color:0x12294d,roughness:0.25,metalness:0.1,transparent:true,opacity:0.96});
-  var main=new THREE.Mesh(new THREE.RoundedBoxGeometry(2.4,1.35,0.08,4,0.06), panelMat); panelGroup.add(main);
-  var header=new THREE.Mesh(new THREE.RoundedBoxGeometry(2.4,0.28,0.09,2,0.04), new THREE.MeshStandardMaterial({color:0x2f7bff,emissive:0x1144aa,emissiveIntensity:0.6,roughness:0.4})); header.position.y=0.54; panelGroup.add(header);
+  var main=new THREE.Mesh(new THREE.RoundedBoxGeometry(2.4,1.7,0.08,4,0.06), panelMat); panelGroup.add(main);
+  var header=new THREE.Mesh(new THREE.RoundedBoxGeometry(2.4,0.28,0.09,2,0.04), new THREE.MeshStandardMaterial({color:0x2f7bff,emissive:0x1144aa,emissiveIntensity:0.6,roughness:0.4})); header.position.y=0.70; panelGroup.add(header);
   // three cards
   var cols=[0x22c8f5,0x2ee6a8,0xffb84d];
-  for(var i=0;i<3;i++){ var c=new THREE.Mesh(new THREE.RoundedBoxGeometry(0.68,0.72,0.1,3,0.05), new THREE.MeshStandardMaterial({color:0x1b365f,roughness:0.35,emissive:cols[i],emissiveIntensity:0.18})); c.position.set(-0.78+i*0.78, -0.08, 0.06); panelGroup.add(c); cards.push(c);
-    var top=new THREE.Mesh(new THREE.BoxGeometry(0.68,0.1,0.11), new THREE.MeshStandardMaterial({color:cols[i],emissive:cols[i],emissiveIntensity:0.9})); top.position.set(-0.78+i*0.78, 0.28, 0.06); panelGroup.add(top); }
+  for(var i=0;i<3;i++){ var c=new THREE.Mesh(new THREE.RoundedBoxGeometry(0.68,0.72,0.1,3,0.05), new THREE.MeshStandardMaterial({color:0x1b365f,roughness:0.35,emissive:cols[i],emissiveIntensity:0.18})); c.position.set(-0.78+i*0.78, 0.16, 0.06); panelGroup.add(c); cards.push(c);
+    var top=new THREE.Mesh(new THREE.BoxGeometry(0.68,0.1,0.11), new THREE.MeshStandardMaterial({color:cols[i],emissive:cols[i],emissiveIntensity:0.9})); top.position.set(-0.78+i*0.78, 0.52, 0.06); panelGroup.add(top); }
   // disc
-  discMesh=new THREE.Mesh(new THREE.CylinderGeometry(0.22,0.22,0.03,32), new THREE.MeshStandardMaterial({color:0x111111,roughness:0.3})); discMesh.rotation.x=Math.PI/2; discMesh.position.set(0,-0.08,0.14); panelGroup.add(discMesh);
-  var center=new THREE.Mesh(new THREE.CylinderGeometry(0.07,0.07,0.04,24), new THREE.MeshStandardMaterial({color:0xe63950,emissive:0x881122,emissiveIntensity:0.6})); center.rotation.x=Math.PI/2; center.position.copy(discMesh.position); panelGroup.add(center);
+  discMesh=new THREE.Mesh(new THREE.CylinderGeometry(0.13,0.13,0.03,32), new THREE.MeshStandardMaterial({color:0x111111,roughness:0.3})); discMesh.rotation.x=Math.PI/2; discMesh.position.set(0,0.33,0.145); panelGroup.add(discMesh);
+  var center=new THREE.Mesh(new THREE.CylinderGeometry(0.045,0.045,0.04,24), new THREE.MeshStandardMaterial({color:0xe63950,emissive:0x881122,emissiveIntensity:0.6})); center.rotation.x=Math.PI/2; center.position.copy(discMesh.position); panelGroup.add(center);
+  // Dynamic text ON the 3D panel (canvas textures). Inside XR the DOM log is
+  // invisible and voice feedback is unreliable, so the panel itself is the
+  // feedback surface: each card gets a label showing what its last pinch did,
+  // and a permanent status strip along the bottom shows the last action.
+  for(var li=0;li<3;li++){ var lab=makePanelLabel(0.62,0.34,512,280); lab.mesh.position.set(-0.78+li*0.78, 0.0, 0.125); panelGroup.add(lab.mesh); cardLabels.push(lab); }
+  statusBoard=makePanelLabel(2.24,0.34,1400,220); statusBoard.mesh.position.set(0,-0.55,0.07); panelGroup.add(statusBoard.mesh);
+  drawCardLabel(0,'CASA','Pellizca para','alternar un aparato','#22c8f5');
+  drawCardLabel(1,'MÚSICA','Pellizca para','buscar en YouTube Music','#2ee6a8');
+  drawCardLabel(2,'APPS','Pellizca para','abrir una app web','#ffb84d');
+  drawStatusBoard('Última acción: ninguna todavía — pellizca una tarjeta','#22c8f5');
   // house miniature left, orb right
   var house=new THREE.Group(); var base=new THREE.Mesh(new THREE.BoxGeometry(0.34,0.24,0.3), new THREE.MeshStandardMaterial({color:0xe8eef7,roughness:0.6})); base.position.y=0.12; house.add(base); var roof=new THREE.Mesh(new THREE.ConeGeometry(0.3,0.18,4), new THREE.MeshStandardMaterial({color:0xe63950,roughness:0.5})); roof.position.y=0.33; roof.rotation.y=Math.PI/4; house.add(roof); house.position.set(-1.65,-0.55,0.2); panelGroup.add(house);
   rayPulse=new THREE.Mesh(new THREE.SphereGeometry(0.05,16,16), new THREE.MeshBasicMaterial({color:0x22c8f5,transparent:true,opacity:0})); rayPulse.position.set(0,0,0.4); panelGroup.add(rayPulse);
   resize(); window.addEventListener('resize',resize);
-  renderer.xr.addEventListener('sessionstart',function(){ xrPlaced=false; });
+  renderer.xr.addEventListener('sessionstart',function(){ xrPlaced=false; try{ var rs=renderer.xr.getReferenceSpace(); if(rs&&rs.addEventListener) rs.addEventListener('reset',function(){ xrPlaced=false; }); }catch(e){} });
   renderer.xr.addEventListener('sessionend',function(){ xrPlaced=false; if(anchorGroup){ anchorGroup.position.set(0,0,0); anchorGroup.rotation.set(0,0,0); } });
   var t0=performance.now();
   renderer.setAnimationLoop(function(time,xrFrame){ try{ var t=(performance.now()-t0)/1000; var presenting=renderer.xr.isPresenting;
@@ -289,7 +306,22 @@ function initThree(){
       floor.visible=false; grid.visible=false;
       // Anchor the panel to the viewer's real head pose on the first frame
       // that reports one, instead of leaving it at fixed world coordinates.
-      if(!xrPlaced && xrFrame){ var refSpace=renderer.xr.getReferenceSpace(); if(refSpace){ var viewerPose=xrFrame.getViewerPose(refSpace); if(viewerPose){ placeAnchorFromPose(viewerPose.transform); xrPlaced=true; log('Panel anclado frente al visor, a la altura de los ojos'); } } }
+      if(xrFrame){ var refSpace=renderer.xr.getReferenceSpace(); if(refSpace){ var viewerPose=xrFrame.getViewerPose(refSpace); if(viewerPose){ var tr=viewerPose.transform;
+        if(!xrPlaced){ placeAnchorFromPose(tr); xrPlaced=true; log('Panel anclado frente al visor, a la altura de los ojos'); }
+        else { // Watchdog: a one-shot anchor can still land wrong — the first
+          // frame's pose may be pre-tracking, and a Guardian recenter or a
+          // tracking reset moves the space afterwards. Every frame, check the
+          // panel against the CURRENT head pose: if it sits above the head,
+          // far below, too far away, or behind the viewer, re-anchor it.
+          if(!_fv){ _fv=new THREE.Vector3(); _pw=new THREE.Vector3(); }
+          panelGroup.getWorldPosition(_pw);
+          var hp=tr.position, pdx=_pw.x-hp.x, pdy=_pw.y-hp.y, pdz=_pw.z-hp.z;
+          var distH=Math.sqrt(pdx*pdx+pdz*pdz);
+          _fv.set(0,0,-1).applyQuaternion(new THREE.Quaternion(tr.orientation.x,tr.orientation.y,tr.orientation.z,tr.orientation.w)); _fv.y=0;
+          var facing=distH>0.001 ? (pdx*_fv.x+pdz*_fv.z)/distH : 1;
+          if(pdy>0.45||pdy<-1.0||distH>3.2||facing<-0.15){ placeAnchorFromPose(tr); log('Panel re-anclado frente a ti (estaba fuera de lugar)'); }
+        }
+      } } }
     } else { if(!scene.background){ scene.background=new THREE.Color(0x071426); } floor.visible=true; grid.visible=true; }
     handleXRInput(xrFrame); if(!presenting){ panelGroup.position.y=1.25+Math.sin(t*0.9)*0.04; } discMesh.rotation.z+= state.playing?0.08:0.005; if(rayPulse.material.opacity>0) rayPulse.material.opacity-=0.02; renderer.render(scene,camera);}catch(e){} });
 }
@@ -300,6 +332,12 @@ function resize(){ var w=document.getElementById('xr-canvas-wrap'); if(!w||!rend
 // Instead, derive the anchor from the viewer's actual pose: 1.7 m straight
 // ahead (horizontal gaze direction) with the panel centre just below eye
 // level (anchor y = head y − 1.32, panel local y = +1.25 → ≈ eye height −0.07).
+// ---------- Text surfaces on the 3D panel ----------
+function makePanelLabel(w,h,cw,ch){ var cv=document.createElement('canvas'); cv.width=cw; cv.height=ch; var tex=new THREE.CanvasTexture(cv); if('colorSpace' in tex && THREE.SRGBColorSpace) tex.colorSpace=THREE.SRGBColorSpace; var mesh=new THREE.Mesh(new THREE.PlaneGeometry(w,h), new THREE.MeshBasicMaterial({map:tex,transparent:true})); return {mesh:mesh,canvas:cv,ctx:cv.getContext('2d'),tex:tex}; }
+function roundRectPath(g,x,y,w,h,r){ g.beginPath(); g.moveTo(x+r,y); g.arcTo(x+w,y,x+w,y+h,r); g.arcTo(x+w,y+h,x,y+h,r); g.arcTo(x,y+h,x,y,r); g.arcTo(x,y,x+w,y,r); g.closePath(); }
+function fitFont(g,text,maxW,px,weight){ var s=px; g.font=weight+' '+s+'px system-ui, sans-serif'; while(g.measureText(text).width>maxW && s>18){ s-=4; g.font=weight+' '+s+'px system-ui, sans-serif'; } }
+function drawCardLabel(i,title,line1,line2,color){ var L=cardLabels[i]; if(!L) return; var g=L.ctx,W=L.canvas.width,H=L.canvas.height; g.clearRect(0,0,W,H); roundRectPath(g,4,4,W-8,H-8,36); g.fillStyle='rgba(5,15,30,0.94)'; g.fill(); g.lineWidth=5; g.strokeStyle=color; g.stroke(); g.textAlign='center'; g.fillStyle=color; fitFont(g,title,W-60,42,'700'); g.fillText(title,W/2,64); g.fillStyle='#ffffff'; fitFont(g,line1,W-40,60,'800'); g.fillText(line1,W/2,152); g.fillStyle=color; fitFont(g,line2,W-40,54,'800'); g.fillText(line2,W/2,228); L.tex.needsUpdate=true; }
+function drawStatusBoard(text,color){ var L=statusBoard; if(!L) return; var g=L.ctx,W=L.canvas.width,H=L.canvas.height; g.clearRect(0,0,W,H); roundRectPath(g,4,4,W-8,H-8,40); g.fillStyle='rgba(5,15,30,0.95)'; g.fill(); g.lineWidth=5; g.strokeStyle=color; g.stroke(); g.fillStyle=color; g.fillRect(38,38,14,H-76); g.textAlign='left'; g.fillStyle='#ffffff'; fitFont(g,text,W-140,60,'700'); g.fillText(text,80,H/2+21); L.tex.needsUpdate=true; }
 function placeAnchorFromPose(transform){
   if(!anchorGroup||!transform) return;
   var p=transform.position, o=transform.orientation;
@@ -310,7 +348,7 @@ function placeAnchorFromPose(transform){
   anchorGroup.lookAt(p.x, anchorGroup.position.y, p.z);
 }
 function recenterPanel(){ xrPlaced=false; }
-function highlightCard(i){ cards.forEach(function(c,idx){ c.material.emissiveIntensity = idx===i?0.85:0.18; }); rayPulse.material.opacity=0.95; rayPulse.position.x=-0.78+i*0.78; rayPulse.position.y=-0.08; }
+function highlightCard(i){ cards.forEach(function(c,idx){ c.material.emissiveIntensity = idx===i?0.85:0.18; }); rayPulse.material.opacity=0.95; rayPulse.position.x=-0.78+i*0.78; rayPulse.position.y=0.16; }
 function setPose(pose){ state.pose=pose; document.querySelectorAll('[data-pose]').forEach(function(b){b.classList.toggle('active',b.dataset.pose===pose)});
   if(pose==='frente'){ panelGroup.rotation.y=0; panelGroup.position.z=0; panelGroup.position.x=0; }
   if(pose==='lado'){ panelGroup.rotation.y=0.85; panelGroup.position.z=-0.2; }
@@ -367,14 +405,14 @@ function openExternal(url){ // window.open is blocked/ignored inside an immersiv
    log('Saliendo de XR para abrir: '+url); setTimeout(function(){ window.open(url,'_blank'); },450);
  } else { window.open(url,'_blank'); }
 }
-function openApp(a){ highlightCard(2); say('Abriendo '+a[2]+' en el navegador.'); log('Abrir '+a[2]); openExternal(a[1]); }
+function openApp(a){ highlightCard(2); drawCardLabel(2,'APPS','Abriendo:',a[2],'#ffb84d'); drawStatusBoard('Última acción: abrir '+a[2]+' en el navegador','#ffb84d'); say('Abriendo '+a[2]+' en el navegador.'); log('Abrir '+a[2]); openExternal(a[1]); }
 function activateCard(idx,via){ highlightCard(idx); log('Tarjeta '+idx+' activada vía '+via);
  if(idx===0){ var keys=Object.keys(state.devices); var k=keys[casaCycle%keys.length]; casaCycle++; toggleDevice(k, !state.devices[k].on, true); }
  if(idx===1){ playMusic(state.now||'Daft Punk'); }
  if(idx===2){ var a=WEB_APPS[appCycle%WEB_APPS.length]; appCycle++; openApp(a); }
 }
 // ---------- Music ----------
-function playMusic(q){ state.now=q; state.playing=true; document.getElementById('disc').classList.add('playing'); document.getElementById('nowTitle').textContent='Búsqueda: '+q; document.getElementById('nowSub').textContent='Abierta en music.youtube.com — reproduce ahí'; highlightCard(1); log('Buscar en YouTube Music: '+q); say('Buscando '+q+' en YouTube Music. Se abre en una pestaña del navegador del Quest, sin instalar nada, y ahí le das play.'); openExternal('https://music.youtube.com/search?q='+encodeURIComponent(q)); }
+function playMusic(q){ state.now=q; state.playing=true; document.getElementById('disc').classList.add('playing'); document.getElementById('nowTitle').textContent='Búsqueda: '+q; document.getElementById('nowSub').textContent='Abierta en music.youtube.com — reproduce ahí'; highlightCard(1); drawCardLabel(1,'MÚSICA','Buscando:',q,'#e879f9'); drawStatusBoard('Última acción: Música — «'+q+'» en YouTube Music (se abre en el navegador)','#e879f9'); log('Buscar en YouTube Music: '+q); say('Buscando '+q+' en YouTube Music. Se abre en una pestaña del navegador del Quest, sin instalar nada, y ahí le das play.'); openExternal('https://music.youtube.com/search?q='+encodeURIComponent(q)); }
 document.getElementById('musicGo').addEventListener('click',function(){ var v=document.getElementById('musicInput').value.trim(); if(v) playMusic(v); });
 document.querySelectorAll('[data-music]').forEach(function(b){ b.addEventListener('click',function(){ playMusic(b.dataset.music); }); });
 document.getElementById('playPause').addEventListener('click',function(){ if(state.now) window.open('https://music.youtube.com/search?q='+encodeURIComponent(state.now),'_blank'); else window.open('https://music.youtube.com','_blank'); });
