@@ -343,7 +343,11 @@ function filteredMissions() {
 function renderList() {
   var list = $('mission-list');
   /* Si el panel estaba en línea dentro de la lista, sacarlo antes de
-     vaciarla para no destruirlo (luego placePanel lo vuelve a poner). */
+     vaciarla para no destruirlo. OJO: al sacarlo queda DESCONECTADO del
+     documento, y getElementById ya no lo encuentra: por eso se pasa la
+     referencia local a placePanel en vez de que la vuelva a buscar por
+     id (ese era el bug que rompía el panel al tocar la segunda misión:
+     placePanel recibía null y selectMission moría con TypeError). */
   var panel = $('mission-panel');
   if (panel.parentNode === list) list.removeChild(panel);
   list.innerHTML = '';
@@ -360,6 +364,7 @@ function renderList() {
     var meta = TYPE_LABELS[m.type] || m.type.toUpperCase();
     if (m.due) meta += ' · LÍMITE ' + m.due;
     if (m.place) meta += ' · ' + m.place;
+    if (m.sourceCalendar) meta += ' · 📅 ' + m.sourceCalendar;
     if (m.example) meta += ' · EJEMPLO';
     if (m.items) {
       var doneCount = m.items.filter(function (it) { return it.done; }).length;
@@ -375,15 +380,23 @@ function renderList() {
     row.appendChild(btn);
     list.appendChild(row);
   });
-  placePanel();
+  placePanel(panel);
 }
 
 /* Coloca el panel de detalle: justo debajo de la fila de la misión
    seleccionada (en línea, dentro de la lista) cuando la misión está
    visible; si no (abierta desde un pin con filtro activo, o sin
-   selección), vuelve a su sitio por defecto, después de la lista. */
-function placePanel() {
-  var panel = $('mission-panel');
+   selección), vuelve a su sitio por defecto, después de la lista.
+   Recibe el nodo del panel como parámetro: renderList lo desconecta
+   de la lista antes de vaciarla, y un nodo desconectado NO se
+   encuentra con getElementById, así que buscarlo aquí por id
+   devolvería null y rompería el panel (bug v5: el segundo tap
+   moría con TypeError y el panel quedaba fuera del DOM). Si no
+   llega el nodo, se busca por id; si ni así aparece, no se hace
+   nada en vez de lanzar una excepción que deje la app rota. */
+function placePanel(panelNode) {
+  var panel = panelNode || $('mission-panel');
+  if (!panel) return;
   var list = $('mission-list');
   var main = list.parentNode;
   if (panel.hidden || !selectedId) {
@@ -1242,29 +1255,72 @@ function importFromCalendar() {
   requestGoogleAccess({ prompt: '' }, 'calendar');
 }
 
+/* Lee TODOS los calendarios del usuario (endpoint calendarList) y
+   trae los eventos de cada uno, no solo del primario: Alex organiza
+   su día en varios calendarios (Social, Novia, Familia, Trabajo…).
+   Mismo scope calendar.readonly ya autorizado en el login único: no
+   se pide otro permiso ni otro consentimiento. Si un calendario no
+   se puede leer, se sigue con los demás y se avisa cuáles fallaron. */
 function fetchCalendarEvents() {
   var now = new Date();
   var max = new Date(now.getTime() + 30 * 24 * 60 * 60 * 1000);
-  var url = 'https://www.googleapis.com/calendar/v3/calendars/primary/events' +
-    '?timeMin=' + encodeURIComponent(now.toISOString()) +
-    '&timeMax=' + encodeURIComponent(max.toISOString()) +
-    '&maxResults=25&singleEvents=true&orderBy=startTime';
-  fetch(url, { headers: { Authorization: 'Bearer ' + calAccessToken } })
+  var headers = { Authorization: 'Bearer ' + calAccessToken };
+  fetch('https://www.googleapis.com/calendar/v3/users/me/calendarList?maxResults=250', { headers: headers })
     .then(function (r) {
       if (r.status === 401) { googleTokenRevoked(); throw new Error('token revoked'); }
       return r.json();
     })
     .then(function (data) {
-      var events = data.items || [];
-      renderCalendarSuggestions(events);
+      var calendars = data.items || [];
+      if (!calendars.length) { renderCalendarSuggestions([], []); return; }
+      var pending = calendars.length;
+      var revoked = false;
+      var allEvents = [];
+      var failed = [];
+      calendars.forEach(function (cal) {
+        var calName = cal.summary || 'Calendario sin nombre';
+        var url = 'https://www.googleapis.com/calendar/v3/calendars/' + encodeURIComponent(cal.id) + '/events' +
+          '?timeMin=' + encodeURIComponent(now.toISOString()) +
+          '&timeMax=' + encodeURIComponent(max.toISOString()) +
+          '&maxResults=25&singleEvents=true&orderBy=startTime';
+        fetch(url, { headers: headers })
+          .then(function (r) {
+            if (r.status === 401) { googleTokenRevoked(); revoked = true; throw new Error('token revoked'); }
+            if (!r.ok) throw new Error('calendar read failed');
+            return r.json();
+          })
+          .then(function (evData) {
+            (evData.items || []).forEach(function (ev) {
+              /* Etiqueta de origen: cada evento sabe de qué calendario viene. */
+              ev.calendarName = calName;
+              ev.calendarId = cal.id;
+              allEvents.push(ev);
+            });
+          })
+          .catch(function (e) {
+            if (e && e.message === 'token revoked') return;
+            failed.push(calName);
+          })
+          .then(function () {
+            pending--;
+            if (pending === 0 && !revoked) {
+              allEvents.sort(function (a, b) {
+                var sa = (a.start && (a.start.dateTime || a.start.date)) || '';
+                var sb = (b.start && (b.start.dateTime || b.start.date)) || '';
+                return sa < sb ? -1 : (sa > sb ? 1 : 0);
+              });
+              renderCalendarSuggestions(allEvents, failed);
+            }
+          });
+      });
     })
     .catch(function (e) {
       if (e && e.message === 'token revoked') return;
-      showNotice('NO SE PUDIERON LEER LOS EVENTOS DEL CALENDARIO (SIN CONEXIÓN O PERMISO DENEGADO).');
+      showNotice('NO SE PUDIERON LEER TUS CALENDARIOS (SIN CONEXIÓN O PERMISO DENEGADO).');
     });
 }
 
-function renderCalendarSuggestions(events) {
+function renderCalendarSuggestions(events, failedCalendars) {
   var box = $('cal-suggestions');
   var ul = $('cal-list');
   ul.innerHTML = '';
@@ -1277,7 +1333,8 @@ function renderCalendarSuggestions(events) {
     var when = start ? start.slice(0, 10) : 'Sin fecha';
     var span = document.createElement('span');
     span.textContent = (ev.summary || 'Evento sin título') + ' · ' + when +
-      (ev.location ? ' · ' + ev.location : '');
+      (ev.location ? ' · ' + ev.location : '') +
+      (ev.calendarName ? ' · 📅 ' + ev.calendarName : '');
     var btn = document.createElement('button');
     btn.type = 'button';
     btn.className = 'btn';
@@ -1292,6 +1349,9 @@ function renderCalendarSuggestions(events) {
     ul.appendChild(li);
   });
   box.hidden = false;
+  if (failedCalendars && failedCalendars.length) {
+    showNotice('NO SE PUDIERON LEER ESTOS CALENDARIOS: ' + failedCalendars.join(', ') + '. LOS DEMÁS SÍ SE LEYERON.');
+  }
   box.scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
 
@@ -1307,7 +1367,8 @@ function addMissionFromEvent(ev) {
     lng: null,
     due: start ? start.slice(0, 10) : '',
     completed: false,
-    items: null
+    items: null,
+    sourceCalendar: ev.calendarName || ''
   };
   missions.push(m);
   saveMissions();

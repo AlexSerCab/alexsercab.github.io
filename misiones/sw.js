@@ -5,7 +5,7 @@
 
 'use strict';
 
-var CACHE_NAME = 'misiones-v5'; /* v5 (8 dic 2026): paleta rosa dominante, panel en línea, login único persistente, botón de reintento corregido. */
+var CACHE_NAME = 'misiones-v6'; /* v6 (8 dic 2026): panel que se abría una sola vez (placePanel con nodo desconectado) + importación de TODOS los calendarios con etiqueta de origen. */
 var APP_SHELL = [
   './',
   './index.html',
