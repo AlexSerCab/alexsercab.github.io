@@ -5,7 +5,7 @@
 
 'use strict';
 
-var CACHE_NAME = 'misiones-v0.0.13'; /* 0.0.13 (8 dic 2026): pines de misión con el icono del tipo, ya no gotas. */
+var CACHE_NAME = 'misiones-v0.0.14'; /* 0.0.14 (8 dic 2026): POIs por mosaicos 2x2, tope 100 por categoría + respaldo. */
 var APP_SHELL = [
   './',
   './index.html',

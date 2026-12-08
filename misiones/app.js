@@ -512,36 +512,70 @@ function fetchPois(force) {
   });
 }
 
+/* Mosaico de búsqueda (8 dic 2026, 0.0.14): el endpoint de categoría
+   tiene un máximo documentado de limit=25 por petición, así que cada
+   categoría se quedaba en 25 aunque hubiera más lugares en los 30 km.
+   El bbox se divide en 4 cuadrantes (2x2) y cada uno trae hasta 25:
+   el tope por categoría sube a 100 + respaldo. */
+function searchBboxTiles() {
+  var c = searchCenter();
+  var dLat = SEARCH_RADIUS_KM / 111.32;
+  var dLng = SEARCH_RADIUS_KM / (111.32 * Math.cos(c[1] * Math.PI / 180));
+  var minLng = c[0] - dLng, maxLng = c[0] + dLng;
+  var minLat = c[1] - dLat, maxLat = c[1] + dLat;
+  function tile(w, s, e, n) {
+    return {
+      bbox: w.toFixed(4) + ',' + s.toFixed(4) + ',' + e.toFixed(4) + ',' + n.toFixed(4),
+      proximity: [((w + e) / 2).toFixed(4), ((s + n) / 2).toFixed(4)]
+    };
+  }
+  return [
+    tile(minLng, minLat, c[0], c[1]),
+    tile(c[0], minLat, maxLng, c[1]),
+    tile(minLng, c[1], c[0], maxLat),
+    tile(c[0], c[1], maxLng, maxLat)
+  ];
+}
+
 function fetchPoiCategory(cat) {
   if (!cat) return;
   var token = getMapboxKey();
   if (!token || poiLoading[cat.id]) return;
   poiLoading[cat.id] = true;
-  var c = searchCenter();
-  var url = 'https://api.mapbox.com/search/searchbox/v1/category/' + cat.slug +
-    '?proximity=' + c[0] + ',' + c[1] +
-    '&bbox=' + searchBboxStr() + '&language=es&limit=25' +
-    '&access_token=' + token;
-  fetch(url).then(function (r) { return r.json(); }).then(function (data) {
-    var feats = (data.features || []).filter(function (f) {
-      return f.geometry && f.geometry.coordinates &&
-        inSearchZone(f.geometry.coordinates[0], f.geometry.coordinates[1]);
-    }).map(function (f) {
-      var p = f.properties || {};
-      return {
-        id: f.id || p.mapbox_id || '',
-        name: p.name || '',
-        address: p.full_address || p.address || '',
-        lat: f.geometry.coordinates[1],
-        lng: f.geometry.coordinates[0]
-      };
-    }).filter(function (p) { return p.name; });
-    /* La categoría y el respaldo se suman SIEMPRE: antes el respaldo
-       solo corría si la categoría venía vacía, así los lugares que
-       solo aparecían por texto desaparecían cuando la categoría
-       traía sus 25. */
-    fetchPoiCategoryFallback(cat, feats);
-  }).catch(function () { fetchPoiCategoryFallback(cat, []); });
+  var tiles = searchBboxTiles();
+  var pending = tiles.length, collected = [];
+  function tileDone(feats) {
+    collected = collected.concat(feats || []);
+    pending--;
+    if (pending === 0) {
+      /* Fusionar los 4 cuadrantes (sin duplicados) y luego el respaldo
+         de texto, como siempre. El poiLoading se libera en
+         finishPoiMerge, al terminar también el respaldo. */
+      fetchPoiCategoryFallback(cat, mergePoiResults(collected, []));
+    }
+  }
+  tiles.forEach(function (t) {
+    var url = 'https://api.mapbox.com/search/searchbox/v1/category/' + cat.slug +
+      '?proximity=' + t.proximity[0] + ',' + t.proximity[1] +
+      '&bbox=' + t.bbox + '&language=es&limit=25' +
+      '&access_token=' + token;
+    fetch(url).then(function (r) { return r.json(); }).then(function (data) {
+      var feats = (data.features || []).filter(function (f) {
+        return f.geometry && f.geometry.coordinates &&
+          inSearchZone(f.geometry.coordinates[0], f.geometry.coordinates[1]);
+      }).map(function (f) {
+        var p = f.properties || {};
+        return {
+          id: f.id || p.mapbox_id || '',
+          name: p.name || '',
+          address: p.full_address || p.address || '',
+          lat: f.geometry.coordinates[1],
+          lng: f.geometry.coordinates[0]
+        };
+      }).filter(function (p) { return p.name; });
+      tileDone(feats);
+    }).catch(function () { tileDone([]); });
+  });
 }
 
 /* Respaldo de texto con la palabra en español + retrieve de coordenadas
