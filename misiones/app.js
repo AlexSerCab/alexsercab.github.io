@@ -25,12 +25,11 @@ var TYPE_LABELS = {
 var XP_PER_MISSION = 150;
 var XP_PER_ITEM = 10;
 var XP_SUPER_BONUS = 100;
-var MAP_CENTER = [-97.85, 22.22]; /* Tampico / Madero */
-/* Zona Tampico–Ciudad Madero–Altamira: todas las búsquedas de lugares
-   se restringen a este rectángulo (minLng, minLat, maxLng, maxLat).
-   Sin esto, el geocodificador devolvía lugares de Texcoco (Edo. Méx.). */
-var TAMPICO_BBOX = [-98.05, 22.10, -97.60, 22.45];
-var TAMPICO_BBOX_STR = '-98.05,22.10,-97.60,22.45';
+var MAP_CENTER = [-97.85, 22.22]; /* Tampico / Madero: centro de respaldo cuando no hay ubicación GPS. */
+/* Radio de búsqueda de lugares (8 dic 2026, pedido de Alex): los lugares
+   se buscan a 30 km como máximo desde donde esté el usuario, no solo en
+   Tampico / Madero / Altamira. Sin ubicación, el respaldo es Tampico/Madero. */
+var SEARCH_RADIUS_KM = 30;
 var SUPER_TITLE = 'Hacer el súper';
 
 /* ---------------- Estado ---------------- */
@@ -227,29 +226,63 @@ function renderHUD() {
  * así que la sesión de otra persona nunca ve los pendientes de nadie. */
 
 /* ---------------- Mapbox: geocodificación ----------------
- * Todo lugar se restringe a Tampico / Ciudad Madero / Altamira:
- * el geocodificador sin bbox devolvía lugares de Texcoco (Edo. Méx.)
- * para consultas de papelerías de Tampico (verificado: el primer
- * resultado era una calle del Estado de México, a ~400 km). Con bbox + country=MX + filtro
- * local por bbox, ningún resultado fuera de la zona llega a la app. */
-function inTampicoBbox(lng, lat) {
-  return lng >= TAMPICO_BBOX[0] && lng <= TAMPICO_BBOX[2] &&
-    lat >= TAMPICO_BBOX[1] && lat <= TAMPICO_BBOX[3];
+ * Todo lugar se restringe a un radio de 30 km desde la ubicación GPS
+ * del usuario (o Tampico / Madero si aún no hay ubicación): antes el
+ * límite era un bbox fijo de Tampico/Madero/Altamira y el geocodificador
+ * sin bbox devolvía lugares de Texcoco (Edo. Méx.) para consultas de
+ * papelerías de Tampico (verificado: el primer resultado era una calle
+ * del Estado de México, a ~400 km). Mapbox no acepta un radio directo:
+ * a la API se le pasa el bbox que encierra el círculo (proximity + bbox)
+ * y el filtro exacto por distancia se hace en local con inSearchZone,
+ * así ningún resultado fuera del radio llega a la app. */
+function searchCenter() {
+  /* Centro de búsqueda: la ubicación GPS del usuario si ya llegó (se
+     actualiza con el GeolocateControl del mapa); si no, Tampico/Madero.
+     Se calcula en cada búsqueda, así en cuanto llega el GPS las
+     búsquedas ya usan la posición real del usuario. */
+  return userLocation || MAP_CENTER;
+}
+
+function searchBboxStr() {
+  var c = searchCenter();
+  var dLat = SEARCH_RADIUS_KM / 111.32;
+  var dLng = SEARCH_RADIUS_KM / (111.32 * Math.cos(c[1] * Math.PI / 180));
+  return (c[0] - dLng).toFixed(4) + ',' + (c[1] - dLat).toFixed(4) + ',' +
+    (c[0] + dLng).toFixed(4) + ',' + (c[1] + dLat).toFixed(4);
+}
+
+function distanceKm(lng1, lat1, lng2, lat2) {
+  var R = 6371; /* Radio de la Tierra en km (fórmula del haversine). */
+  var dLat = (lat2 - lat1) * Math.PI / 180;
+  var dLng = (lng2 - lng1) * Math.PI / 180;
+  var a = Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+    Math.cos(lat1 * Math.PI / 180) * Math.cos(lat2 * Math.PI / 180) *
+    Math.sin(dLng / 2) * Math.sin(dLng / 2);
+  return 2 * R * Math.asin(Math.sqrt(a));
+}
+
+/* ¿Está el punto dentro del radio de 30 km desde el centro de búsqueda?
+   Es el filtro que descarta resultados fuera de la zona: el círculo
+   sigue al usuario a donde esté. */
+function inSearchZone(lng, lat) {
+  var c = searchCenter();
+  return distanceKm(c[0], c[1], lng, lat) <= SEARCH_RADIUS_KM;
 }
 
 function geocode(query, callback) {
   var token = getMapboxKey();
   if (!token) { callback([]); return; }
+  var c = searchCenter();
   var url = 'https://api.mapbox.com/geocoding/v5/mapbox.places/' +
     encodeURIComponent(query) + '.json?access_token=' + token +
-    '&proximity=' + MAP_CENTER[0] + ',' + MAP_CENTER[1] +
-    '&bbox=' + TAMPICO_BBOX_STR + '&country=MX' +
+    '&proximity=' + c[0] + ',' + c[1] +
+    '&bbox=' + searchBboxStr() +
     '&limit=5&language=es';
   fetch(url).then(function (r) { return r.json(); }).then(function (data) {
     var out = [];
     (data.features || []).forEach(function (f) {
       var lng = f.center[0], lat = f.center[1];
-      if (!inTampicoBbox(lng, lat)) return; /* Fuera de la zona: descartar. */
+      if (!inSearchZone(lng, lat)) return; /* Fuera del radio de 30 km: descartar. */
       out.push({
         name: f.place_name || f.text,
         short: f.text,
@@ -266,8 +299,9 @@ function geocode(query, callback) {
  * no negocios (verificado: "Walmart", "Soriana", "papelería" no dan
  * ningún POI). Para sugerir tiendas de verdad se usa la API Search Box:
  * suggest devuelve negocios con dirección y retrieve sus coordenadas.
- * Todo con proximity + bbox de Tampico/Madero, así que las sugerencias
- * siempre son de la zona. Sin session_token la API responde 400. */
+ * Todo con proximity + bbox del círculo de 30 km alrededor del usuario,
+ * así que las sugerencias siempre son de cerca. Sin session_token la API
+ * responde 400. */
 var searchSessionToken = '';
 function getSearchSession() {
   if (!searchSessionToken) {
@@ -282,10 +316,11 @@ function getSearchSession() {
 function searchPlaces(query, callback) {
   var token = getMapboxKey();
   if (!token) { callback([]); return; }
+  var c = searchCenter();
   var url = 'https://api.mapbox.com/search/searchbox/v1/suggest?q=' +
     encodeURIComponent(query) +
-    '&proximity=' + MAP_CENTER[0] + ',' + MAP_CENTER[1] +
-    '&bbox=' + TAMPICO_BBOX_STR + '&language=es&limit=5' +
+    '&proximity=' + c[0] + ',' + c[1] +
+    '&bbox=' + searchBboxStr() + '&language=es&limit=5' +
     '&session_token=' + getSearchSession() +
     '&access_token=' + token;
   fetch(url).then(function (r) { return r.json(); }).then(function (data) {
@@ -311,7 +346,7 @@ function retrievePlace(mapboxId, callback) {
     var f = (data.features || [])[0];
     if (!f || !f.geometry || !f.geometry.coordinates) { callback(null); return; }
     var lng = f.geometry.coordinates[0], lat = f.geometry.coordinates[1];
-    if (!inTampicoBbox(lng, lat)) { callback(null); return; }
+    if (!inSearchZone(lng, lat)) { callback(null); return; }
     var props = f.properties || {};
     callback({
       name: props.name || '',
@@ -516,11 +551,11 @@ function renderPlaceSuggestions(m) {
   if (!query) { box.hidden = true; return; }
   box.hidden = false;
   var ul = $('suggest-list');
-  ul.innerHTML = '<li>Buscando lugares reales en Tampico y Ciudad Madero…</li>';
+  ul.innerHTML = '<li>Buscando lugares reales cerca de ti (30 km)…</li>';
   searchPlaces(query, function (results) {
     ul.innerHTML = '';
     if (!results.length) {
-      ul.innerHTML = '<li>No se encontraron lugares reales en Tampico / Ciudad Madero para esta búsqueda.</li>';
+      ul.innerHTML = '<li>No se encontraron lugares reales a menos de 30 km para esta búsqueda.</li>';
       return;
     }
     results.forEach(function (r) {
@@ -881,7 +916,7 @@ function onPlaceInput() {
         geocode(q, function (geoResults) {
           ul.innerHTML = '';
           if (!geoResults.length) {
-            ul.innerHTML = '<li>Sin resultados reales en Tampico / Ciudad Madero para "' + esc(q) + '".</li>';
+            ul.innerHTML = '<li>Sin resultados reales a menos de 30 km para "' + esc(q) + '".</li>';
             return;
           }
           geoResults.forEach(function (r) {

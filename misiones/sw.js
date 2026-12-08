@@ -5,7 +5,7 @@
 
 'use strict';
 
-var CACHE_NAME = 'misiones-v6'; /* v6 (8 dic 2026): panel que se abría una sola vez (placePanel con nodo desconectado) + importación de TODOS los calendarios con etiqueta de origen. */
+var CACHE_NAME = 'misiones-v7'; /* v7 (8 dic 2026): búsquedas de lugares en radio de 30 km desde la ubicación del usuario (respaldo Tampico/Madero), en vez del bbox fijo. */
 var APP_SHELL = [
   './',
   './index.html',
