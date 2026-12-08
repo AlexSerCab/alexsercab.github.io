@@ -5,7 +5,7 @@
 
 'use strict';
 
-var CACHE_NAME = 'misiones-v0.0.9'; /* 0.0.9 (8 dic 2026): la v9 pasa a numeración alfa 0.0.9; ruta dibujada en rosa (#FF2D78) con contorno oscuro, en los tres estilos de mapa. */
+var CACHE_NAME = 'misiones-v0.0.10'; /* 0.0.10 (8 dic 2026): la ficha del POI ya no se cierra si la ruta falla; muestra el motivo y deja ABRIR EN MAPS a la mano. */
 var APP_SHELL = [
   './',
   './index.html',

@@ -596,9 +596,27 @@ function openPoiPopup(p, cat) {
   btnRoute.type = 'button';
   btnRoute.className = 'btn btn-primary';
   btnRoute.textContent = 'CÓMO LLEGAR';
+  /* Línea de error dentro de la ficha: si la ruta falla, el motivo se
+     ve aquí mismo, junto a ABRIR EN MAPS (ver el botón de abajo). */
+  var errLine = document.createElement('p');
+  errLine.className = 'mission-popup-error';
+  errLine.hidden = true;
   btnRoute.addEventListener('click', function () {
-    closeMissionPopup();
-    requestRoute({ title: p.name, lat: p.lat, lng: p.lng });
+    /* No cerrar la ficha todavía (8 dic 2026, reporte de Alex): antes
+       se cerraba antes de saber si la ruta se dibujó, y si la Directions
+       API fallaba el único aviso quedaba arriba de la página, fuera de
+       la vista del mapa: sin ruta, sin motivo visible y sin alternativa
+       (las misiones no sufren esto porque el panel persiste con su
+       propio CÓMO LLEGAR y los enlaces a otras apps). La ficha solo se
+       cierra cuando la ruta rosa ya se dibujó; si falla, se muestra el
+       motivo aquí mismo y queda ABRIR EN MAPS a la mano. */
+    errLine.hidden = true;
+    requestRoute({ title: p.name, lat: p.lat, lng: p.lng }, function () {
+      closeMissionPopup();
+    }, function (msg) {
+      errLine.textContent = msg + ' PRUEBA CON ABRIR EN MAPS.';
+      errLine.hidden = false;
+    });
   });
   var btnUse = document.createElement('button');
   btnUse.type = 'button';
@@ -627,6 +645,7 @@ function openPoiPopup(p, cat) {
   box.appendChild(title);
   box.appendChild(desc);
   box.appendChild(actions);
+  box.appendChild(errLine);
   currentPopup = new mapboxgl.Popup({ offset: 15, maxWidth: '300px', closeButton: true })
     .setLngLat([p.lng, p.lat])
     .setDOMContent(box)
@@ -1289,21 +1308,32 @@ function drawRoute(geometry) {
   });
 }
 
-/* ---------------- Rutas ---------------- */
-function requestRoute(m) {
+/* ---------------- Rutas ----------------
+ * onOk/onFail (opcionales): la ficha del POI los usa para no cerrarse
+ * hasta saber si la ruta se dibujó; si falla, la ficha sigue abierta
+ * mostrando el motivo. Las llamadas de misiones no los pasan y su
+ * comportamiento no cambia. */
+function requestRoute(m, onOk, onFail) {
+  var fail = function (msg) {
+    showNotice(msg);
+    if (onFail) onFail(msg);
+  };
   if (!getMapboxKey()) {
-    showNotice('FALTA TU LLAVE DE MAPBOX: AGRÉGALA EN AJUSTES PARA DIBUJAR LA RUTA EN EL MAPA. TAMBIÉN PUEDES ABRIRLA EN OTRA APP ABAJO.');
+    fail('FALTA TU LLAVE DE MAPBOX: AGRÉGALA EN AJUSTES PARA DIBUJAR LA RUTA EN EL MAPA. TAMBIÉN PUEDES ABRIRLA EN OTRA APP ABAJO.');
     return;
   }
-  if (!map) { showNotice('EL MAPA NO ESTÁ CARGADO: NO SE PUEDE DIBUJAR LA RUTA.'); return; }
+  if (!map) { fail('EL MAPA NO ESTÁ CARGADO: NO SE PUEDE DIBUJAR LA RUTA.'); return; }
   var go = function () {
     var from = userLocation || map.getCenter().toArray();
     var url = 'https://api.mapbox.com/directions/v5/mapbox/driving/' +
       from[0] + ',' + from[1] + ';' + m.lng + ',' + m.lat +
       '?geometries=geojson&access_token=' + getMapboxKey();
     fetch(url).then(function (r) { return r.json(); }).then(function (data) {
-      if (!data.routes || !data.routes.length) {
-        showNotice('NO SE PUDO CALCULAR LA RUTA A "' + m.title + '".');
+      if (!data || !data.routes || !data.routes.length) {
+        /* El código de la API (p. ej. NoRoute) se muestra para saber por
+           qué falló: sin él solo se veía "no se pudo" sin motivo. */
+        var code = (data && data.code) ? ' (' + String(data.code).toUpperCase() + ')' : '';
+        fail('NO SE PUDO CALCULAR LA RUTA A "' + m.title + '"' + code + '.');
         return;
       }
       drawRoute(data.routes[0].geometry);
@@ -1314,18 +1344,19 @@ function requestRoute(m) {
       bounds.extend(from);
       bounds.extend([m.lng, m.lat]);
       map.fitBounds(bounds, { padding: 40 });
+      if (onOk) onOk();
     }).catch(function () {
-      showNotice('ERROR AL PEDIR LA RUTA (SIN CONEXIÓN O MAPBOX NO RESPONDE).');
+      fail('ERROR AL PEDIR LA RUTA (SIN CONEXIÓN O MAPBOX NO RESPONDE).');
     });
   };
   if (m.lat == null || m.lng == null) {
     if (!m.place) {
-      showNotice('ESTA MISIÓN NO TIENE LUGAR NI COORDENADAS: ASÍGNALE UN LUGAR PRIMERO.');
+      fail('ESTA MISIÓN NO TIENE LUGAR NI COORDENADAS: ASÍGNALE UN LUGAR PRIMERO.');
       return;
     }
     geocode(m.place, function (results) {
       if (!results.length) {
-        showNotice('NO SE PUDO GEOCODIFICAR "' + m.place + '": NO HAY RUTA POSIBLE.');
+        fail('NO SE PUDO GEOCODIFICAR "' + m.place + '": NO HAY RUTA POSIBLE.');
         return;
       }
       m.lat = results[0].lat;

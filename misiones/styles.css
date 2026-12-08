@@ -490,6 +490,18 @@ button { cursor: pointer; }
 
 .mission-popup-actions .btn { width: 100%; }
 
+/* Error de ruta dentro de la ficha del POI (mismo estilo que .notice). */
+.mission-popup-error {
+  color: #ffb3cd;
+  background: #2b0a1e;
+  border-left: 5px solid var(--xp);
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  padding: 8px 10px;
+  margin: 8px 0 0;
+}
+
 /* ---------- Llave de Mapbox / ajustes ---------- */
 .map-nokey {
   position: absolute;
