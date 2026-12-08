@@ -10,18 +10,171 @@ var GOOGLE_CLIENT_ID = '25886474857-fq0vdv43ubba1giigjtkfpg4rrj7qgc1.apps.google
 var MAPBOX_KEY_STORAGE = 'misiones:mapboxKey';
 var mapboxKey = ''; /* Llave pública (pk.) del usuario, solo en su navegador. */
 
-var TYPE_COLORS = {
-  trabajo: '#FF2D78',
-  tramite: '#2D7DFF',
-  compras: '#2ECC71',
-  casa: '#FFD60A'
-};
-var TYPE_LABELS = {
-  trabajo: 'TRABAJO',
-  tramite: 'TRÁMITE',
-  compras: 'COMPRAS',
-  casa: 'CASA'
-};
+/* ---------------- Categorías (0.1.0) ----------------
+ * Las categorías son DATOS del usuario, no tipos fijos en el código:
+ * viven en localStorage ('misiones:categories'), una por usuario y
+ * dispositivo. Las 4 base siempre existen (con y sin sesión). Las
+ * listas de Google Tasks y los calendarios crean su categoría al
+ * leerse, sin reemplazar nunca las 4 base. Cada categoría tiene id
+ * (slug del nombre), nombre, icono (de la biblioteca de 20) y color.
+ * Las misiones guardan solo el id de su categoría. Las listas de
+ * compras/súper NO crean categoría aparte: sus tareas van al botín
+ * de "Hacer el súper", cuya categoría es la base Lista de Compras. */
+var CATEGORIES_STORAGE = 'misiones:categories';
+var BASE_CATEGORIES = [
+  { id: 'misiones-principales', name: 'Misiones Principales', icon: 'estrella', color: '#FF2D78' },
+  { id: 'misiones-secundarias', name: 'Misiones Secundarias', icon: 'lista', color: '#2D7DFF' },
+  { id: 'casa', name: 'Casa', icon: 'casa', color: '#FFD60A' },
+  { id: 'lista-de-compras', name: 'Lista de Compras', icon: 'carrito', color: '#2ECC71' }
+];
+var CATEGORY_COLOR_PALETTE = ['#FF8A3D', '#19D3C5', '#4F8CFF', '#8B3DFF', '#FF5C8A', '#FFC93D', '#FF3B30', '#2ECC71'];
+var LEGACY_TYPE_MAP = { tramite: 'misiones-secundarias', compras: 'lista-de-compras' };
+/* trabajo y casa ya son su propio slug: solo hay que asegurar que la
+   categoría "Trabajo" exista. */
+var categories = [];
+var iconPickerCatId = null; /* Categoría cuyo icono se está editando. */
+
+function slugifyCategory(name) {
+  var s = (name || '').toLowerCase();
+  try { s = s.normalize('NFD').replace(/[\u0300-\u036f]/g, ''); } catch (e) { /* Sin normalize: seguir. */ }
+  s = s.replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+  return s || 'categoria';
+}
+
+/* Minúsculas sin acentos, para comparar nombres con las palabras clave. */
+function normKey(s) {
+  var t = (s || '').toLowerCase();
+  try { t = t.normalize('NFD').replace(/[\u0300-\u036f]/g, ''); } catch (e) { /* Seguir. */ }
+  return t;
+}
+
+/* Icono automático por nombre de lista o calendario: primera palabra
+   clave que aparezca, en el orden de CATEGORY_ICON_KEYWORDS. */
+function iconForName(name) {
+  var t = normKey(name);
+  for (var i = 0; i < CATEGORY_ICON_KEYWORDS.length; i++) {
+    var entry = CATEGORY_ICON_KEYWORDS[i];
+    for (var j = 0; j < entry[1].length; j++) {
+      if (t.indexOf(entry[1][j]) !== -1) return entry[0];
+    }
+  }
+  return 'etiqueta';
+}
+
+function loadCategories() {
+  var stored = [];
+  try {
+    var raw = localStorage.getItem(CATEGORIES_STORAGE);
+    stored = raw ? JSON.parse(raw) : [];
+    if (!Array.isArray(stored)) stored = [];
+  } catch (e) { stored = []; }
+  categories = [];
+  /* Base 4 primero, siempre, en este orden. Si el usuario cambió el
+     icono de una base, se respeta lo guardado. */
+  BASE_CATEGORIES.forEach(function (b) {
+    var saved = null;
+    for (var i = 0; i < stored.length; i++) {
+      if (stored[i] && stored[i].id === b.id) { saved = stored[i]; break; }
+    }
+    categories.push({
+      id: b.id,
+      name: b.name,
+      icon: (saved && saved.icon) || b.icon,
+      color: b.color,
+      base: true
+    });
+  });
+  /* Extras guardadas, en el orden en que se crearon; sin duplicar las
+     base y con valores por defecto si falta un campo. */
+  stored.forEach(function (s) {
+    if (!s || !s.id || !s.name) return;
+    if (categoryById(s.id)) return;
+    categories.push({
+      id: s.id,
+      name: s.name,
+      icon: s.icon || iconForName(s.name),
+      color: s.color || CATEGORY_COLOR_PALETTE[0],
+      base: false
+    });
+  });
+  saveCategories();
+}
+
+function saveCategories() {
+  try {
+    localStorage.setItem(CATEGORIES_STORAGE, JSON.stringify(categories));
+  } catch (e) {
+    showNotice('NO SE PUDIERON GUARDAR LAS CATEGORÍAS EN ESTE DISPOSITIVO (ALMACENAMIENTO LLENO O BLOQUEADO).');
+  }
+}
+
+function categoryById(id) {
+  for (var i = 0; i < categories.length; i++) {
+    if (categories[i].id === id) return categories[i];
+  }
+  return null;
+}
+
+/* Crea la categoría si no existe (con icono automático y el siguiente
+   color de la paleta) y la devuelve; nunca borra ni reemplaza nada. */
+function ensureCategory(name, iconId) {
+  var n = (name || '').trim() || 'Sin nombre';
+  var id = slugifyCategory(n);
+  var c = categoryById(id);
+  if (c) return c;
+  var extras = 0;
+  categories.forEach(function (x) { if (!x.base) extras++; });
+  c = {
+    id: id,
+    name: n,
+    icon: iconId || iconForName(n),
+    color: CATEGORY_COLOR_PALETTE[extras % CATEGORY_COLOR_PALETTE.length],
+    base: false
+  };
+  categories.push(c);
+  saveCategories();
+  return c;
+}
+
+function categoryLabel(id) {
+  var c = categoryById(id);
+  return c ? c.name.toUpperCase() : (id || '').toUpperCase();
+}
+
+function categoryColor(id) {
+  var c = categoryById(id);
+  return c ? c.color : '#ffffff';
+}
+
+function categoryIcon(id) {
+  var c = categoryById(id);
+  var iconId = c ? c.icon : 'etiqueta';
+  return CATEGORY_ICONS[iconId] || CATEGORY_ICONS.etiqueta;
+}
+
+function setCategoryIcon(catId, iconId) {
+  var cat = categoryById(catId);
+  if (!cat || !CATEGORY_ICONS[iconId]) return;
+  cat.icon = iconId;
+  saveCategories();
+  renderCategorySettings();
+}
+
+/* Migración (0.1.0): los tipos viejos se reasignan a su categoría
+   nueva y se asegura que exista la categoría de cada misión guardada,
+   para que ninguna pierda su tipo. */
+function migrateMissionTypes() {
+  var changed = false;
+  missions.forEach(function (m) {
+    if (!m.type) { m.type = 'misiones-principales'; changed = true; return; }
+    var mapped = LEGACY_TYPE_MAP[m.type];
+    if (mapped) { m.type = mapped; changed = true; }
+    if (!categoryById(m.type)) {
+      ensureCategory(m.type === 'trabajo' ? 'Trabajo' : m.type);
+    }
+  });
+  if (changed) saveMissions();
+}
 var XP_PER_MISSION = 150;
 var XP_PER_ITEM = 10;
 var XP_SUPER_BONUS = 100;
@@ -134,6 +287,7 @@ function showKeyPrompt() {
 
 function openSettings() {
   renderKeyState();
+  renderCategorySettings(); /* 0.1.0: la lista de categorías vive en Ajustes. */
   $('settings-key-input').value = '';
   $('settings-key-error').hidden = true;
   $('settings-panel').hidden = false;
@@ -207,6 +361,7 @@ function loadMissions() {
     var raw = localStorage.getItem(storeKey());
     missions = raw ? JSON.parse(raw) : [];
     if (!Array.isArray(missions)) missions = [];
+    migrateMissionTypes(); /* 0.1.0: tipos viejos a su categoría nueva. */
   } catch (e) {
     missions = [];
     showNotice('NO SE PUDIERON LEER TUS MISIONES GUARDADAS. SE EMPIEZA DESDE CERO.');
@@ -341,10 +496,12 @@ function onUserLocation(lng, lat, accuracy) {
     centerOnUser();
   }
   /* Por si el 'load' del mapa nunca se disparó (estilo fallido): los
-     interruptores de POI se crean ahí; sin esto la sección seguiría
-     oculta aunque ya haya POIs. Solo si sigue oculta, para no
-     reconstruir los botones en cada actualización del GPS. */
-  if ($('poi-section').hidden) renderPoiToggles();
+     interruptores de POI se crean ahí; sin esto la sección LUGARES de
+     la leyenda seguiría oculta aunque ya haya POIs. Solo si sigue
+     oculta, para no reconstruir los botones en cada actualización
+     del GPS. */
+  var lug = $('legend-lugares');
+  if (lug && lug.hidden) renderPoiToggles();
   fetchPois(false);
   updateGpsDiag('gps');
 }
@@ -692,13 +849,61 @@ var ICON_CLOSE = '</svg>';
 /* Iconos de tipo de misión (8 dic 2026, pedido de Alex): los pines del
    mapa ya no son gotas; llevan el icono del tipo de misión, el mismo
    SVG de línea fina de los botones de filtro. */
-var TYPE_ICONS = {
-  todas: ICON_OPEN + '<circle cx="12" cy="12" r="9"/><path d="M3 12h18"/><path d="M12 3c2.5 2.6 3.8 5.7 3.8 9S14.5 18.4 12 21c-2.5-2.6-3.8-5.7-3.8-9S9.5 5.6 12 3z"/>' + ICON_CLOSE,
+/* Icono del filtro "todas": el globo. */
+var ICON_ALL = ICON_OPEN + '<circle cx="12" cy="12" r="9"/><path d="M3 12h18"/><path d="M12 3c2.5 2.6 3.8 5.7 3.8 9S14.5 18.4 12 21c-2.5-2.6-3.8-5.7-3.8-9S9.5 5.6 12 3z"/>' + ICON_CLOSE;
+
+/* Biblioteca de iconos de categoría (0.1.0): 20 SVG de línea fina,
+   dibujados a mano en el código, mismo estilo que los filtros
+   (trazo 1.8, esquinas redondas). Sin emoji, sin color, sin descargas.
+   Más el genérico de etiqueta para cuando no hay coincidencia. */
+var CATEGORY_ICONS = {
+  estrella: ICON_OPEN + '<path d="M12 2.5 14.9 8.6 21.5 9.5 16.7 14.1 18 20.7 12 17.4 6 20.7 7.3 14.1 2.5 9.5 9.1 8.6Z"/>' + ICON_CLOSE,
+  lista: ICON_OPEN + '<path d="M9 6h12M9 12h12M9 18h12"/><circle cx="4" cy="6" r="1" fill="currentColor" stroke="none"/><circle cx="4" cy="12" r="1" fill="currentColor" stroke="none"/><circle cx="4" cy="18" r="1" fill="currentColor" stroke="none"/>' + ICON_CLOSE,
+  casa: ICON_OPEN + '<path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V21h14V9.5"/><path d="M9 21v-6h6v6"/>' + ICON_CLOSE,
+  carrito: ICON_OPEN + '<circle cx="9" cy="20" r="1.6"/><circle cx="18" cy="20" r="1.6"/><path d="M2 3h3l2.6 12.4a1.5 1.5 0 0 0 1.5 1.1h8.6a1.5 1.5 0 0 0 1.5-1.2L21 7H6"/>' + ICON_CLOSE,
   trabajo: ICON_OPEN + '<rect x="3" y="7" width="18" height="13" rx="2"/><path d="M8 7V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><path d="M3 12h18"/>' + ICON_CLOSE,
   tramite: ICON_OPEN + '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/><path d="M9 13h6"/><path d="M9 17h6"/>' + ICON_CLOSE,
-  compras: ICON_OPEN + '<circle cx="9" cy="20" r="1.6"/><circle cx="18" cy="20" r="1.6"/><path d="M2 3h3l2.6 12.4a1.5 1.5 0 0 0 1.5 1.1h8.6a1.5 1.5 0 0 0 1.5-1.2L21 7H6"/>' + ICON_CLOSE,
-  casa: ICON_OPEN + '<path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V21h14V9.5"/><path d="M9 21v-6h6v6"/>' + ICON_CLOSE
+  familia: ICON_OPEN + '<circle cx="8" cy="8" r="3.2"/><path d="M2.5 20c.6-3.2 2.8-5 5.5-5s4.9 1.8 5.5 5"/><circle cx="16.5" cy="9" r="2.6"/><path d="M15.5 15.3c2.9-.4 5.2 1.3 5.8 4.7"/>' + ICON_CLOSE,
+  esposa: ICON_OPEN + '<path d="M12 20.5S3.5 15.5 3.5 9.6C3.5 6.6 5.9 4.5 8.5 4.5c1.5 0 2.8.8 3.5 2 .7-1.2 2-2 3.5-2 2.6 0 5 2.1 5 5.1 0 5.9-8.5 10.9-8.5 10.9Z"/>' + ICON_CLOSE,
+  amigos: ICON_OPEN + '<path d="M21 11.5a8.5 8.5 0 0 1-8.5 8.5c-1.5 0-3-.4-4.2-1.1L3 20l1.1-5.3A8.5 8.5 0 1 1 21 11.5Z"/>' + ICON_CLOSE,
+  salud: ICON_OPEN + '<path d="M3 12h4l2.5-6 4 12L16 12h5"/>' + ICON_CLOSE,
+  ejercicio: ICON_OPEN + '<path d="M6.5 6.5v11M3.5 9.5v5M17.5 6.5v11M20.5 9.5v5M6.5 12h11"/>' + ICON_CLOSE,
+  finanzas: ICON_OPEN + '<rect x="2.5" y="6" width="19" height="12" rx="2"/><circle cx="12" cy="12" r="3"/><path d="M6 9.5h.01M18 14.5h.01"/>' + ICON_CLOSE,
+  estudios: ICON_OPEN + '<path d="m12 4 10 4.5L12 13 2 8.5Z"/><path d="M6.5 10.8V16c0 1.5 2.5 3 5.5 3s5.5-1.5 5.5-3v-5.2"/><path d="M22 8.5V15"/>' + ICON_CLOSE,
+  viajes: ICON_OPEN + '<path d="M17.8 19.2 16 11l3.5-3.5a2.1 2.1 0 0 0-3-3L13 8 4.8 6.2c-.5-.1-.9.1-1.1.5l-.2.4c-.2.5 0 1 .5 1.2L9 10l-2 3H4l-1 1 3 2 2 3-1 1 1 1 3-2 3-2 1.7 5c.2.5.7.7 1.2.5l.4-.2c.4-.2.6-.6.5-1.1Z"/>' + ICON_CLOSE,
+  carro: ICON_OPEN + '<path d="M5 11 6.5 5.5A2 2 0 0 1 8.4 4h7.2a2 2 0 0 1 1.9 1.5L19 11"/><rect x="3" y="11" width="18" height="6" rx="1.5"/><circle cx="7.5" cy="17.5" r="1.8"/><circle cx="16.5" cy="17.5" r="1.8"/>' + ICON_CLOSE,
+  mascotas: ICON_OPEN + '<circle cx="7" cy="9" r="1.8"/><circle cx="12" cy="7" r="1.8"/><circle cx="17" cy="9" r="1.8"/><path d="M12 12c-2.8 0-5 2.2-5 4.2 0 1.4 1.1 2.3 2.5 2.3 1 0 1.7-.5 2.5-.5s1.5.5 2.5.5c1.4 0 2.5-.9 2.5-2.3 0-2-2.2-4.2-5-4.2Z"/>' + ICON_CLOSE,
+  cocina: ICON_OPEN + '<path d="M4 10h16v3a6 6 0 0 1-6 6h-4a6 6 0 0 1-6-6Z"/><path d="M2 10h20"/><path d="M9 6c0-1.2 1-1.2 1-2.5M14 6c0-1.2 1-1.2 1-2.5"/>' + ICON_CLOSE,
+  regalos: ICON_OPEN + '<rect x="3" y="8" width="18" height="4"/><path d="M5 12v9h14v-9"/><path d="M12 8v13"/><path d="M12 8C12 5 10 3.5 8.5 4 7 4.5 7 8 12 8Zm0 0c0-3 2-4.5 3.5-4 1.5.5 1.5 4-3.5 4Z"/>' + ICON_CLOSE,
+  lectura: ICON_OPEN + '<path d="M12 6c-1.8-1.6-4.2-2-8-2v14c3.8 0 6.2.4 8 2 1.8-1.6 4.2-2 8-2V4c-3.8 0-6.2.4-8 2Z"/><path d="M12 6v14"/>' + ICON_CLOSE,
+  musica: ICON_OPEN + '<path d="M9 18V5l11-2v13"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="17.5" cy="16" r="2.5"/>' + ICON_CLOSE,
+  etiqueta: ICON_OPEN + '<path d="M3 3h7l11 11-7 7L3 10Z"/><circle cx="7.5" cy="7.5" r="1.4"/>' + ICON_CLOSE
 };
+var CATEGORY_ICON_IDS = ['estrella', 'lista', 'casa', 'carrito', 'trabajo', 'tramite', 'familia', 'esposa', 'amigos', 'salud', 'ejercicio', 'finanzas', 'estudios', 'viajes', 'carro', 'mascotas', 'cocina', 'regalos', 'lectura', 'musica'];
+/* Palabras clave (sin acentos) para el icono automático, en orden de
+   prioridad: la primera que aparezca en el nombre gana. */
+var CATEGORY_ICON_KEYWORDS = [
+  ['carrito', ['compr', 'super', 'mercado', 'despensa', 'tienda']],
+  ['trabajo', ['trabajo', 'oficina', 'laboral', 'empleo']],
+  ['tramite', ['tramit', 'gestion', 'documento']],
+  ['familia', ['familia', 'familiar']],
+  ['esposa', ['esposa', 'esposo', 'novia', 'novio', 'pareja']],
+  ['amigos', ['amigo']],
+  ['salud', ['salud', 'medico', 'doctor', 'clinica', 'hospital']],
+  ['ejercicio', ['ejercicio', 'gym', 'gimnasio', 'deporte', 'correr', 'futbol', 'padel']],
+  ['finanzas', ['finanza', 'dinero', 'banco', 'pago', 'factura', 'impuesto']],
+  ['estudios', ['estudio', 'escuela', 'clase', 'curso', 'universidad', 'tarea']],
+  ['viajes', ['viaje', 'vacacion', 'vuelo', 'hotel']],
+  ['carro', ['carro', 'auto', 'coche', 'mecanica']],
+  ['mascotas', ['mascota', 'perro', 'gato', 'veterinaria']],
+  ['cocina', ['cocina', 'receta', 'comida']],
+  ['regalos', ['regalo', 'cumple', 'navidad']],
+  ['lectura', ['lectura', 'libro', 'leer']],
+  ['musica', ['musica', 'cancion', 'guitarra', 'piano']],
+  ['casa', ['casa', 'hogar']],
+  ['estrella', ['principal', 'estrella', 'favorit']],
+  ['lista', ['secundari', 'lista']]
+];
 var POI_CATEGORIES = [
   { id: 'gasolinera', label: 'GASOLINERAS', slug: 'gas_station', query: 'gasolinera', icon: ICON_OPEN + '<path d="M4 21V5a2 2 0 0 1 2-2h6a2 2 0 0 1 2 2v16"/><path d="M2 21h14"/><path d="M14 10h2a2 2 0 0 1 2 2v3a1.5 1.5 0 0 0 3 0V7l-2-2"/><path d="M7 7h4"/>' + ICON_CLOSE, color: '#FF9F1C' },
   { id: 'cafe', label: 'CAFÉS', slug: 'coffee', query: 'café', icon: ICON_OPEN + '<path d="M17 8h1a4 4 0 1 1 0 8h-1"/><path d="M3 8h14v9a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4Z"/><path d="M6 2v2"/><path d="M10 2v2"/><path d="M14 2v2"/>' + ICON_CLOSE, color: '#C68A4B' },
@@ -739,9 +944,10 @@ function savePoiEnabled() {
   try { localStorage.setItem(POI_STORAGE, JSON.stringify(off)); } catch (e) { /* Ignorar. */ }
 }
 
-/* Interruptores por categoría: cada uno muestra u oculta solo su categoría. */
+/* Interruptores por categoría: cada uno muestra u oculta solo su categoría.
+   Viven en la sección LUGARES de la leyenda (Forma 2, 0.1.0). */
 function renderPoiToggles() {
-  var sec = $('poi-section');
+  var sec = $('legend-lugares');
   if (!sec) return;
   var hasKey = !!getMapboxKey();
   sec.hidden = !hasKey;
@@ -1305,7 +1511,8 @@ function appendMissionRow(list, m) {
   btn.type = 'button';
   btn.className = 'mission-item tipo-' + m.type + (m.completed ? ' completed' : '') +
     (m.id === selectedId ? ' selected' : '');
-  var meta = TYPE_LABELS[m.type] || m.type.toUpperCase();
+  btn.style.borderLeftColor = categoryColor(m.type); /* El color va en línea: las categorías son dinámicas y las reglas .tipo-* del CSS solo cubren las viejas. */
+  var meta = categoryLabel(m.type);
   if (m.due) meta += ' · LÍMITE ' + m.due;
   if (m.place) meta += ' · ' + m.place;
   if (m.sourceCalendar) meta += ' · 📅 ' + m.sourceCalendar;
@@ -1325,6 +1532,140 @@ function appendMissionRow(list, m) {
   list.appendChild(row);
 }
 
+/* ---------------- Categorías: filtros y edición (0.1.0) ----------------
+ * Los filtros son las FILAS de la leyenda (Forma 2, mapa del menú):
+ * icono + nombre + conteo de activas. Las filas SON el selector de
+ * tipo: tocar una filtra por esa categoría, igual que antes los
+ * círculos. Como las filas se recrean al cambiar las categorías, el
+ * click se escucha con UN solo listener delegado en el nav. */
+function renderFilters() {
+  var nav = $('filters');
+  if (!nav) return;
+  /* Si el filtro activo ya no existe (no debería pasar: las categorías
+     no se borran), volver a "todas". */
+  if (filter !== 'todas' && !categoryById(filter)) filter = 'todas';
+  nav.innerHTML = '';
+  function countActive(catId) {
+    var n = 0;
+    missions.forEach(function (m) {
+      if (!m.completed && (catId === 'todas' || m.type === catId)) n++;
+    });
+    return n;
+  }
+  function row(catId, iconHtml, name, title) {
+    var b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'legend-row' + (filter === catId ? ' active' : '');
+    b.setAttribute('data-filter', catId);
+    b.setAttribute('aria-label', title);
+    b.title = title;
+    var ic = document.createElement('span');
+    ic.className = 'legend-row-icon';
+    ic.innerHTML = iconHtml;
+    var nm = document.createElement('span');
+    nm.className = 'legend-row-name';
+    nm.textContent = name;
+    var ct = document.createElement('span');
+    ct.className = 'legend-row-count';
+    ct.textContent = String(countActive(catId));
+    b.appendChild(ic);
+    b.appendChild(nm);
+    b.appendChild(ct);
+    nav.appendChild(b);
+    return b;
+  }
+  row('todas', ICON_ALL, 'TODAS LAS MISIONES', 'Todas las misiones');
+  categories.forEach(function (c) {
+    row(c.id, categoryIcon(c.id), c.name.toUpperCase(), 'Misiones de ' + c.name);
+  });
+  if (!nav._delegated) {
+    nav._delegated = true;
+    nav.addEventListener('click', function (e) {
+      var t = e.target;
+      var btn = (t && t.closest) ? t.closest('.legend-row') : null;
+      if (!btn || !nav.contains(btn)) return;
+      filter = btn.getAttribute('data-filter');
+      var btns = nav.querySelectorAll('.legend-row');
+      btns.forEach(function (x) { x.classList.toggle('active', x === btn); });
+      renderList();
+    });
+  }
+}
+
+/* Mostrar u ocultar la leyenda (Forma 2). Por defecto abierta: los
+   filtros se ven al abrir la app; la pastilla la vuelve a abrir. */
+function setLegendOpen(open) {
+  var legend = $('legend');
+  var pill = $('btn-legend');
+  if (!legend || !pill) return;
+  legend.hidden = !open;
+  pill.hidden = open;
+}
+
+/* Entrada SUGERENCIAS de la leyenda: abre los paneles de sugerencias
+   (calendario y Tasks, uno por uno). Con token vigente se piden los
+   dos a la vez; si la sesión caducó o no hay sesión, solo el
+   calendario: pedir los dos a la vez pisaría la acción pendiente de
+   renovación del token (requestGoogleAccess la sobrescribe). */
+function openSuggestions() {
+  importFromCalendar();
+  if (profile && googleTokenValid()) importFromTasks();
+}
+
+/* Lista de categorías en Ajustes: tocar una abre el selector de icono. */
+function renderCategorySettings() {
+  var list = $('cat-list');
+  if (!list) return;
+  list.innerHTML = '';
+  categories.forEach(function (c) {
+    var row = document.createElement('button');
+    row.type = 'button';
+    row.className = 'cat-row';
+    row.innerHTML = '<span class="cat-row-icon">' + categoryIcon(c.id) + '</span>' +
+      '<span class="cat-row-name">' + esc(c.name) + '</span>' +
+      '<span class="cat-row-color" style="background:' + esc(c.color) + '"></span>';
+    row.addEventListener('click', function () { openIconPicker(c.id); });
+    list.appendChild(row);
+  });
+}
+
+/* Selector de icono (rejilla de los 20) para una categoría. El cambio
+   se guarda y se refleja en filtros, tarjetas, pines y formulario. */
+function openIconPicker(catId) {
+  var cat = categoryById(catId);
+  if (!cat) return;
+  iconPickerCatId = catId;
+  $('icon-picker-name').textContent = cat.name.toUpperCase();
+  var grid = $('icon-grid');
+  grid.innerHTML = '';
+  CATEGORY_ICON_IDS.forEach(function (iconId) {
+    var b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'icon-pick' + (cat.icon === iconId ? ' active' : '');
+    b.setAttribute('aria-label', iconId);
+    b.title = iconId;
+    b.innerHTML = CATEGORY_ICONS[iconId];
+    b.addEventListener('click', function () {
+      setCategoryIcon(catId, iconId);
+      openIconPicker(catId); /* Re-dibujar con el nuevo activo. */
+      renderAll();
+    });
+    grid.appendChild(b);
+  });
+  $('icon-picker').hidden = false;
+}
+
+function addCategoryFromInput() {
+  var input = $('cat-new-name');
+  var name = (input.value || '').trim();
+  if (!name) { flash('ESCRIBE EL NOMBRE DE LA CATEGORÍA'); return; }
+  var c = ensureCategory(name);
+  input.value = '';
+  renderCategorySettings();
+  renderAll();
+  flash('CATEGORÍA "' + c.name.toUpperCase() + '" AGREGADA');
+}
+
 function renderList() {
   var list = $('mission-list');
   /* Título del filtro activo sobre las tareas (8 dic 2026, pedido de
@@ -1332,8 +1673,8 @@ function renderList() {
      lista, con el color del tipo. */
   var titleEl = $('filter-title');
   if (titleEl) {
-    titleEl.textContent = filter === 'todas' ? 'TODAS LAS MISIONES' : (TYPE_LABELS[filter] || filter.toUpperCase());
-    titleEl.style.color = TYPE_COLORS[filter] || '#ffffff';
+    titleEl.textContent = filter === 'todas' ? 'TODAS LAS MISIONES' : categoryLabel(filter);
+    titleEl.style.color = filter === 'todas' ? '#ffffff' : categoryColor(filter);
   }
   /* Si el panel estaba en línea dentro de la lista, sacarlo antes de
      vaciarla para no destruirlo. OJO: al sacarlo queda DESCONECTADO del
@@ -1429,7 +1770,7 @@ function selectMission(id, centerMap, scrollToPanel) {
   $('mission-panel').hidden = false;
   $('map-apps').hidden = true;
   $('panel-title').textContent = m.title;
-  var meta = TYPE_LABELS[m.type] + ' · ' + (m.xp || XP_PER_MISSION) + ' XP' +
+  var meta = categoryLabel(m.type) + ' · ' + (m.xp || XP_PER_MISSION) + ' XP' +
     (m.due ? ' · LÍMITE ' + m.due : '') + (m.completed ? ' · COMPLETADA' : '');
   $('panel-meta').textContent = meta;
   var pd = $('panel-desc');
@@ -1489,7 +1830,7 @@ function renderLoot(m) {
 function renderPlaceSuggestions(m) {
   var box = $('panel-suggest');
   var hay = /regal|envolver|papeler/i.test(m.title + ' ' + (m.place || ''));
-  var esSuper = /s[uú]per|compra/i.test(m.title) || m.type === 'compras';
+  var esSuper = /s[uú]per|compra/i.test(m.title) || m.type === 'lista-de-compras';
   var query = null;
   if (hay) query = 'papelería';
   else if (esSuper) query = 'supermercado';
@@ -1835,8 +2176,8 @@ function renderMarkers() {
     if (m.lat == null || m.lng == null) return;
     var el = document.createElement('div');
     el.className = 'map-pin' + (m.completed ? ' done' : '');
-    el.style.background = TYPE_COLORS[m.type] || '#ffffff';
-    el.innerHTML = TYPE_ICONS[m.type] || TYPE_ICONS.todas;
+    el.style.background = categoryColor(m.type);
+    el.innerHTML = categoryIcon(m.type);
     el.title = m.title;
     el.addEventListener('click', function () { openMissionPopup(m); });
     var marker = new mapboxgl.Marker({ element: el })
@@ -1873,7 +2214,7 @@ function renderMapCards() {
     if (bounds && !bounds.contains([m.lng, m.lat])) return;
     var el = document.createElement('div');
     el.className = 'map-card';
-    el.style.borderLeftColor = TYPE_COLORS[m.type] || '#ffffff';
+    el.style.borderLeftColor = categoryColor(m.type);
     var icon = document.createElement('span');
     icon.className = 'map-card-icon';
     icon.textContent = ((m.title || '?').trim().charAt(0) || '?').toUpperCase();
@@ -1958,8 +2299,8 @@ function openMissionPopup(m) {
   head.className = 'mission-popup-head';
   var chip = document.createElement('span');
   chip.className = 'mission-popup-type';
-  chip.style.background = TYPE_COLORS[m.type] || '#ffffff';
-  chip.textContent = TYPE_LABELS[m.type] || (m.type || '').toUpperCase();
+  chip.style.background = categoryColor(m.type);
+  chip.textContent = categoryLabel(m.type);
   var xp = document.createElement('span');
   xp.className = 'mission-popup-xp';
   xp.textContent = (m.xp || XP_PER_MISSION) + ' XP';
@@ -2134,9 +2475,23 @@ function openMapApps(m) {
 }
 
 /* ---------------- Formulario de misión ---------------- */
+/* Opciones del selector de categoría del formulario, desde las
+   categorías del usuario (0.1.0): las fijas ya no van en el HTML. */
+function renderFormTypeOptions() {
+  var sel = $('form-type');
+  sel.innerHTML = '';
+  categories.forEach(function (c) {
+    var opt = document.createElement('option');
+    opt.value = c.id;
+    opt.textContent = c.name.toUpperCase();
+    sel.appendChild(opt);
+  });
+}
+
 function openForm(m) {
   placePick = null;
   $('place-suggestions').innerHTML = '';
+  renderFormTypeOptions();
   if (m) {
     $('form-title').textContent = 'EDITAR MISIÓN';
     $('form-id').value = m.id;
@@ -2153,7 +2508,7 @@ function openForm(m) {
     $('form-title').textContent = 'NUEVA MISIÓN';
     $('form-id').value = '';
     $('form-title-input').value = '';
-    $('form-type').value = 'trabajo';
+    $('form-type').value = 'misiones-principales'; /* 0.1.0: las manuales nuevas caen en Misiones Principales. */
     $('form-xp').value = String(XP_PER_MISSION);
     $('form-due').value = '';
     $('form-desc').value = '';
@@ -2632,6 +2987,7 @@ function fetchCalendarEvents() {
       var failed = [];
       calendars.forEach(function (cal) {
         var calName = cal.summary || 'Calendario sin nombre';
+        ensureCategory(calName); /* 0.1.0: el calendario crea su categoría si falta. */
         var url = 'https://www.googleapis.com/calendar/v3/calendars/' + encodeURIComponent(cal.id) + '/events' +
           '?timeMin=' + encodeURIComponent(now.toISOString()) +
           '&timeMax=' + encodeURIComponent(max.toISOString()) +
@@ -2713,7 +3069,10 @@ function addMissionFromEvent(ev) {
   var m = {
     id: uid(),
     title: ev.summary || 'Evento sin título',
-    type: 'tramite',
+    /* 0.1.0: cada evento toma el tipo del nombre de su calendario
+       (decidido 8 dic 2026); el calendario crea su categoría si falta.
+       Sin nombre de calendario, a Misiones Secundarias. */
+    type: ensureCategory(ev.calendarName || 'Misiones Secundarias').id,
     xp: XP_PER_MISSION,
     place: ev.location || '',
     lat: null,
@@ -2770,6 +3129,13 @@ function fetchTaskLists() {
     })
     .then(function (data) {
       var lists = data.items || [];
+      /* 0.1.0: las listas se añaden como categorías extra (sin tocar
+         las 4 base). Las de compras/súper no crean categoría aparte:
+         sus tareas van al botín de "Hacer el súper". */
+      lists.forEach(function (l) {
+        if (!isShoppingList(l.title || '')) ensureCategory(l.title || 'Lista sin nombre');
+      });
+      renderFilters();
       if (!lists.length) {
         renderTasksSuggestions([]);
         return;
@@ -2819,7 +3185,7 @@ function getOrCreateSuperMission() {
     if (missions[i].title.toLowerCase() === SUPER_TITLE.toLowerCase() && missions[i].items) return missions[i];
   }
   var m = {
-    id: uid(), title: SUPER_TITLE, type: 'compras', xp: XP_PER_MISSION,
+    id: uid(), title: SUPER_TITLE, type: 'lista-de-compras', xp: XP_PER_MISSION,
     place: '', lat: null, lng: null, due: '', completed: false, items: [],
     createdAt: Date.now()
   };
@@ -2846,7 +3212,9 @@ function addTaskAsMission(task, listTitle) {
   var m = {
     id: uid(),
     title: title,
-    type: 'tramite',
+    /* 0.1.0: cada tarea va al tipo de su lista (la lista crea su
+       categoría si falta). Las de compras ya se fueron al súper. */
+    type: ensureCategory(listTitle).id,
     xp: XP_PER_MISSION,
     place: '',
     lat: null,
@@ -2915,6 +3283,7 @@ function renderTasksSuggestions(listsWithTasks) {
 /* ---------------- Render general ---------------- */
 function renderAll() {
   renderHUD();
+  renderFilters();
   renderList();
   renderMarkers();
 }
@@ -2945,6 +3314,7 @@ function init() {
   });
 
   restoreSession();
+  loadCategories(); /* 0.1.0: antes de las misiones, para migrar sus tipos. */
   loadMissions();
   /* Misiones con lugar pero sin coordenadas (creadas antes del
      geocodificado, o con geocodificado fallido): ubicarlas en
@@ -3024,15 +3394,18 @@ function init() {
   });
   $('btn-settings-close').addEventListener('click', function () { $('settings-panel').hidden = true; });
 
-  /* Filtros */
-  var filterBtns = document.querySelectorAll('.filter-btn');
-  filterBtns.forEach(function (btn) {
-    btn.addEventListener('click', function () {
-      filter = btn.getAttribute('data-filter');
-      filterBtns.forEach(function (b) { b.classList.toggle('active', b === btn); });
-      renderList();
-    });
+  /* Leyenda Forma 2: abrir/cerrar y entrada SUGERENCIAS. */
+  $('btn-legend').addEventListener('click', function () { setLegendOpen(true); });
+  $('btn-legend-close').addEventListener('click', function () { setLegendOpen(false); });
+  $('btn-sugerencias').addEventListener('click', openSuggestions);
+
+  /* Categorías (0.1.0): agregar manual y selector de icono. Los
+     filtros son delegados (ver renderFilters), no se enganchan aquí. */
+  $('btn-cat-add').addEventListener('click', addCategoryFromInput);
+  $('cat-new-name').addEventListener('keydown', function (e) {
+    if (e.key === 'Enter') { e.preventDefault(); addCategoryFromInput(); }
   });
+  $('btn-icon-close').addEventListener('click', function () { $('icon-picker').hidden = true; });
 
   /* Acciones */
   $('btn-new').addEventListener('click', function () { openForm(null); });

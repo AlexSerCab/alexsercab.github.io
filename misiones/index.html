@@ -35,7 +35,6 @@
   <header id="hud">
     <div class="hud-title">
       <h1>MISIONES</h1>
-      <span class="hud-sub">EN TU CIUDAD</span>
     </div>
     <div class="hud-xp">
       <div class="hud-level">NIVEL <span id="hud-level">1</span></div>
@@ -70,19 +69,39 @@
     <button id="btn-center-gps" type="button" class="btn-center-gps" aria-label="Centrar en mi ubicación" title="Centrar en mí">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="6.5"/><circle cx="12" cy="12" r="1.6" fill="currentColor" stroke="none"/><path d="M12 2v3.5M12 18.5V22M2 12h3.5M18.5 12H22"/></svg>
     </button>
+    <!-- Leyenda Forma 2 (0.1.0, mapa del menú de GTA 6): el mapa es el
+         protagonista y los filtros viven aquí, como filas con icono +
+         nombre + conteo. Las filas SON el selector de tipo (tocar una
+         filtra por esa categoría). Debajo, LUGARES con los filtros de
+         POI y la entrada SUGERENCIAS (calendario y Tasks). -->
+    <button id="btn-legend" type="button" class="btn-legend" aria-label="Mostrar leyenda" hidden>☰ LEYENDA</button>
+    <aside id="legend" class="legend" aria-label="Leyenda del mapa">
+      <div class="legend-head">
+        <span>LEYENDA</span>
+        <button id="btn-legend-close" type="button" class="legend-close" aria-label="Cerrar leyenda">✕</button>
+      </div>
+      <div class="legend-section">
+        <h3>MISIONES</h3>
+        <nav id="filters" class="legend-filters" aria-label="Filtrar misiones por tipo"></nav>
+      </div>
+      <div id="legend-lugares" class="legend-section" hidden>
+        <h3>LUGARES</h3>
+        <div id="poi-toggles" class="poi-toggles"></div>
+        <div id="poi-hint" class="hint"></div>
+      </div>
+      <div class="legend-section">
+        <button id="btn-sugerencias" type="button" class="legend-row legend-sugerencias">
+          <span class="legend-row-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M8 3v4M16 3v4M3 10h18"/></svg></span>
+          <span class="legend-row-name">SUGERENCIAS</span>
+        </button>
+      </div>
+    </aside>
     <div id="map-nokey" class="map-nokey" hidden>
       <p>PARA VER EL MAPA NECESITAS TU LLAVE GRATUITA DE MAPBOX.</p>
       <p class="hint">Cada usuario usa su propia llave. Se guarda solo en tu navegador.</p>
       <button id="btn-nokey-add" type="button" class="btn btn-primary">AGREGAR MI LLAVE DE MAPBOX</button>
     </div>
     <div id="map-offline" class="map-offline" hidden>SIN CONEXIÓN: EL MAPA NO CARGA, PERO TUS MISIONES GUARDADAS SÍ ESTÁN AQUÍ.</div>
-  </section>
-
-  <!-- Puntos de interés cercanos -->
-  <section id="poi-section" class="poi-section" hidden>
-    <h3>PUNTOS DE INTERÉS</h3>
-    <div id="poi-toggles" class="poi-toggles"></div>
-    <div id="poi-hint" class="hint"></div>
   </section>
 
   <!-- Llave de Mapbox: primer uso -->
@@ -127,26 +146,24 @@
       <p id="gps-diag-text" class="panel-meta">SIN DATOS AÚN.</p>
       <p class="hint">SI EL BOTÓN GPS NO RESPONDE, LEE ESTO Y MÁNDAME CAPTURA.</p>
     </div>
+    <!-- Categorías (0.1.0): las listas de Google Tasks y los calendarios
+         crean categorías solos; aquí se ven todas, se cambia el icono
+         de cada una y se añaden categorías manuales. -->
+    <div class="cat-settings">
+      <h3>CATEGORÍAS</h3>
+      <p class="hint">TOCA UNA CATEGORÍA PARA CAMBIAR SU ICONO.</p>
+      <div id="cat-list" class="cat-list"></div>
+      <div class="cat-add">
+        <input id="cat-new-name" type="text" placeholder="Nombre de la categoría" maxlength="40">
+        <button id="btn-cat-add" type="button" class="btn">AGREGAR CATEGORÍA</button>
+      </div>
+      <div id="icon-picker" class="icon-picker" hidden>
+        <h3>ICONO DE <span id="icon-picker-name"></span></h3>
+        <div id="icon-grid" class="icon-grid"></div>
+        <button id="btn-icon-close" type="button" class="btn">CERRAR</button>
+      </div>
+    </div>
   </section>
-
-  <!-- Filtros: solo iconos -->
-  <nav id="filters" aria-label="Filtrar misiones por tipo">
-    <button type="button" class="filter-btn active" data-filter="todas" aria-label="Todas las misiones" title="Todas">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M3 12h18"/><path d="M12 3c2.5 2.6 3.8 5.7 3.8 9S14.5 18.4 12 21c-2.5-2.6-3.8-5.7-3.8-9S9.5 5.6 12 3z"/></svg>
-    </button>
-    <button type="button" class="filter-btn" data-filter="trabajo" aria-label="Misiones de trabajo" title="Trabajo">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="7" width="18" height="13" rx="2"/><path d="M8 7V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><path d="M3 12h18"/></svg>
-    </button>
-    <button type="button" class="filter-btn" data-filter="tramite" aria-label="Misiones de trámite" title="Trámite">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/><path d="M9 13h6"/><path d="M9 17h6"/></svg>
-    </button>
-    <button type="button" class="filter-btn" data-filter="compras" aria-label="Misiones de compras" title="Compras">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="20" r="1.6"/><circle cx="18" cy="20" r="1.6"/><path d="M2 3h3l2.6 12.4a1.5 1.5 0 0 0 1.5 1.1h8.6a1.5 1.5 0 0 0 1.5-1.2L21 7H6"/></svg>
-    </button>
-    <button type="button" class="filter-btn" data-filter="casa" aria-label="Misiones de casa" title="Casa">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V21h14V9.5"/><path d="M9 21v-6h6v6"/></svg>
-    </button>
-  </nav>
 
   <!-- Acciones principales -->
   <div class="actions">
@@ -226,10 +243,7 @@
       </label>
       <label>TIPO
         <select id="form-type">
-          <option value="trabajo">TRABAJO</option>
-          <option value="tramite">TRÁMITE</option>
-          <option value="compras">COMPRAS</option>
-          <option value="casa">CASA</option>
+          <!-- Opciones desde las categorías (0.1.0), las pone openForm. -->
         </select>
       </label>
       <label>XP
@@ -253,7 +267,7 @@
     </form>
   </section>
 
-  <footer class="footer">TUS DATOS VIVEN SOLO EN ESTE DISPOSITIVO. NADA SE SUBE A UN SERVIDOR. · VERSIÓN 0.0.21</footer>
+  <footer class="footer">TUS DATOS VIVEN SOLO EN ESTE DISPOSITIVO. NADA SE SUBE A UN SERVIDOR. · VERSIÓN 0.1.0</footer>
 </div>
 
 <script src="app.js"></script>

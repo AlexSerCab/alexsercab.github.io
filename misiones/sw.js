@@ -5,7 +5,7 @@
 
 'use strict';
 
-var CACHE_NAME = 'misiones-v0.0.21'; /* 0.0.21 (8 dic 2026): botón propio para centrar (el GeolocateControl es un interruptor), diagnóstico GPS visible, toques en POIs por delegación, y reintento del estilo tras 429 de satélite. */
+var CACHE_NAME = 'misiones-v0.1.0'; /* 0.1.0 (8 dic 2026): sistema de categorías (4 base + listas de Tasks y calendarios), nombre solo "MISIONES", sin degradados (rosa sólido #ff2d78). */
 var APP_SHELL = [
   './',
   './index.html',

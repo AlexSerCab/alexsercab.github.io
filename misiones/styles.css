@@ -2,8 +2,9 @@
  * pedido de Alex: el rosa es el color principal, como el logo de GTA 6).
  * Rosa/magenta domina títulos, botones principales, barra de XP y acentos;
  * naranja y turquesa quedan como secundarios. Títulos enormes en
- * mayúsculas con degradado rosa. Se mantiene la lista estilo menú de
- * pausa, la tira fina de color a la izquierda por tipo y los iconos
+ * mayúsculas en rosa sólido, sin degradados (0.1.0, pedido de Alex: en
+ * GTA 6 el acento es totalmente rosa). Se mantiene la lista estilo menú
+ * de pausa, la tira fina de color a la izquierda por tipo y los iconos
  * minimalistas. Sin arte oficial de Rockstar: estilo inspirado. */
 
 :root {
@@ -21,9 +22,11 @@
   --vice-teal: #19d3c5;
   --vice-blue: #4f8cff;
   --vice-purple: #8b3dff;
-  /* Degradado rosa dominante: el rosa cubre la primera mitad, el
-     naranja queda de secundario y el turquesa solo cierra la cola. */
-  --sunset: linear-gradient(100deg, #ff2d78 0%, #ff5c8a 38%, #ff8a3d 68%, #19d3c5 100%);
+  /* Rosa sólido (0.1.0, pedido de Alex: "todos los degradados"): el
+     acento es totalmente rosa, como en GTA 6. --sunset ya no es un
+     degradado; todos los usos de background/border con esta variable
+     quedan en rosa sólido #ff2d78. */
+  --sunset: #ff2d78;
   /* Tira de color por tipo, como se aprobó: rosa trabajo, azul trámite,
      verde compras, amarillo casa. No se toca. */
   --trabajo: #ff2d78;
@@ -43,9 +46,7 @@
 html, body {
   margin: 0;
   padding: 0;
-  background:
-    radial-gradient(120% 34% at 50% 0%, rgba(255, 45, 120, 0.28) 0%, rgba(255, 138, 61, 0.12) 45%, rgba(11, 8, 18, 0) 70%),
-    var(--bg);
+  background: var(--bg); /* 0.1.0: sin brillo radial rosa/naranja en el fondo. */
   background-attachment: fixed;
   color: var(--text);
   font-family: "Archivo", "Arial Black", "Helvetica Neue", Arial, sans-serif;
@@ -108,8 +109,7 @@ button { cursor: pointer; }
   justify-content: space-between;
   gap: 12px;
   padding: 20px 0 12px;
-  border-bottom: 3px solid transparent;
-  border-image: var(--sunset) 1;
+  border-bottom: 3px solid var(--sunset); /* 0.1.0: borde sólido, sin border-image con degradado. */
 }
 
 .hud-title h1 {
@@ -120,12 +120,6 @@ button { cursor: pointer; }
   background-clip: text;
   color: transparent;
   -webkit-text-fill-color: transparent;
-}
-
-.hud-sub {
-  font-size: 20px;
-  color: var(--vice-hot);
-  letter-spacing: 0.35em;
 }
 
 .hud-xp { min-width: 200px; flex: 1; max-width: 320px; }
@@ -191,7 +185,10 @@ button { cursor: pointer; }
 
 #map {
   width: 100%;
-  height: 320px;
+  /* Forma 2 (0.1.0): el mapa es el protagonista, a pantalla casi
+     completa; la leyenda flota encima a la izquierda. */
+  height: min(72vh, 620px);
+  min-height: 380px;
   background: #111;
   border: 1px solid var(--line);
 }
@@ -361,17 +358,6 @@ button { cursor: pointer; }
 }
 
 /* ---------- Puntos de interés ---------- */
-.poi-section {
-  margin-top: 12px;
-  background: var(--panel);
-  border: 1px solid var(--line);
-  padding: 12px;
-}
-
-.poi-section h3 {
-  font-size: 15px;
-  margin-bottom: 8px;
-}
 
 .poi-toggles {
   display: flex;
@@ -508,15 +494,23 @@ button { cursor: pointer; }
 }
 
 /* ---------- Ficha de misión sobre el mapa (popup estilo GTA) ---------- */
+/* La ficha (misión o POI) debe caber completa en la ventana del móvil
+   (0.1.0, reporte de Alex: la ficha del POI para iniciar ruta salía
+   muy grande y no se veía completa): alto máximo con scroll interno,
+   sin recortar los botones CÓMO LLEGAR / ABRIR EN MAPS / USAR COMO
+   LUGAR, que van al final de la ficha. */
+.mapboxgl-popup { max-width: min(320px, calc(100vw - 24px)); }
+
 .mapboxgl-popup-content {
   background: var(--panel);
   color: var(--text);
   border: 2px solid var(--line);
-  border-top: 5px solid transparent;
-  border-image: var(--sunset) 1;
+  border-top: 5px solid var(--sunset); /* 0.1.0: sólido, sin border-image. */
   border-radius: 0;
   padding: 14px;
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.7);
+  max-height: calc(100dvh - 140px);
+  overflow-y: auto;
 }
 
 .mapboxgl-popup-close-button {
@@ -626,37 +620,121 @@ button { cursor: pointer; }
   margin: 4px 0 8px;
 }
 
-/* ---------- Filtros: solo iconos ---------- */
-#filters {
-  display: flex;
-  gap: 10px;
-  justify-content: center;
-  margin: 16px 0 12px;
+/* ---------- Leyenda Forma 2 (mapa del menú de GTA 6, 0.1.0) ----------
+ * Panel flotante sobre el mapa, a la izquierda bajo los botones de
+ * estilo: filas con icono + nombre + conteo. Las filas SON el selector
+ * de tipo. Debajo, LUGARES con los filtros de POI y la entrada
+ * SUGERENCIAS. Se cierra con la ✕ y se reabre con la pastilla. */
+.legend {
+  position: absolute;
+  left: 10px;
+  top: 56px;
+  z-index: 5;
+  width: 248px;
+  max-width: calc(100% - 20px);
+  max-height: calc(100% - 66px);
+  overflow-y: auto;
+  background: rgba(11, 8, 18, 0.92);
+  border: 2px solid var(--line);
+  padding: 10px;
 }
 
-.filter-btn {
-  width: 52px;
-  height: 52px;
-  border-radius: 50%;
-  border: 2px solid var(--line);
-  background: var(--panel);
-  color: #fff;
+.legend-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-family: "Anton", "Arial Black", "Helvetica Neue", Arial, sans-serif;
+  font-size: 18px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.legend-close {
+  background: none;
+  border: none;
+  color: var(--muted);
+  font-size: 18px;
+  padding: 2px 8px;
+}
+
+.legend-section { margin-top: 12px; }
+
+.legend-section h3 {
+  font-size: 13px;
+  letter-spacing: 0.08em;
+  color: var(--muted);
+  margin-bottom: 6px;
+}
+
+.legend-filters {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.legend-row {
   display: flex;
   align-items: center;
-  justify-content: center;
-  padding: 0;
-}
-
-.filter-btn svg { width: 26px; height: 26px; }
-
-.filter-btn.active {
-  border-color: transparent;
-  background:
-    linear-gradient(var(--panel), var(--panel)) padding-box,
-    var(--sunset) border-box;
+  gap: 10px;
+  width: 100%;
+  background: none;
   border: 2px solid transparent;
-  box-shadow: 0 0 12px rgba(255, 45, 120, 0.55);
+  border-left: 4px solid transparent;
+  color: var(--text);
+  padding: 7px 8px;
+  font-size: 13px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  text-align: left;
 }
+
+.legend-row-icon { width: 22px; height: 22px; flex: none; display: flex; }
+.legend-row-icon svg { width: 22px; height: 22px; display: block; }
+
+.legend-row-name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.legend-row-count {
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  padding: 1px 7px;
+  font-size: 12px;
+  flex: none;
+}
+
+.legend-row.active {
+  border-left-color: var(--sunset);
+  background: rgba(255, 45, 120, 0.14);
+}
+
+.legend-row.active .legend-row-count {
+  background: var(--sunset);
+  color: #000;
+  border-color: transparent;
+}
+
+.legend-sugerencias { border-left-color: var(--line); }
+
+.btn-legend {
+  position: absolute;
+  left: 10px;
+  top: 56px;
+  z-index: 6;
+  background: rgba(11, 8, 18, 0.92);
+  color: var(--text);
+  border: 2px solid var(--line);
+  padding: 8px 12px;
+  font-size: 12px;
+  font-weight: 900;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+/* Los filtros de POI viven en la leyenda: chips pequeños en varias
+   filas, con el aviso de conteo debajo. */
+#legend .poi-toggles { gap: 6px; }
+#legend .poi-toggle { font-size: 10px; padding: 5px 8px; }
+#legend .poi-hint-text { font-size: 11px; }
 
 /* ---------- Botones ---------- */
 .btn {
@@ -764,8 +842,7 @@ button { cursor: pointer; }
   position: relative;
   background: var(--panel);
   border: 2px solid var(--line);
-  border-top: 5px solid transparent;
-  border-image: var(--sunset) 1;
+  border-top: 5px solid var(--sunset); /* 0.1.0: sólido, sin border-image. */
   padding: 20px 16px;
   margin-top: 16px;
 }
@@ -895,8 +972,7 @@ button { cursor: pointer; }
 .form-wrap {
   background: var(--panel);
   border: 2px solid var(--line);
-  border-top: 5px solid transparent;
-  border-image: var(--sunset) 1;
+  border-top: 5px solid var(--sunset); /* 0.1.0: sólido, sin border-image. */
   padding: 20px 16px;
   margin-top: 16px;
 }
@@ -966,7 +1042,77 @@ button { cursor: pointer; }
 
 @media (max-width: 480px) {
   .hud-title h1 { font-size: 34px; }
-  #map { height: 260px; }
+  /* Forma 2: el mapa sigue siendo el protagonista también en móvil. */
+  #map { height: min(68vh, 520px); min-height: 340px; }
   .map-card { width: 170px; }
   .mission-title { font-size: 17px; }
+  /* Ficha compacta en móvil: menos relleno y botones más bajos para
+     que quepa completa sin recortar CÓMO LLEGAR / ABRIR EN MAPS. */
+  .mapboxgl-popup-content { padding: 10px; }
+  .mission-popup-actions .btn { padding: 10px 12px; font-size: 13px; }
+  .legend { width: 230px; }
 }
+
+/* ---------- Categorías (0.1.0) ---------- */
+.cat-settings { margin-top: 16px; border-top: 2px solid var(--line); padding-top: 12px; }
+
+.cat-settings h3 { font-size: 18px; margin-bottom: 6px; }
+
+.cat-list { display: flex; flex-direction: column; gap: 6px; margin: 8px 0 12px; }
+
+.cat-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  background: var(--panel-2);
+  border: 2px solid var(--line);
+  color: var(--text);
+  padding: 8px 10px;
+  font-size: 13px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  text-align: left;
+}
+
+.cat-row-icon { display: flex; width: 24px; height: 24px; flex: none; }
+.cat-row-icon svg { width: 24px; height: 24px; }
+.cat-row-name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cat-row-color { width: 14px; height: 14px; border-radius: 50%; flex: none; border: 1px solid rgba(255, 255, 255, 0.35); }
+
+.cat-add { display: flex; gap: 8px; flex-wrap: wrap; }
+.cat-add input {
+  flex: 1;
+  min-width: 160px;
+  background: var(--panel-2);
+  border: 2px solid var(--line);
+  color: var(--text);
+  padding: 10px 12px;
+  font-size: 14px;
+}
+
+.icon-picker { margin-top: 14px; }
+.icon-picker h3 { font-size: 16px; margin-bottom: 8px; }
+
+.icon-grid {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.icon-pick {
+  aspect-ratio: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--panel-2);
+  border: 2px solid var(--line);
+  color: #fff;
+  padding: 6px;
+}
+
+.icon-pick svg { width: 26px; height: 26px; }
+
+.icon-pick.active { border-color: var(--sunset); box-shadow: 0 0 10px rgba(255, 45, 120, 0.5); }
