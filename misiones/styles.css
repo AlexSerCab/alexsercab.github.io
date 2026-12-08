@@ -380,6 +380,15 @@ button { cursor: pointer; }
   display: block;
 }
 
+/* ---------- Título del filtro activo sobre la lista ---------- */
+.filter-title {
+  margin: 2px 2px 10px;
+  font-family: "Anton", "Arial Black", "Helvetica Neue", Arial, sans-serif;
+  font-size: 18px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
 /* ---------- Grupo de misiones completadas ---------- */
 .mission-group-head {
   margin: 16px 0 8px;

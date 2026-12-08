@@ -5,7 +5,7 @@
 
 'use strict';
 
-var CACHE_NAME = 'misiones-v0.0.10'; /* 0.0.10 (8 dic 2026): la ficha del POI ya no se cierra si la ruta falla; muestra el motivo y deja ABRIR EN MAPS a la mano. */
+var CACHE_NAME = 'misiones-v0.0.11'; /* 0.0.11 (8 dic 2026): título del filtro activo sobre las tareas. */
 var APP_SHELL = [
   './',
   './index.html',

@@ -723,6 +723,14 @@ function appendMissionRow(list, m) {
 
 function renderList() {
   var list = $('mission-list');
+  /* Título del filtro activo sobre las tareas (8 dic 2026, pedido de
+     Alex): al tocar un tipo de misión aparece su nombre arriba de la
+     lista, con el color del tipo. */
+  var titleEl = $('filter-title');
+  if (titleEl) {
+    titleEl.textContent = filter === 'todas' ? 'TODAS LAS MISIONES' : (TYPE_LABELS[filter] || filter.toUpperCase());
+    titleEl.style.color = TYPE_COLORS[filter] || '#ffffff';
+  }
   /* Si el panel estaba en línea dentro de la lista, sacarlo antes de
      vaciarla para no destruirlo. OJO: al sacarlo queda DESCONECTADO del
      documento, y getElementById ya no lo encuentra: por eso se pasa la
