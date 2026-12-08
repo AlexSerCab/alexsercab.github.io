@@ -25,9 +25,15 @@ var BASE_CATEGORIES = [
   { id: 'misiones-principales', name: 'Misiones Principales', icon: 'estrella', color: '#FF2D78' },
   { id: 'misiones-secundarias', name: 'Misiones Secundarias', icon: 'lista', color: '#2D7DFF' },
   { id: 'casa', name: 'Casa', icon: 'casa', color: '#FFD60A' },
-  { id: 'lista-de-compras', name: 'Lista de Compras', icon: 'carrito', color: '#2ECC71' }
+  /* 0.1.1 (8 dic 2026, Alex): Lista de Compras en verde billete estilo
+     dinero de GTA (#85BB65), no el verde brillante anterior. */
+  { id: 'lista-de-compras', name: 'Lista de Compras', icon: 'carrito', color: '#85BB65' }
 ];
 var CATEGORY_COLOR_PALETTE = ['#FF8A3D', '#19D3C5', '#4F8CFF', '#8B3DFF', '#FF5C8A', '#FFC93D', '#FF3B30', '#2ECC71'];
+/* Colores fijos por icono (0.1.1, 8 dic 2026, Alex): Finanzas (billete)
+   siempre morado estilo "buckme" de GTA (#8B3DFF), nunca un color de
+   la paleta al azar. */
+var CATEGORY_ICON_COLORS = { finanzas: '#8B3DFF' };
 var LEGACY_TYPE_MAP = { tramite: 'misiones-secundarias', compras: 'lista-de-compras' };
 /* trabajo y casa ya son su propio slug: solo hay que asegurar que la
    categoría "Trabajo" exista. */
@@ -89,11 +95,14 @@ function loadCategories() {
   stored.forEach(function (s) {
     if (!s || !s.id || !s.name) return;
     if (categoryById(s.id)) return;
+    /* 0.1.1: el color fijo por icono (p. ej. Finanzas morado) gana
+       sobre el guardado, para migrar las creadas en la 0.1.0. */
+    var extraIcon = s.icon || iconForName(s.name);
     categories.push({
       id: s.id,
       name: s.name,
-      icon: s.icon || iconForName(s.name),
-      color: s.color || CATEGORY_COLOR_PALETTE[0],
+      icon: extraIcon,
+      color: CATEGORY_ICON_COLORS[extraIcon] || s.color || CATEGORY_COLOR_PALETTE[0],
       base: false
     });
   });
@@ -124,11 +133,14 @@ function ensureCategory(name, iconId) {
   if (c) return c;
   var extras = 0;
   categories.forEach(function (x) { if (!x.base) extras++; });
+  /* 0.1.1: el color fijo por icono (p. ej. Finanzas morado) gana
+     sobre la paleta. */
+  var icon = iconId || iconForName(n);
   c = {
     id: id,
     name: n,
-    icon: iconId || iconForName(n),
-    color: CATEGORY_COLOR_PALETTE[extras % CATEGORY_COLOR_PALETTE.length],
+    icon: icon,
+    color: CATEGORY_ICON_COLORS[icon] || CATEGORY_COLOR_PALETTE[extras % CATEGORY_COLOR_PALETTE.length],
     base: false
   };
   categories.push(c);
@@ -345,9 +357,12 @@ function showNotice(msg) {
   n.hidden = false;
 }
 
+/* Aviso flash estilo barra abajo (0.1.1): el texto va en #flash-text
+   para no borrar el icono de mira ni la franja rosa al escribir. */
 function flash(msg) {
   var f = $('flash');
-  f.textContent = msg;
+  var t = $('flash-text');
+  if (t) t.textContent = msg; else f.textContent = msg;
   f.hidden = false;
   clearTimeout(flash._t);
   flash._t = setTimeout(function () { f.hidden = true; }, 4000);
@@ -891,7 +906,9 @@ var CATEGORY_ICON_KEYWORDS = [
   ['amigos', ['amigo']],
   ['salud', ['salud', 'medico', 'doctor', 'clinica', 'hospital']],
   ['ejercicio', ['ejercicio', 'gym', 'gimnasio', 'deporte', 'correr', 'futbol', 'padel']],
-  ['finanzas', ['finanza', 'dinero', 'banco', 'pago', 'factura', 'impuesto']],
+  /* 0.1.1 (8 dic 2026, Alex): listas de banco/dinero (banco, finanzas,
+     dinero, pagos, cuentas, tarjeta, etc.) caen en Finanzas. */
+  ['finanzas', ['finanza', 'dinero', 'banco', 'pago', 'factura', 'impuesto', 'cuenta', 'tarjeta', 'credito', 'debito', 'ahorro', 'presupuesto', 'deuda', 'nomina', 'salario']],
   ['estudios', ['estudio', 'escuela', 'clase', 'curso', 'universidad', 'tarea']],
   ['viajes', ['viaje', 'vacacion', 'vuelo', 'hotel']],
   ['carro', ['carro', 'auto', 'coche', 'mecanica']],
@@ -1503,30 +1520,58 @@ function completedXP(list) {
   return t;
 }
 
+/* Distancia desde el usuario a la misión, para la tarjeta horizontal
+   (0.1.1, boceto "Misiones activas"): solo si la misión tiene
+   coordenadas y hay ubicación GPS guardada; si no, cadena vacía. */
+function missionDistanceText(m) {
+  if (m.lat == null || m.lng == null || !userLocation) return '';
+  var d = distanceKm(userLocation[0], userLocation[1], m.lng, m.lat);
+  if (d < 1) return 'A ' + Math.round(d * 1000) + ' M';
+  return 'A ' + d.toFixed(1).replace('.', ',') + ' KM';
+}
+
 function appendMissionRow(list, m) {
   var row = document.createElement('div');
   row.className = 'mission-row';
   row.setAttribute('data-mission-id', m.id);
   var btn = document.createElement('button');
   btn.type = 'button';
-  btn.className = 'mission-item tipo-' + m.type + (m.completed ? ' completed' : '') +
+  btn.className = 'mission-item' + (m.completed ? ' completed' : '') +
     (m.id === selectedId ? ' selected' : '');
-  btn.style.borderLeftColor = categoryColor(m.type); /* El color va en línea: las categorías son dinámicas y las reglas .tipo-* del CSS solo cubren las viejas. */
-  var meta = categoryLabel(m.type);
-  if (m.due) meta += ' · LÍMITE ' + m.due;
-  if (m.place) meta += ' · ' + m.place;
-  if (m.sourceCalendar) meta += ' · 📅 ' + m.sourceCalendar;
-  if (m.example) meta += ' · EJEMPLO';
+  /* Tarjeta horizontal estilo "Misiones activas" (0.1.1, boceto de
+     Alex): portada con el color de la categoría y el icono blanco del
+     tipo (no hay fotos en las misiones reales), pastilla del tipo en
+     su propio slot arriba del título —nunca pegada al título (reporte
+     de Alex 8 dic 2026: "SEGUIMIENTO 10PEARLS TRABAJO" se veía
+     empalmado)—, título en sus propias líneas, descripción, meta con
+     distancia y etiqueta NEW QUEST si es reciente; la recompensa es el
+     XP, no $. La duración no existe en los datos de la misión, así
+     que no se muestra. */
+  var metaParts = [];
+  var dist = missionDistanceText(m);
+  if (dist) metaParts.push(dist);
+  if (m.due) metaParts.push('LÍMITE ' + m.due);
+  if (m.place) metaParts.push(m.place);
+  if (m.sourceCalendar) metaParts.push(m.sourceCalendar);
+  if (m.example) metaParts.push('EJEMPLO');
   if (m.items) {
     var doneCount = m.items.filter(function (it) { return it.done; }).length;
-    meta += ' · BOTÍN ' + doneCount + '/' + m.items.length;
+    metaParts.push('BOTÍN ' + doneCount + '/' + m.items.length);
   }
+  var meta = metaParts.join(' · ');
+  var note = (m.desc || '').trim();
+  if (note.length > 80) note = note.slice(0, 77) + '…';
   btn.innerHTML =
+    '<span class="mission-cover" style="background:' + categoryColor(m.type) + '">' + categoryIcon(m.type) + '</span>' +
     '<span class="mission-body">' +
+      '<span class="mission-type-chip" style="color:' + categoryColor(m.type) + '">' + categoryIcon(m.type) + esc(categoryLabel(m.type)) + '</span>' +
       '<span class="mission-title">' + esc(m.title) + '</span>' +
-      '<span class="mission-meta">' + esc(meta) + '</span>' +
+      (note ? '<span class="mission-desc">' + esc(note) + '</span>' : '') +
+      ((meta || isNewMission(m)) ? '<span class="mission-meta">' + esc(meta) +
+        (isNewMission(m) ? ' <span class="mission-new">NEW QUEST</span>' : '') +
+      '</span>' : '') +
     '</span>' +
-    '<span class="mission-xp">' + (m.xp || XP_PER_MISSION) + ' XP</span>';
+    '<span class="mission-xp">+' + (m.xp || XP_PER_MISSION) + ' XP</span>';
   btn.addEventListener('click', function () { selectMission(m.id, true, true); });
   row.appendChild(btn);
   list.appendChild(row);
@@ -1588,6 +1633,9 @@ function renderFilters() {
       var btns = nav.querySelectorAll('.legend-row');
       btns.forEach(function (x) { x.classList.toggle('active', x === btn); });
       renderList();
+      /* 0.1.1: al cambiar el filtro se redibujan también los pines y
+         las tarjetas del mapa, no solo la lista. */
+      renderMarkers();
     });
   }
 }
@@ -1770,12 +1818,18 @@ function selectMission(id, centerMap, scrollToPanel) {
   $('mission-panel').hidden = false;
   $('map-apps').hidden = true;
   $('panel-title').textContent = m.title;
-  var meta = categoryLabel(m.type) + ' · ' + (m.xp || XP_PER_MISSION) + ' XP' +
+  /* Ficha (0.1.1, estética unificada): el tipo va en la meta, en su
+     propia línea bajo el título —nunca pegado a él—; el XP lleva el +
+     como en la lista y en la tarjeta del mapa; la distancia aparece
+     cuando la misión tiene coordenadas y hay GPS. Sin emoji. */
+  var dist = missionDistanceText(m);
+  var meta = categoryLabel(m.type) + ' · +' + (m.xp || XP_PER_MISSION) + ' XP' +
+    (dist ? ' · ' + dist : '') +
     (m.due ? ' · LÍMITE ' + m.due : '') + (m.completed ? ' · COMPLETADA' : '');
   $('panel-meta').textContent = meta;
   var pd = $('panel-desc');
   if (m.desc) { pd.textContent = m.desc; pd.hidden = false; } else { pd.hidden = true; }
-  $('panel-place').textContent = m.place ? ('📍 ' + m.place) : 'Sin lugar asignado.';
+  $('panel-place').textContent = m.place ? m.place : 'Sin lugar asignado.';
   $('btn-complete').disabled = !!m.completed;
   $('btn-complete').textContent = m.completed ? 'MISIÓN COMPLETADA' : 'COMPLETAR MISIÓN · +' + (m.xp || XP_PER_MISSION) + ' XP';
   renderLoot(m);
@@ -2174,6 +2228,9 @@ function renderMarkers() {
   markers = {};
   missions.forEach(function (m) {
     if (m.lat == null || m.lng == null) return;
+    /* 0.1.1: la leyenda filtra también el mapa: con una categoría
+       seleccionada, solo sus misiones tienen pin (y tarjeta). */
+    if (filter !== 'todas' && m.type !== filter) return;
     var el = document.createElement('div');
     el.className = 'map-pin' + (m.completed ? ' done' : '');
     el.style.background = categoryColor(m.type);
@@ -2211,13 +2268,19 @@ function renderMapCards() {
   if (zoom < MIN_CARD_ZOOM) return; /* Alejado: sin tarjetas (0.0.17). */
   missions.forEach(function (m) {
     if (m.completed || m.lat == null || m.lng == null) return;
+    /* 0.1.1: la leyenda filtra también el mapa (igual que los pines). */
+    if (filter !== 'todas' && m.type !== filter) return;
     if (bounds && !bounds.contains([m.lng, m.lat])) return;
     var el = document.createElement('div');
     el.className = 'map-card';
     el.style.borderLeftColor = categoryColor(m.type);
+    /* 0.1.1, estética "Misiones activas": la portada de la tarjeta es
+       el color de la categoría con el icono blanco del tipo (igual que
+       la tarjeta de la lista), no la inicial del título en negro. */
     var icon = document.createElement('span');
     icon.className = 'map-card-icon';
-    icon.textContent = ((m.title || '?').trim().charAt(0) || '?').toUpperCase();
+    icon.style.background = categoryColor(m.type);
+    icon.innerHTML = categoryIcon(m.type);
     var body = document.createElement('div');
     body.className = 'map-card-body';
     var title = document.createElement('span');
@@ -2238,6 +2301,14 @@ function renderMapCards() {
       tag.className = 'map-card-new';
       tag.textContent = 'NEW QUEST';
       meta.appendChild(tag);
+    }
+    /* Distancia desde el usuario, cuando existe (igual que en la lista). */
+    var dist = missionDistanceText(m);
+    if (dist) {
+      var d = document.createElement('span');
+      d.className = 'map-card-dist';
+      d.textContent = dist;
+      meta.appendChild(d);
     }
     var xp = document.createElement('span');
     xp.className = 'map-card-xp';
@@ -2303,20 +2374,23 @@ function openMissionPopup(m) {
   chip.textContent = categoryLabel(m.type);
   var xp = document.createElement('span');
   xp.className = 'mission-popup-xp';
-  xp.textContent = (m.xp || XP_PER_MISSION) + ' XP';
+  xp.textContent = '+' + (m.xp || XP_PER_MISSION) + ' XP';
   head.appendChild(chip);
   head.appendChild(xp);
   var title = document.createElement('h3');
   title.textContent = m.title;
   var desc = document.createElement('p');
   desc.className = 'mission-popup-desc';
-  desc.textContent = m.desc || (m.place ? '📍 ' + m.place : 'Sin descripción.');
+  desc.textContent = m.desc || (m.place ? m.place : 'Sin descripción.');
   var meta = document.createElement('p');
   meta.className = 'mission-popup-meta';
   var metaParts = [];
-  if (m.place) metaParts.push('📍 ' + m.place);
+  if (m.place) metaParts.push(m.place);
+  /* 0.1.1: distancia desde el usuario, cuando existe. Sin emoji. */
+  var dist = missionDistanceText(m);
+  if (dist) metaParts.push(dist);
   if (m.due) metaParts.push('LÍMITE ' + m.due);
-  if (m.sourceCalendar) metaParts.push('📅 ' + m.sourceCalendar);
+  if (m.sourceCalendar) metaParts.push(m.sourceCalendar);
   if (m.completed) metaParts.push('COMPLETADA');
   meta.textContent = metaParts.join(' · ') || 'Sin lugar asignado.';
   var actions = document.createElement('div');
@@ -3029,6 +3103,11 @@ function fetchCalendarEvents() {
     });
 }
 
+/* 0.1.1: sugerencias que quedan por importar en cada panel (para
+   AGREGAR TODAS / AGREGAR SELECCIÓN y quitar las ya importadas). */
+var calSuggestions = [];
+var taskSuggestions = [];
+
 function renderCalendarSuggestions(events, failedCalendars) {
   var box = $('cal-suggestions');
   var ul = $('cal-list');
@@ -3036,23 +3115,35 @@ function renderCalendarSuggestions(events, failedCalendars) {
   if (!events.length) {
     ul.innerHTML = '<li>No hay eventos en los próximos 30 días.</li>';
   }
-  events.forEach(function (ev) {
+  calSuggestions = events.slice();
+  events.forEach(function (ev, i) {
     var li = document.createElement('li');
     var start = ev.start && (ev.start.dateTime || ev.start.date);
     var when = start ? start.slice(0, 10) : 'Sin fecha';
     var span = document.createElement('span');
     span.textContent = (ev.summary || 'Evento sin título') + ' · ' + when +
       (ev.location ? ' · ' + ev.location : '') +
-      (ev.calendarName ? ' · 📅 ' + ev.calendarName : '');
+      (ev.calendarName ? ' · ' + ev.calendarName : '');
+    /* 0.1.1: casilla para AGREGAR SELECCIÓN (desmarcada por defecto;
+       desactivada si el evento ya es misión, que no se puede duplicar). */
+    var already = missionWithTitleExists(ev.summary || 'Evento sin título');
+    var cb = document.createElement('input');
+    cb.type = 'checkbox';
+    cb.className = 'sug-check';
+    cb.setAttribute('data-idx', String(i));
+    cb.disabled = already;
     var btn = document.createElement('button');
     btn.type = 'button';
     btn.className = 'btn';
-    btn.textContent = 'AGREGAR';
+    btn.textContent = already ? 'YA ESTÁ' : 'AGREGAR';
+    btn.disabled = already;
     btn.addEventListener('click', function () {
       addMissionFromEvent(ev);
       btn.disabled = true;
       btn.textContent = 'AGREGADA';
+      cb.disabled = true;
     });
+    li.appendChild(cb);
     li.appendChild(span);
     li.appendChild(btn);
     ul.appendChild(li);
@@ -3065,6 +3156,10 @@ function renderCalendarSuggestions(events, failedCalendars) {
 }
 
 function addMissionFromEvent(ev) {
+  /* 0.1.1: sin duplicados (también en la importación masiva): si el
+     título ya es una misión activa, no se importa. Devuelve true solo
+     si se agregó. */
+  if (missionWithTitleExists(ev.summary || 'Evento sin título')) return false;
   var start = ev.start && (ev.start.dateTime || ev.start.date);
   var m = {
     id: uid(),
@@ -3089,6 +3184,7 @@ function addMissionFromEvent(ev) {
   renderAll();
   if (m.place) geocodeAndAttach(m); /* Coordenadas reales de la API, nunca inventadas. */
   flash('MISIÓN AGREGADA DESDE TU CALENDARIO');
+  return true;
 }
 
 /* ---------------- Google Tasks (solo lectura) ---------------- */
@@ -3194,21 +3290,23 @@ function getOrCreateSuperMission() {
 }
 
 function addTaskAsMission(task, listTitle) {
+  /* 0.1.1: devuelve true solo si se importó (misión nueva o artículo
+     al súper); false si ya estaba o no tenía título. */
   var title = (task.title || '').trim();
-  if (!title) return;
+  if (!title) return false;
   /* Tareas de una lista de compras/súper: van al botín, no como misión suelta. */
   if (isShoppingList(listTitle)) {
     var sup = getOrCreateSuperMission();
     var exists = sup.items.some(function (it) { return it.name.trim().toLowerCase() === title.toLowerCase(); });
-    if (exists) return;
+    if (exists) return false;
     sup.items.push({ name: title, done: false });
     if (sup.completed) sup.completed = false; /* Reabre la recolección si se agregan artículos. */
     saveMissions();
     renderAll();
     flash('ARTÍCULO AGREGADO AL BOTÍN DE "HACER EL SÚPER"');
-    return;
+    return true;
   }
-  if (missionWithTitleExists(title)) return;
+  if (missionWithTitleExists(title)) return false;
   var m = {
     id: uid(),
     title: title,
@@ -3229,20 +3327,22 @@ function addTaskAsMission(task, listTitle) {
   saveMissions();
   renderAll();
   flash('MISIÓN AGREGADA DESDE GOOGLE TASKS');
+  return true;
 }
 
 function renderTasksSuggestions(listsWithTasks) {
   var box = $('tasks-suggestions');
   var ul = $('tasks-list');
   ul.innerHTML = '';
+  taskSuggestions = listsWithTasks;
   var total = 0;
   listsWithTasks.forEach(function (entry) { total += entry.tasks.length; });
   if (!total) {
     ul.innerHTML = '<li>No hay tareas pendientes en Google Tasks.</li>';
   }
-  listsWithTasks.forEach(function (entry) {
+  listsWithTasks.forEach(function (entry, ei) {
     var listTitle = entry.list.title || 'Lista sin nombre';
-    entry.tasks.forEach(function (task) {
+    entry.tasks.forEach(function (task, ti) {
       var title = (task.title || '').trim();
       if (!title) return;
       var li = document.createElement('li');
@@ -3270,7 +3370,17 @@ function renderTasksSuggestions(listsWithTasks) {
         addTaskAsMission(task, listTitle);
         btn.disabled = true;
         btn.textContent = shopping ? 'AGREGADO AL SÚPER' : 'AGREGADA';
+        cb.disabled = true;
       });
+      /* 0.1.1: casilla para AGREGAR SELECCIÓN (desmarcada por defecto;
+         desactivada si la tarea ya está importada). */
+      var cb = document.createElement('input');
+      cb.type = 'checkbox';
+      cb.className = 'sug-check';
+      cb.setAttribute('data-entry', String(ei));
+      cb.setAttribute('data-idx', String(ti));
+      cb.disabled = btn.disabled;
+      li.appendChild(cb);
       li.appendChild(span);
       li.appendChild(btn);
       ul.appendChild(li);
@@ -3278,6 +3388,77 @@ function renderTasksSuggestions(listsWithTasks) {
   });
   box.hidden = false;
   box.scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
+/* ---------------- Importación masiva (0.1.1, aprobado por Alex) ----------------
+   AGREGAR TODAS importa todas las sugerencias del panel; AGREGAR
+   SELECCIÓN solo las marcadas. Sin duplicados (addMissionFromEvent y
+   addTaskAsMission devuelven false si el título ya existe). Las de
+   compras siguen yendo al botín del súper. Las importadas salen del
+   panel; si queda vacío, se muestra su estado vacío normal. */
+function bulkAddCalendar(all) {
+  var targets = [];
+  if (all) {
+    targets = calSuggestions.slice();
+  } else {
+    var checks = document.querySelectorAll('#cal-list .sug-check:checked');
+    for (var i = 0; i < checks.length; i++) {
+      var idx = parseInt(checks[i].getAttribute('data-idx'), 10);
+      if (!isNaN(idx) && calSuggestions[idx]) targets.push(calSuggestions[idx]);
+    }
+    if (!targets.length) { showNotice('MARCA AL MENOS UNA SUGERENCIA PARA AGREGAR LA SELECCIÓN.'); return; }
+  }
+  var added = 0;
+  targets.forEach(function (ev) { if (addMissionFromEvent(ev)) added++; });
+  /* Del panel salen las que ya son misión (importadas ahora o antes). */
+  calSuggestions = calSuggestions.filter(function (ev) {
+    return !missionWithTitleExists(ev.summary || 'Evento sin título');
+  });
+  renderCalendarSuggestions(calSuggestions, []);
+  if (added) flash(added + (added === 1 ? ' MISIÓN AGREGADA' : ' MISIONES AGREGADAS') + ' DESDE TU CALENDARIO');
+  else showNotice('NINGUNA SUGERENCIA NUEVA: TODAS YA ERAN MISIONES.');
+}
+
+function bulkAddTasks(all) {
+  var targets = [];
+  if (all) {
+    taskSuggestions.forEach(function (entry) {
+      var listTitle = entry.list.title || 'Lista sin nombre';
+      entry.tasks.forEach(function (task) { targets.push({ task: task, listTitle: listTitle }); });
+    });
+  } else {
+    var checks = document.querySelectorAll('#tasks-list .sug-check:checked');
+    for (var i = 0; i < checks.length; i++) {
+      var ei = parseInt(checks[i].getAttribute('data-entry'), 10);
+      var ti = parseInt(checks[i].getAttribute('data-idx'), 10);
+      if (isNaN(ei) || isNaN(ti)) continue;
+      var entry = taskSuggestions[ei];
+      if (!entry || !entry.tasks[ti]) continue;
+      targets.push({ task: entry.tasks[ti], listTitle: entry.list.title || 'Lista sin nombre' });
+    }
+    if (!targets.length) { showNotice('MARCA AL MENOS UNA SUGERENCIA PARA AGREGAR LA SELECCIÓN.'); return; }
+  }
+  var added = 0;
+  targets.forEach(function (t) { if (addTaskAsMission(t.task, t.listTitle)) added++; });
+  /* Del panel salen las que ya son misión (o ya están en el súper). */
+  taskSuggestions.forEach(function (entry) {
+    var listTitle = entry.list.title || 'Lista sin nombre';
+    entry.tasks = entry.tasks.filter(function (task) {
+      var title = (task.title || '').trim();
+      if (!title) return false;
+      if (isShoppingList(listTitle)) {
+        var sup = null;
+        for (var i = 0; i < missions.length; i++) {
+          if (missions[i].title.toLowerCase() === SUPER_TITLE.toLowerCase() && missions[i].items) { sup = missions[i]; break; }
+        }
+        return !(sup && sup.items.some(function (it) { return it.name.trim().toLowerCase() === title.toLowerCase(); }));
+      }
+      return !missionWithTitleExists(title);
+    });
+  });
+  renderTasksSuggestions(taskSuggestions);
+  if (added) flash(added + (added === 1 ? ' MISIÓN AGREGADA' : ' MISIONES AGREGADAS') + ' DESDE GOOGLE TASKS');
+  else showNotice('NINGUNA SUGERENCIA NUEVA: TODAS YA ERAN MISIONES.');
 }
 
 /* ---------------- Render general ---------------- */
@@ -3407,19 +3588,35 @@ function init() {
   });
   $('btn-icon-close').addEventListener('click', function () { $('icon-picker').hidden = true; });
 
-  /* Acciones */
-  $('btn-new').addEventListener('click', function () { openForm(null); });
+  /* Acciones: el botón grande + NUEVA MISIÓN ya no existe (0.1.1): la
+     estrella central de la barra inferior es la vía de crear. */
+  /* Barra inferior (0.1.1, bocetos de Alex): Mapa, Misiones, ★ Nueva
+     Misión, Ajustes. Solo secciones reales: no hay Equipo ni Perfil. */
+  $('btn-nav-map').addEventListener('click', function () {
+    var w = $('map-wrap'); if (w) w.scrollIntoView();
+  });
+  $('btn-nav-missions').addEventListener('click', function () {
+    var l = $('mission-list'); if (l) l.scrollIntoView();
+  });
+  $('btn-nav-new').addEventListener('click', function () { openForm(null); });
+  $('btn-nav-settings').addEventListener('click', openSettings);
   $('btn-cancel-form').addEventListener('click', closeForm);
   $('mission-form').addEventListener('submit', saveForm);
   $('form-place').addEventListener('input', onPlaceInput);
   $('btn-logout').addEventListener('click', logout);
-  $('btn-import-cal').addEventListener('click', importFromCalendar);
-  $('btn-import-tasks').addEventListener('click', importFromTasks);
+  /* 0.1.1: importar ya no tiene botones a la vista: todo vive detrás
+     de la entrada SUGERENCIAS de la leyenda (openSuggestions), que
+     abre los dos paneles (calendario y Tasks). */
   /* Al cerrar las sugerencias tras importar, reintentar en secuencia
      las misiones que quedaron sin coordenadas (p. ej. por haber tocado
      AGREGAR varias seguidas y saturar la API). */
   $('btn-close-cal').addEventListener('click', function () { $('cal-suggestions').hidden = true; regeocodeMissingCoords(); });
   $('btn-close-tasks').addEventListener('click', function () { $('tasks-suggestions').hidden = true; regeocodeMissingCoords(); });
+  /* 0.1.1: importación masiva (aprobada por Alex). */
+  $('btn-cal-all').addEventListener('click', function () { bulkAddCalendar(true); });
+  $('btn-cal-selected').addEventListener('click', function () { bulkAddCalendar(false); });
+  $('btn-tasks-all').addEventListener('click', function () { bulkAddTasks(true); });
+  $('btn-tasks-selected').addEventListener('click', function () { bulkAddTasks(false); });
   $('btn-close-panel').addEventListener('click', function () {
     $('mission-panel').hidden = true;
     selectedId = null;

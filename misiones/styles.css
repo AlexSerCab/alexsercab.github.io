@@ -31,7 +31,7 @@
      verde compras, amarillo casa. No se toca. */
   --trabajo: #ff2d78;
   --tramite: #2d7dff;
-  --compras: #2ecc71;
+  --compras: #85bb65; /* 0.1.1: verde billete estilo dinero de GTA, no el verde brillante. */
   --casa: #ffd60a;
   --danger: #ff3b30;
 }
@@ -55,7 +55,7 @@ html, body {
 
 body { font-size: 16px; line-height: 1.4; }
 
-#app { max-width: 720px; margin: 0 auto; padding: 0 12px 40px; }
+#app { max-width: 720px; margin: 0 auto; padding: 0 12px calc(104px + env(safe-area-inset-bottom, 0px)); } /* 0.1.1: hueco para la barra inferior fija. */
 
 h1, h2, h3 {
   text-transform: uppercase;
@@ -84,22 +84,54 @@ button { cursor: pointer; }
   letter-spacing: 0.03em;
 }
 
+/* Aviso flash estilo barra abajo (0.1.1, boceto elegido por Alex): el
+   aviso viejo era gigante, con degradado y letras enormes ("feo y
+   barato"). Ahora es una barra delgada oscura, con franja rosa sólida
+   a la izquierda, icono de mira y texto blanco pequeño; flota sobre la
+   barra inferior de navegación. El mismo estilo cubre todos los avisos
+   flash (errores y confirmaciones), porque todos pasan por flash(). */
 .flash {
   position: fixed;
-  top: 12px;
-  left: 50%;
-  transform: translateX(-50%);
+  left: 12px;
+  right: 12px;
+  bottom: calc(68px + env(safe-area-inset-bottom, 0px));
   z-index: 999;
-  background: var(--sunset);
-  color: #000;
-  font-weight: 900;
-  font-size: 18px;
+  max-width: 696px;
+  margin: 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  background: rgba(11, 8, 18, 0.96);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 10px 14px;
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 700;
   text-transform: uppercase;
-  padding: 14px 20px;
-  text-align: center;
-  box-shadow: 0 0 0 4px #000, 0 0 24px rgba(255, 45, 120, 0.55);
-  max-width: 92vw;
+  letter-spacing: 0.03em;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.7);
 }
+
+.flash-bar {
+  flex: none;
+  width: 4px;
+  align-self: stretch;
+  background: var(--sunset);
+  border-radius: 2px;
+}
+
+.flash-icon {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  display: flex;
+  color: #fff;
+}
+
+.flash-icon svg { width: 18px; height: 18px; display: block; }
+
+#flash-text { flex: 1; min-width: 0; }
 
 /* ---------- HUD ---------- */
 #hud {
@@ -300,12 +332,10 @@ button { cursor: pointer; }
   display: flex;
   align-items: center;
   justify-content: center;
-  background: #000;
-  color: var(--vice-pink);
-  font-family: "Anton", "Arial Black", "Helvetica Neue", Arial, sans-serif;
-  font-size: 18px;
-  line-height: 1;
+  color: #fff; /* 0.1.1: portada con el color de la categoría (en línea) y el icono blanco del tipo; antes era la inicial del título en rosa sobre negro. */
 }
+
+.map-card-icon svg { width: 18px; height: 18px; display: block; }
 
 .map-card-body {
   flex: 1;
@@ -347,6 +377,12 @@ button { cursor: pointer; }
   font-weight: 900;
   letter-spacing: 0.05em;
   padding: 2px 5px;
+}
+
+.map-card-dist {
+  font-size: 11px;
+  color: var(--muted);
+  white-space: nowrap;
 }
 
 .map-card-xp {
@@ -762,14 +798,68 @@ button { cursor: pointer; }
   color: var(--danger);
 }
 
-.actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 10px;
-  margin-bottom: 16px;
+/* ---------- Barra inferior de navegación (0.1.1, bocetos de Alex) ----------
+ * Fija abajo: Mapa, Misiones, ★ central rosa (Nueva Misión) y Ajustes.
+ * Solo secciones reales: no hay Equipo ni Perfil. La estrella
+ * REEMPLAZA al botón grande + NUEVA MISIÓN de .actions. */
+.bottom-nav {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 900;
+  background: rgba(11, 8, 18, 0.97);
+  border-top: 2px solid var(--line);
+  padding-bottom: env(safe-area-inset-bottom, 0px);
 }
 
-.actions .btn { flex: 1; min-width: 200px; }
+.bottom-nav-inner {
+  max-width: 720px;
+  margin: 0 auto;
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-around;
+  padding: 6px 8px 8px;
+}
+
+.bottom-nav-item {
+  background: none;
+  border: none;
+  color: var(--muted);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  font-size: 10px;
+  font-weight: 900;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  padding: 4px 10px;
+}
+
+.bottom-nav-item:active { color: var(--vice-pink); }
+
+.bottom-nav-icon { width: 22px; height: 22px; display: flex; }
+.bottom-nav-icon svg { width: 22px; height: 22px; display: block; }
+
+.bottom-nav-star {
+  flex: none;
+  width: 56px;
+  height: 56px;
+  border-radius: 50%;
+  background: var(--sunset);
+  color: #000;
+  border: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin-top: -26px;
+  box-shadow: 0 4px 14px rgba(255, 45, 120, 0.5);
+  padding: 0;
+}
+
+.bottom-nav-star .bottom-nav-icon { width: 26px; height: 26px; }
+.bottom-nav-star .bottom-nav-icon svg { width: 26px; height: 26px; }
 
 /* ---------- Lista de misiones (menú de pausa) ---------- */
 .mission-list {
@@ -782,14 +872,20 @@ button { cursor: pointer; }
    abre ahí mismo en la misión, con todos sus botones visibles. */
 .mission-row { margin-bottom: 8px; }
 
+/* Tarjetas horizontales estilo "Misiones activas" (0.1.1, boceto
+   elegido por Alex): portada a la izquierda con el color de la
+   categoría y el icono blanco del tipo, título, descripción, meta con
+   distancia y XP. La portada NO es una foto: las misiones reales no
+   tienen fotos; la recompensa es el XP (no $) y la duración no existe
+   en los datos de la misión, así que no se muestra. */
 .mission-item {
   display: flex;
   align-items: stretch;
   background: var(--panel);
   border: 1px solid var(--line);
-  border-left: 6px solid var(--muted);
   margin-bottom: 0;
-  padding: 14px 12px;
+  padding: 0;
+  overflow: hidden;
   cursor: pointer;
   text-align: left;
   width: 100%;
@@ -798,27 +894,83 @@ button { cursor: pointer; }
 
 .mission-item:hover, .mission-item.selected { background: var(--panel-2); }
 
-.mission-item.tipo-trabajo { border-left-color: var(--trabajo); }
-.mission-item.tipo-tramite { border-left-color: var(--tramite); }
-.mission-item.tipo-compras { border-left-color: var(--compras); }
-.mission-item.tipo-casa { border-left-color: var(--casa); }
-
 .mission-item.completed { opacity: 0.55; }
 .mission-item.completed .mission-title { text-decoration: line-through; }
 
-.mission-body { flex: 1; min-width: 0; }
+.mission-cover {
+  flex: none;
+  width: 64px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #fff;
+}
+
+.mission-cover svg { width: 30px; height: 30px; display: block; }
+
+/* Pastilla del tipo (0.1.1, reporte de Alex 8 dic 2026: la etiqueta del
+   tipo quedaba empalmada al título en la misma línea —"SEGUIMIENTO
+   10PEARLS TRABAJO"—). El tipo tiene su propio slot arriba del título:
+   pastilla con el color de la categoría y el icono; el título queda
+   solo en sus líneas y puede partirse en dos sin que nada se le pegue. */
+.mission-type-chip {
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 10px;
+  font-weight: 900;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  border: 1px solid currentColor;
+  border-radius: 999px;
+  padding: 2px 7px;
+  line-height: 1.4;
+  margin-bottom: 2px;
+}
+
+.mission-type-chip svg { width: 12px; height: 12px; display: block; }
+
+.mission-body {
+  flex: 1;
+  min-width: 0;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
 
 .mission-title {
-  font-size: 20px;
+  font-size: 18px;
   text-transform: uppercase;
   line-height: 1.15;
+}
+
+.mission-desc {
+  font-size: 12px;
+  color: var(--muted);
+  line-height: 1.3;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
 }
 
 .mission-meta {
   font-size: 12px;
   color: var(--muted);
   text-transform: uppercase;
-  margin-top: 4px;
+  margin-top: 2px;
+}
+
+.mission-new {
+  background: var(--vice-pink);
+  color: #000;
+  font-size: 9px;
+  font-weight: 900;
+  letter-spacing: 0.05em;
+  padding: 2px 5px;
+  white-space: nowrap;
 }
 
 .mission-xp {
@@ -827,7 +979,7 @@ button { cursor: pointer; }
   font-weight: 900;
   white-space: nowrap;
   align-self: center;
-  padding-left: 10px;
+  padding: 0 12px 0 4px;
 }
 
 .empty-list {
@@ -960,6 +1112,11 @@ button { cursor: pointer; }
 }
 
 .cal-suggestions h2 { font-size: 20px; margin-bottom: 6px; }
+
+/* 0.1.1: casillas y botones de importación masiva en los paneles. */
+.cal-suggestions li span { flex: 1; }
+.sug-check { width: 18px; height: 18px; flex-shrink: 0; accent-color: #ff2d78; cursor: pointer; }
+.sug-bulk { display: flex; gap: 8px; flex-wrap: wrap; margin: 12px 0; }
 
 .hint {
   font-size: 12px;

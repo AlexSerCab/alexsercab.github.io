@@ -5,7 +5,7 @@
 
 'use strict';
 
-var CACHE_NAME = 'misiones-v0.1.0'; /* 0.1.0 (8 dic 2026): sistema de categorías (4 base + listas de Tasks y calendarios), nombre solo "MISIONES", sin degradados (rosa sólido #ff2d78). */
+var CACHE_NAME = 'misiones-v0.1.1'; /* 0.1.1 (8 dic 2026): importación masiva (AGREGAR TODAS / AGREGAR SELECCIÓN con casillas, sin duplicados), Lista de Compras en verde billete #85BB65, Finanzas morado "buckme" #8B3DFF con palabras clave de banco/dinero. */
 var APP_SHELL = [
   './',
   './index.html',
