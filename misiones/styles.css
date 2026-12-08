@@ -1,19 +1,32 @@
-/* MISIONES DE ALEX — diseño aprobado: fondo negro, títulos enormes en
-   mayúsculas, tira fina de color a la izquierda por tipo, XP amarillo.
-   Sin tarjetas redondeadas sobrias: bloques rectos, bordes duros. */
+/* MISIONES DE ALEX — tema GTA 6 / Vice City (8 dic 2026).
+ * Atardecer de Vice City: rosa neón, naranja, dorado y turquesa del mar
+ * sobre negro violeta de noche. Títulos enormes en mayúsculas con
+ * degradado, como el logo de GTA 6. Se mantiene la lista estilo menú
+ * de pausa, la tira fina de color a la izquierda por tipo y los iconos
+ * minimalistas. Sin arte oficial de Rockstar: estilo inspirado. */
 
 :root {
-  --bg: #000000;
-  --panel: #0d0d0d;
-  --panel-2: #161616;
+  --bg: #0b0812;
+  --panel: #161022;
+  --panel-2: #1e1730;
   --text: #ffffff;
-  --muted: #9a9a9a;
-  --line: #2a2a2a;
-  --xp: #FFD60A;
-  --trabajo: #FF2D78;
-  --tramite: #2D7DFF;
-  --compras: #2ECC71;
-  --casa: #FFD60A;
+  --muted: #b9b3c9;
+  --line: #332a4d;
+  --xp: #ffc93d;
+  --vice-pink: #ff2d78;
+  --vice-hot: #ff5c8a;
+  --vice-orange: #ff8a3d;
+  --vice-gold: #ffc93d;
+  --vice-teal: #19d3c5;
+  --vice-blue: #4f8cff;
+  --vice-purple: #8b3dff;
+  --sunset: linear-gradient(100deg, #ff2d78 0%, #ff8a3d 45%, #ffc93d 72%, #19d3c5 100%);
+  /* Tira de color por tipo, como se aprobó: rosa trabajo, azul trámite,
+     verde compras, amarillo casa. No se toca. */
+  --trabajo: #ff2d78;
+  --tramite: #2d7dff;
+  --compras: #2ecc71;
+  --casa: #ffd60a;
   --danger: #ff3b30;
 }
 
@@ -22,9 +35,12 @@
 html, body {
   margin: 0;
   padding: 0;
-  background: var(--bg);
+  background:
+    radial-gradient(120% 34% at 50% 0%, rgba(255, 45, 120, 0.20) 0%, rgba(255, 138, 61, 0.10) 45%, rgba(11, 8, 18, 0) 70%),
+    var(--bg);
+  background-attachment: fixed;
   color: var(--text);
-  font-family: "Arial Black", "Helvetica Neue", Arial, sans-serif;
+  font-family: "Archivo", "Arial Black", "Helvetica Neue", Arial, sans-serif;
   -webkit-text-size-adjust: 100%;
 }
 
@@ -36,6 +52,8 @@ h1, h2, h3 {
   text-transform: uppercase;
   letter-spacing: 0.04em;
   margin: 0;
+  font-family: "Anton", "Arial Black", "Helvetica Neue", Arial, sans-serif;
+  font-weight: 400;
 }
 
 button, input, select, a {
@@ -63,14 +81,14 @@ button { cursor: pointer; }
   left: 50%;
   transform: translateX(-50%);
   z-index: 999;
-  background: var(--xp);
+  background: var(--sunset);
   color: #000;
   font-weight: 900;
   font-size: 18px;
   text-transform: uppercase;
   padding: 14px 20px;
   text-align: center;
-  box-shadow: 0 0 0 4px #000, 0 0 24px rgba(255, 214, 10, 0.6);
+  box-shadow: 0 0 0 4px #000, 0 0 24px rgba(255, 45, 120, 0.55);
   max-width: 92vw;
 }
 
@@ -82,17 +100,23 @@ button { cursor: pointer; }
   justify-content: space-between;
   gap: 12px;
   padding: 20px 0 12px;
-  border-bottom: 3px solid var(--text);
+  border-bottom: 3px solid transparent;
+  border-image: var(--sunset) 1;
 }
 
 .hud-title h1 {
-  font-size: 44px;
+  font-size: 52px;
   line-height: 0.95;
+  background: var(--sunset);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  -webkit-text-fill-color: transparent;
 }
 
 .hud-sub {
   font-size: 20px;
-  color: var(--xp);
+  color: var(--vice-teal);
   letter-spacing: 0.35em;
 }
 
@@ -118,7 +142,7 @@ button { cursor: pointer; }
 
 .xp-fill {
   height: 100%;
-  background: var(--xp);
+  background: var(--sunset);
   transition: width 0.4s ease;
 }
 
@@ -249,9 +273,12 @@ button { cursor: pointer; }
 .filter-btn svg { width: 26px; height: 26px; }
 
 .filter-btn.active {
-  border-color: var(--xp);
-  background: #1f1a00;
-  box-shadow: 0 0 0 2px var(--xp);
+  border-color: transparent;
+  background:
+    linear-gradient(var(--panel), var(--panel)) padding-box,
+    var(--sunset) border-box;
+  border: 2px solid transparent;
+  box-shadow: 0 0 12px rgba(255, 45, 120, 0.55);
 }
 
 /* ---------- Botones ---------- */
@@ -270,8 +297,8 @@ button { cursor: pointer; }
 }
 
 .btn-primary {
-  background: var(--xp);
-  border-color: var(--xp);
+  background: var(--sunset);
+  border-color: transparent;
   color: #000;
 }
 
@@ -355,7 +382,9 @@ button { cursor: pointer; }
 .mission-panel {
   position: relative;
   background: var(--panel);
-  border: 2px solid var(--text);
+  border: 2px solid var(--line);
+  border-top: 5px solid transparent;
+  border-image: var(--sunset) 1;
   padding: 20px 16px;
   margin-top: 16px;
 }
@@ -478,7 +507,9 @@ button { cursor: pointer; }
 /* ---------- Formulario ---------- */
 .form-wrap {
   background: var(--panel);
-  border: 2px solid var(--text);
+  border: 2px solid var(--line);
+  border-top: 5px solid transparent;
+  border-image: var(--sunset) 1;
   padding: 20px 16px;
   margin-top: 16px;
 }

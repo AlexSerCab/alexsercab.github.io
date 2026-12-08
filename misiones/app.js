@@ -26,7 +26,11 @@ var XP_PER_MISSION = 150;
 var XP_PER_ITEM = 10;
 var XP_SUPER_BONUS = 100;
 var MAP_CENTER = [-97.85, 22.22]; /* Tampico / Madero */
-var ALEX_EMAIL = 'alexsercab@gmail.com';
+/* Zona Tampico–Ciudad Madero–Altamira: todas las búsquedas de lugares
+   se restringen a este rectángulo (minLng, minLat, maxLng, maxLat).
+   Sin esto, el geocodificador devolvía lugares de Texcoco (Edo. Méx.). */
+var TAMPICO_BBOX = [-98.05, 22.10, -97.60, 22.45];
+var TAMPICO_BBOX_STR = '-98.05,22.10,-97.60,22.45';
 var SUPER_TITLE = 'Hacer el súper';
 
 /* ---------------- Estado ---------------- */
@@ -152,7 +156,6 @@ function flash(msg) {
 
 /* ---------------- Persistencia por usuario ---------------- */
 function storeKey() { return 'misiones:' + userId; }
-function seedKey() { return 'misiones:seeded:' + userId; }
 
 function loadMissions() {
   try {
@@ -211,78 +214,111 @@ function renderHUD() {
   $('hud-counts').textContent = active + '/' + missions.length + ' activas · ' + done + ' completadas';
 }
 
-/* ---------------- Semillas ---------------- */
-function seedMissions() {
-  if (localStorage.getItem(seedKey())) return;
-  var now = Date.now();
-  var seeds;
-  if (profile && profile.email === ALEX_EMAIL) {
-    seeds = [
-      { id: uid(), title: 'Ir a Tesorería por el recibo del predial', type: 'tramite', xp: 150, place: 'Palacio Municipal de Ciudad Madero', lat: 22.24484, lng: -97.83344, due: '', completed: false, items: null },
-      { id: uid(), title: 'Seguimiento 10Pearls', type: 'trabajo', xp: 150, place: '', lat: null, lng: null, due: '', completed: false, items: null },
-      { id: uid(), title: 'Aclaración cargo IKEA Santander', type: 'tramite', xp: 150, place: '', lat: null, lng: null, due: '', completed: false, items: null },
-      { id: uid(), title: 'Envolver los regalos', type: 'casa', xp: 150, place: 'Papelería Omega, Tampico', lat: null, lng: null, due: '', completed: false, items: null, needsGeocode: true },
-      { id: uid(), title: 'Preparar aniversario 20 dic', type: 'casa', xp: 150, place: '', lat: null, lng: null, due: '2026-12-20', completed: false, items: null },
-      { id: uid(), title: 'Pagar colegiatura UNIR', type: 'tramite', xp: 150, place: '', lat: null, lng: null, due: '', completed: false, items: null },
-      {
-        id: uid(), title: SUPER_TITLE, type: 'compras', xp: 150, place: 'Walmart Tampico', lat: null, lng: null, due: '', completed: false, needsGeocode: true,
-        items: [
-          { name: 'Shampoo (Head&Shoulders de Manzana)', done: false },
-          { name: 'Jamón', done: false },
-          { name: 'Queso menonita', done: false },
-          { name: 'Café Soluble (Jacobs Intenso)', done: false },
-          { name: 'Café para espresso (Café Cordova Veracruz)', done: false },
-          { name: 'Salchicha', done: false },
-          { name: 'Jabón para trastes', done: false }
-        ]
-      }
-    ];
-  } else {
-    seeds = [
-      { id: uid(), title: 'Pagar un trámite', type: 'tramite', xp: 150, place: '', lat: null, lng: null, due: '', completed: false, items: null, example: true },
-      { id: uid(), title: 'Comprar un regalo', type: 'casa', xp: 150, place: '', lat: null, lng: null, due: '', completed: false, items: null, example: true },
-      {
-        id: uid(), title: SUPER_TITLE, type: 'compras', xp: 150, place: '', lat: null, lng: null, due: '', completed: false, example: true,
-        items: [
-          { name: 'Leche', done: false },
-          { name: 'Pan', done: false },
-          { name: 'Huevos', done: false }
-        ]
-      }
-    ];
-  }
-  missions = seeds;
-  saveMissions();
-  localStorage.setItem(seedKey(), '1');
-  /* Geocodificar las semillas que vienen sin coordenadas (solo lugares reales de la API). */
-  for (var i = 0; i < missions.length; i++) {
-    if (missions[i].needsGeocode && missions[i].place) {
-      geocodeAndAttach(missions[i]);
-    }
-  }
-  void now;
+/* ---------------- Semillas: NO HAY ----------------
+ * Decisión de privacidad (8 dic 2026): esta app es pública y su código
+ * lo puede leer cualquiera, así que NO lleva misiones semilla de nadie
+ * incrustadas. Antes las misiones reales de Alex estaban escritas en
+ * este archivo y cualquiera podía leer sus pendientes en el código.
+ * Ahora la app arranca vacía para todo el mundo (con o sin sesión).
+ * Cada usuario crea sus misiones o las importa de su calendario y de
+ * Google Tasks después de iniciar sesión. Los datos viven en
+ * localStorage con clave por usuario ('misiones:' + sub de Google),
+ * así que la sesión de otra persona nunca ve los pendientes de Alex. */
+
+/* ---------------- Mapbox: geocodificación ----------------
+ * Todo lugar se restringe a Tampico / Ciudad Madero / Altamira:
+ * el geocodificador sin bbox devolvía lugares de Texcoco (Edo. Méx.)
+ * para consultas de papelerías de Tampico (verificado: el primer
+ * resultado era una calle del Estado de México, a ~400 km). Con bbox + country=MX + filtro
+ * local por bbox, ningún resultado fuera de la zona llega a la app. */
+function inTampicoBbox(lng, lat) {
+  return lng >= TAMPICO_BBOX[0] && lng <= TAMPICO_BBOX[2] &&
+    lat >= TAMPICO_BBOX[1] && lat <= TAMPICO_BBOX[3];
 }
 
-/* ---------------- Mapbox: geocodificación ---------------- */
 function geocode(query, callback) {
   var token = getMapboxKey();
   if (!token) { callback([]); return; }
   var url = 'https://api.mapbox.com/geocoding/v5/mapbox.places/' +
     encodeURIComponent(query) + '.json?access_token=' + token +
     '&proximity=' + MAP_CENTER[0] + ',' + MAP_CENTER[1] +
+    '&bbox=' + TAMPICO_BBOX_STR + '&country=MX' +
     '&limit=5&language=es';
   fetch(url).then(function (r) { return r.json(); }).then(function (data) {
     var out = [];
     (data.features || []).forEach(function (f) {
+      var lng = f.center[0], lat = f.center[1];
+      if (!inTampicoBbox(lng, lat)) return; /* Fuera de la zona: descartar. */
       out.push({
         name: f.place_name || f.text,
         short: f.text,
-        lat: f.center[1],
-        lng: f.center[0]
+        lat: lat,
+        lng: lng
       });
     });
     callback(out);
   }).catch(function () { callback([]); });
+}
+
+/* ---------------- Mapbox Search Box: negocios reales ----------------
+ * El geocodificador v5 en esta zona solo devuelve calles y localidades,
+ * no negocios (verificado: "Walmart", "Soriana", "papelería" no dan
+ * ningún POI). Para sugerir tiendas de verdad se usa la API Search Box:
+ * suggest devuelve negocios con dirección y retrieve sus coordenadas.
+ * Todo con proximity + bbox de Tampico/Madero, así que las sugerencias
+ * siempre son de la zona. Sin session_token la API responde 400. */
+var searchSessionToken = '';
+function getSearchSession() {
+  if (!searchSessionToken) {
+    searchSessionToken = 'sbx-' + Date.now().toString(36) +
+      Math.random().toString(36).slice(2, 10);
+  }
+  return searchSessionToken;
+}
+
+/* Busca negocios reales (POI) por texto. Devuelve [{name, address, mapbox_id}].
+ * Descarta "category" y "brand" (no tienen dirección ni coordenadas). */
+function searchPlaces(query, callback) {
+  var token = getMapboxKey();
+  if (!token) { callback([]); return; }
+  var url = 'https://api.mapbox.com/search/searchbox/v1/suggest?q=' +
+    encodeURIComponent(query) +
+    '&proximity=' + MAP_CENTER[0] + ',' + MAP_CENTER[1] +
+    '&bbox=' + TAMPICO_BBOX_STR + '&language=es&limit=5' +
+    '&session_token=' + getSearchSession() +
+    '&access_token=' + token;
+  fetch(url).then(function (r) { return r.json(); }).then(function (data) {
+    var out = [];
+    (data.suggestions || []).forEach(function (s) {
+      var addr = s.full_address || s.address || '';
+      if (!addr || !s.mapbox_id) return; /* Categoría o marca: sin lugar concreto. */
+      out.push({ name: s.name, address: addr, mapbox_id: s.mapbox_id });
+    });
+    callback(out);
+  }).catch(function () { callback([]); });
+}
+
+/* Coordenadas reales de un negocio elegido (nunca inventadas). */
+function retrievePlace(mapboxId, callback) {
+  var token = getMapboxKey();
+  if (!token) { callback(null); return; }
+  var url = 'https://api.mapbox.com/search/searchbox/v1/retrieve/' +
+    encodeURIComponent(mapboxId) +
+    '?session_token=' + getSearchSession() +
+    '&access_token=' + token;
+  fetch(url).then(function (r) { return r.json(); }).then(function (data) {
+    var f = (data.features || [])[0];
+    if (!f || !f.geometry || !f.geometry.coordinates) { callback(null); return; }
+    var lng = f.geometry.coordinates[0], lat = f.geometry.coordinates[1];
+    if (!inTampicoBbox(lng, lat)) { callback(null); return; }
+    var props = f.properties || {};
+    callback({
+      name: props.name || '',
+      address: props.full_address || props.address || '',
+      lat: lat,
+      lng: lng
+    });
+  }).catch(function () { callback(null); });
 }
 
 /* Geocodifica el lugar de una misión y guarda sus coordenadas reales. */
@@ -328,18 +364,25 @@ function renderList() {
         '<span class="mission-meta">' + esc(meta) + '</span>' +
       '</span>' +
       '<span class="mission-xp">' + (m.xp || XP_PER_MISSION) + ' XP</span>';
-    btn.addEventListener('click', function () { selectMission(m.id, true); });
+    btn.addEventListener('click', function () { selectMission(m.id, true, true); });
     li.appendChild(btn);
     list.appendChild(li);
   });
 }
 
-/* ---------------- Render: panel ---------------- */
-function selectMission(id, centerMap) {
+/* ---------------- Render: panel ----------------
+ * scrollToPanel: al abrir la misión desde la lista o desde un pin, la
+ * vista baja hasta el panel (antes el panel se abría abajo de la lista
+ * y la pantalla se quedaba arriba, o saltaba al fondo). Los
+ * re-renderizados internos (marcar botín, completar) NO hacen scroll. */
+function selectMission(id, centerMap, scrollToPanel) {
   selectedId = id;
   var m = getMission(id);
   if (!m) { $('mission-panel').hidden = true; renderList(); return; }
   $('mission-panel').hidden = false;
+  if (scrollToPanel) {
+    $('mission-panel').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
   $('map-apps').hidden = true;
   $('panel-title').textContent = m.title;
   var meta = TYPE_LABELS[m.type] + ' · ' + (m.xp || XP_PER_MISSION) + ' XP' +
@@ -392,7 +435,10 @@ function renderLoot(m) {
   });
 }
 
-/* Sugerencias de lugar reales según la misión (solo resultados de la API). */
+/* Sugerencias de lugar reales según la misión (solo negocios de la API).
+ * Verificado: "papelería" sugiere papelerías reales de Tampico
+ * (20 de Noviembre 502; Cap. Emilio Carranza 906) y "supermercado"
+ * un súper real (Av. Universidad 402, Tampico). */
 function renderPlaceSuggestions(m) {
   var box = $('panel-suggest');
   var hay = /regal|envolver|papeler/i.test(m.title + ' ' + (m.place || ''));
@@ -403,28 +449,38 @@ function renderPlaceSuggestions(m) {
   if (!query) { box.hidden = true; return; }
   box.hidden = false;
   var ul = $('suggest-list');
-  ul.innerHTML = '<li>Buscando lugares reales cerca de Tampico…</li>';
-  geocode(query + ' Tampico', function (results) {
+  ul.innerHTML = '<li>Buscando lugares reales en Tampico y Ciudad Madero…</li>';
+  searchPlaces(query, function (results) {
     ul.innerHTML = '';
     if (!results.length) {
-      ul.innerHTML = '<li>No se encontraron lugares reales para esta búsqueda.</li>';
+      ul.innerHTML = '<li>No se encontraron lugares reales en Tampico / Ciudad Madero para esta búsqueda.</li>';
       return;
     }
     results.forEach(function (r) {
       var li = document.createElement('li');
       var span = document.createElement('span');
-      span.textContent = r.name;
+      span.textContent = r.name + ' · ' + r.address;
       var btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'btn';
       btn.textContent = 'USAR ESTE LUGAR';
       btn.addEventListener('click', function () {
-        m.place = r.name;
-        m.lat = r.lat;
-        m.lng = r.lng;
-        saveMissions();
-        renderAll();
-        selectMission(m.id, true);
+        btn.disabled = true;
+        btn.textContent = 'BUSCANDO…';
+        retrievePlace(r.mapbox_id, function (place) {
+          if (!place) {
+            showNotice('NO SE PUDO UBICAR "' + r.name + '". ELIGE OTRO LUGAR.');
+            btn.disabled = false;
+            btn.textContent = 'USAR ESTE LUGAR';
+            return;
+          }
+          m.place = place.name + ', ' + place.address;
+          m.lat = place.lat;
+          m.lng = place.lng;
+          saveMissions();
+          renderAll();
+          selectMission(m.id, true, true);
+        });
       });
       li.appendChild(span);
       li.appendChild(btn);
@@ -518,13 +574,25 @@ function initMap() {
   });
   map.addControl(new mapboxgl.NavigationControl(), 'top-right');
   var geo = new mapboxgl.GeolocateControl({
-    positionOptions: { enableHighAccuracy: true },
+    /* Ubicación precisa: sin enableHighAccuracy el navegador (sobre todo
+       Safari en iPhone con "Ubicación precisa" desactivada) devuelve una
+       posición aproximada de varios kilómetros, con el círculo enorme
+       centrado en la ciudad cercana (Altamira). La ubicación que se
+       muestra es siempre la que devuelve el navegador: nunca se inventa
+       ni se corrige a mano. */
+    positionOptions: { enableHighAccuracy: true, maximumAge: 0, timeout: 15000 },
     trackUserLocation: true,
     showUserHeading: true
   });
   map.addControl(geo);
   geo.on('geolocate', function (e) {
     userLocation = [e.coords.longitude, e.coords.latitude];
+    var accuracy = e.coords.accuracy; /* metros */
+    if (accuracy && accuracy > 1000 && !geo._lowAccuracyNoticed) {
+      geo._lowAccuracyNoticed = true;
+      var km = (accuracy / 1000).toFixed(accuracy >= 10000 ? 0 : 1);
+      showNotice('TU UBICACIÓN ES APROXIMADA (PRECISIÓN DE ~' + km + ' KM): EL NAVEGADOR NO ESTÁ DANDO TU POSICIÓN EXACTA. PARA ACTIVAR LA UBICACIÓN PRECISA EN IPHONE: AJUSTES → PRIVACIDAD Y SEGURIDAD → LOCALIZACIÓN → SAFARI → ACTIVA "UBICACIÓN PRECISA".');
+    }
   });
   geo.on('error', function () {
     showNotice('SIN PERMISO DE GPS: EL MAPA FUNCIONA SIN TU UBICACIÓN EN VIVO.');
@@ -551,7 +619,7 @@ function renderMarkers() {
     el.className = 'map-pin' + (m.completed ? ' done' : '');
     el.style.background = TYPE_COLORS[m.type] || '#ffffff';
     el.title = m.title;
-    el.addEventListener('click', function () { selectMission(m.id, false); });
+    el.addEventListener('click', function () { selectMission(m.id, false, true); });
     var marker = new mapboxgl.Marker({ element: el })
       .setLngLat([m.lng, m.lat])
       .addTo(map);
@@ -708,7 +776,7 @@ function saveForm(e) {
     saveMissions();
     closeForm();
     renderAll();
-    selectMission(m.id, true);
+    selectMission(m.id, true, true);
   };
 
   if (!placeName) { finish(null, null); return; }
@@ -731,7 +799,7 @@ function saveForm(e) {
   });
 }
 
-/* Búsqueda de lugar en vivo mientras se escribe. */
+/* Búsqueda de lugar en vivo mientras se escribe (negocios reales de la zona). */
 var placeDebounce = null;
 function onPlaceInput() {
   var q = $('form-place').value.trim();
@@ -739,19 +807,44 @@ function onPlaceInput() {
   clearTimeout(placeDebounce);
   if (q.length < 3) { ul.innerHTML = ''; return; }
   placeDebounce = setTimeout(function () {
-    geocode(q, function (results) {
+    searchPlaces(q, function (results) {
       ul.innerHTML = '';
       if (!results.length) {
-        ul.innerHTML = '<li>Sin resultados reales para "' + esc(q) + '".</li>';
+        /* Sin negocios: probar el geocodificador (direcciones de la zona). */
+        geocode(q, function (geoResults) {
+          ul.innerHTML = '';
+          if (!geoResults.length) {
+            ul.innerHTML = '<li>Sin resultados reales en Tampico / Ciudad Madero para "' + esc(q) + '".</li>';
+            return;
+          }
+          geoResults.forEach(function (r) {
+            var li = document.createElement('li');
+            li.innerHTML = esc(r.short) + '<small>' + esc(r.name) + '</small>';
+            li.addEventListener('click', function () {
+              $('form-place').value = r.name;
+              placePick = { name: r.name, lat: r.lat, lng: r.lng };
+              ul.innerHTML = '';
+            });
+            ul.appendChild(li);
+          });
+        });
         return;
       }
       results.forEach(function (r) {
         var li = document.createElement('li');
-        li.innerHTML = esc(r.short) + '<small>' + esc(r.name) + '</small>';
+        li.innerHTML = esc(r.name) + '<small>' + esc(r.address) + '</small>';
         li.addEventListener('click', function () {
-          $('form-place').value = r.name;
-          placePick = { name: r.name, lat: r.lat, lng: r.lng };
-          ul.innerHTML = '';
+          $('form-place').value = r.name + ', ' + r.address;
+          ul.innerHTML = '<li>Ubicando "' + esc(r.name) + '"…</li>';
+          retrievePlace(r.mapbox_id, function (place) {
+            if (place) {
+              placePick = { name: place.name + ', ' + place.address, lat: place.lat, lng: place.lng };
+            } else {
+              placePick = null;
+              showNotice('NO SE PUDO UBICAR "' + r.name + '". ELIGE OTRO LUGAR.');
+            }
+            ul.innerHTML = '';
+          });
         });
         ul.appendChild(li);
       });
@@ -788,7 +881,6 @@ function handleCredential(response) {
     localStorage.setItem('misiones:profile', JSON.stringify(profile));
   } catch (e) { /* Perfil solo en memoria si no se puede guardar. */ }
   loadMissions();
-  seedMissions();
   renderUserBox();
   renderAll();
   flash('¡HOLA, ' + profile.name.toUpperCase() + '!');
@@ -841,7 +933,6 @@ function logout() {
   userId = 'invitado';
   try { localStorage.removeItem('misiones:profile'); } catch (e) { /* Ignorar. */ }
   loadMissions();
-  seedMissions();
   renderUserBox();
   renderAll();
   $('mission-panel').hidden = true;
@@ -1166,7 +1257,6 @@ function init() {
 
   restoreSession();
   loadMissions();
-  seedMissions();
   renderUserBox();
   renderAll();
   initMap();

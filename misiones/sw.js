@@ -5,7 +5,7 @@
 
 'use strict';
 
-var CACHE_NAME = 'misiones-alex-v1';
+var CACHE_NAME = 'misiones-alex-v2';
 var APP_SHELL = [
   './',
   './index.html',
