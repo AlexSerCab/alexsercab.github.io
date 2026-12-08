@@ -5,7 +5,7 @@
 
 'use strict';
 
-var CACHE_NAME = 'misiones-v0.0.17'; /* 0.0.17 (8 dic 2026): tarjetas de misión desde la carga inicial, ocultas al alejar, responsivas al tamaño del mapa, y aviso específico para el error 429. */
+var CACHE_NAME = 'misiones-v0.0.18'; /* 0.0.18 (8 dic 2026): POIs alrededor del GPS al llegar (re-petición encolada), sin GPS alrededor del centro visible del mapa con aviso. */
 var APP_SHELL = [
   './',
   './index.html',

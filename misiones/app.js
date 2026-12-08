@@ -25,7 +25,7 @@ var TYPE_LABELS = {
 var XP_PER_MISSION = 150;
 var XP_PER_ITEM = 10;
 var XP_SUPER_BONUS = 100;
-var MAP_CENTER = [-97.85, 22.22]; /* Tampico / Madero: centro de respaldo cuando no hay ubicación GPS. */
+var MAP_CENTER = [-97.85, 22.22]; /* Tampico / Madero: centro inicial del mapa al abrir (0.0.18: ya no es el respaldo de búsqueda sin GPS). */
 /* Zoom mínimo para mostrar las tarjetas de misión sobre el mapa
    (8 dic 2026, pedido de Alex): al alejar más, las tarjetas se ocultan
    porque a esa distancia ya no aportan nada. El zoom inicial es 12. */
@@ -59,6 +59,11 @@ var map = null;
 var markers = {};
 var markersRendered = false; /* Ya se dibujaron pines y tarjetas al menos una vez (0.0.17). */
 var userLocation = null; /* [lng, lat] */
+var userLocationRequested = false; /* Ya se pidió la ubicación GPS (directa o por el control). */
+var userLocationCentered = false; /* Ya se centró el mapa en el usuario al llegar el primer GPS. */
+var geoLowAccuracyNoticed = false; /* Ya se avisó de ubicación aproximada. */
+var noGpsNoticeShown = false; /* Ya se avisó de que no hay GPS. */
+var poiRefetchQueued = false; /* Re-pedir POIs al terminar la carga en curso. */
 var routeCoords = null;
 var placePick = null; /* { name, lat, lng } elegido en el formulario */
 var googleAuthClient = null; /* Cliente de token OAuth: un solo login con todos los permisos */
@@ -250,7 +255,7 @@ function renderHUD() {
 
 /* ---------------- Mapbox: geocodificación ----------------
  * Todo lugar se restringe a un radio de 30 km desde la ubicación GPS
- * del usuario (o Tampico / Madero si aún no hay ubicación): antes el
+ * del usuario (o el centro visible del mapa si aún no hay ubicación): antes el
  * límite era un bbox fijo de Tampico/Madero/Altamira y el geocodificador
  * sin bbox devolvía lugares de Texcoco (Edo. Méx.) para consultas de
  * papelerías de Tampico (verificado: el primer resultado era una calle
@@ -258,12 +263,87 @@ function renderHUD() {
  * a la API se le pasa el bbox que encierra el círculo (proximity + bbox)
  * y el filtro exacto por distancia se hace en local con inSearchZone,
  * así ningún resultado fuera del radio llega a la app. */
+/* Ubicación GPS del usuario (0.0.18): un solo punto de entrada, lo
+   mismo llegue por el GeolocateControl que por la petición directa de
+   init(). Guarda la posición, centra el mapa en ella la primera vez
+   (solo si el usuario aún no movió el mapa) y vuelve a pedir los POIs
+   alrededor de la posición real: la primera carga corre antes de que
+   llegue el GPS (centrada en Tampico o en el centro visible), así que
+   sin esto los POIs de la zona inicial se quedan pegados. */
+function onUserLocation(lng, lat, accuracy) {
+  var first = !userLocation;
+  userLocation = [lng, lat];
+  if (noGpsNoticeShown) {
+    noGpsNoticeShown = false;
+    $('notice').hidden = true; /* Ya hay GPS: quitar el aviso de que falta. */
+  }
+  if (accuracy && accuracy > 1000 && !geoLowAccuracyNoticed) {
+    geoLowAccuracyNoticed = true;
+    var km = (accuracy / 1000).toFixed(accuracy >= 10000 ? 0 : 1);
+    showNotice('TU UBICACIÓN ES APROXIMADA (PRECISIÓN DE ~' + km + ' KM): EL NAVEGADOR NO ESTÁ DANDO TU POSICIÓN EXACTA. PARA ACTIVAR LA UBICACIÓN PRECISA EN IPHONE: AJUSTES → PRIVACIDAD Y SEGURIDAD → LOCALIZACIÓN → SAFARI → ACTIVA "UBICACIÓN PRECISA".');
+  }
+  /* Centrar el mapa en el usuario la primera vez, solo si aún está en
+     Tampico (el centro inicial): si el usuario ya movió el mapa, no
+     se le arrebata. El control también centra por su cuenta cuando el
+     'load' sí se disparó; esto cubre el caso en que el estilo falló
+     (429) y el control nunca se activó. */
+  if (first && !userLocationCentered && map) {
+    try {
+      var mc = map.getCenter();
+      if (mc && distanceKm(mc.lng, mc.lat, MAP_CENTER[0], MAP_CENTER[1]) < 3) {
+        map.jumpTo({ center: userLocation });
+      }
+    } catch (e) { /* Sin mapa: seguir. */ }
+    userLocationCentered = true;
+  }
+  /* Por si el 'load' del mapa nunca se disparó (estilo fallido): los
+     interruptores de POI se crean ahí; sin esto la sección seguiría
+     oculta aunque ya haya POIs. Solo si sigue oculta, para no
+     reconstruir los botones en cada actualización del GPS. */
+  if ($('poi-section').hidden) renderPoiToggles();
+  fetchPois(false);
+}
+
+/* Pedir la ubicación GPS sin depender de que el mapa cargue (0.0.18):
+   el GeolocateControl solo se activa dentro del handler de map 'load',
+   así que si la carga del estilo falla (p. ej. 429) la app se quedaba
+   sin ubicación para siempre. La petición directa corre en init() y
+   usa el mismo onUserLocation que el control. */
+function requestUserLocation() {
+  if (userLocation || userLocationRequested) return;
+  if (!('geolocation' in navigator)) { showNoGpsNotice(); return; }
+  userLocationRequested = true;
+  try {
+    navigator.geolocation.getCurrentPosition(function (pos) {
+      if (pos && pos.coords) onUserLocation(pos.coords.longitude, pos.coords.latitude, pos.coords.accuracy);
+    }, function () {
+      /* Sin permiso o sin señal: el control lo reintentará si el mapa
+         carga; mientras, los POIs usan el centro visible del mapa. */
+      showNoGpsNotice();
+    }, { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 });
+  } catch (e) { showNoGpsNotice(); }
+}
+
+function showNoGpsNotice() {
+  if (userLocation || noGpsNoticeShown) return;
+  noGpsNoticeShown = true;
+  showNotice('SIN UBICACIÓN GPS: ACTIVA LA UBICACIÓN PARA VER LUGARES CERCA DE TI. MIENTRAS, SE MUESTRAN LOS DEL ÁREA VISIBLE DEL MAPA.');
+}
+
 function searchCenter() {
-  /* Centro de búsqueda: la ubicación GPS del usuario si ya llegó (se
-     actualiza con el GeolocateControl del mapa); si no, Tampico/Madero.
-     Se calcula en cada búsqueda, así en cuanto llega el GPS las
-     búsquedas ya usan la posición real del usuario. */
-  return userLocation || MAP_CENTER;
+  /* Centro de búsqueda (0.0.18): la ubicación GPS del usuario si ya
+     llegó; si no, el centro visible del mapa (al mover el mapa cambian
+     los POIs); MAP_CENTER solo queda como último respaldo cuando aún
+     no hay mapa. Antes era Tampico siempre que no hubiera GPS, así
+     que un usuario de otra ciudad veía los lugares de Tampico. */
+  if (userLocation) return userLocation;
+  if (map) {
+    try {
+      var c = map.getCenter();
+      if (c) return [c.lng, c.lat];
+    } catch (e) { /* Sin centro: respaldo. */ }
+  }
+  return MAP_CENTER;
 }
 
 function searchBboxStr() {
@@ -491,9 +571,12 @@ function renderPoiHint() {
   });
   var txt = document.createElement('div');
   txt.className = 'poi-hint-text';
+  /* Sin GPS, los lugares son los del área visible del mapa (0.0.18),
+     no "cerca de ti": decirlo tal cual. */
+  var zone = userLocation ? 'CERCA DE TI (30 KM)' : 'EN ESTA ZONA (30 KM)';
   txt.textContent = parts.length
-    ? 'CERCA DE TI (30 KM): ' + parts.join(' · ') + '. TOCA UN PUNTO PARA VERLO.'
-    : 'CERCA DE TI (30 KM). TOCA UN PUNTO PARA VERLO.';
+    ? zone + ': ' + parts.join(' · ') + '. TOCA UN PUNTO PARA VERLO.'
+    : zone + '. TOCA UN PUNTO PARA VERLO.';
   el.appendChild(txt);
   var row = document.createElement('div');
   row.className = 'poi-more-row';
@@ -545,6 +628,12 @@ function fetchPois(force) {
   if (!force && poiLastCenter &&
       distanceKm(poiLastCenter[0], poiLastCenter[1], c[0], c[1]) < 3) return;
   poiLastCenter = c;
+  /* Nueva zona (o carga forzada): los POIs cacheados son de otra zona;
+     borrarlos para que no se queden pegados si la zona nueva devuelve
+     poco o nada en alguna categoría. */
+  POI_CATEGORIES.forEach(function (cat) {
+    if (poiEnabled[cat.id]) { delete poiCache[cat.id]; clearPoiCategory(cat.id); }
+  });
   POI_CATEGORIES.forEach(function (cat) {
     if (poiEnabled[cat.id]) fetchPoiCategory(cat);
   });
@@ -601,7 +690,13 @@ function mapCategoryFeatures(data) {
 function fetchPoiCategory(cat) {
   if (!cat) return;
   var token = getMapboxKey();
-  if (!token || poiLoading[cat.id]) return;
+  if (!token) return;
+  if (poiLoading[cat.id]) {
+    /* Carga en curso (0.0.18): no se pierde el reintento, se encola y
+       se corre en cuanto termine la última categoría en curso. */
+    poiRefetchQueued = true;
+    return;
+  }
   poiLoading[cat.id] = true;
   /* Nueva carga (o nueva zona): el botón CARGAR MÁS vuelve a estar
      disponible; los mosaicos anteriores eran de otra zona. */
@@ -714,9 +809,26 @@ function mergePoiResults(base, extra) {
 function finishPoiMerge(cat, base, extra) {
   poiLoading[cat.id] = false;
   var merged = mergePoiResults(base, extra);
-  if (!merged.length) return; /* Nada en ninguna fuente: se reintentará luego. */
-  poiCache[cat.id] = merged;
-  renderPoiCategory(cat, merged);
+  if (merged.length) {
+    poiCache[cat.id] = merged;
+    renderPoiCategory(cat, merged);
+  }
+  /* Reintento encolado (0.0.18): si llegó el GPS mientras esta carga
+     estaba en curso, la re-petición se perdió por el guard poiLoading;
+     en cuanto termina la última categoría en curso, volver a pedir
+     alrededor del centro actual. Se fuerza, porque poiLastCenter pudo
+     avanzar sin cargar nada. */
+  if (poiRefetchQueued && !anyPoiLoading()) {
+    poiRefetchQueued = false;
+    fetchPois(true);
+  }
+}
+
+function anyPoiLoading() {
+  for (var i = 0; i < POI_CATEGORIES.length; i++) {
+    if (poiLoading[POI_CATEGORIES[i].id]) return true;
+  }
+  return false;
 }
 
 function renderPoiCategory(cat, pois) {
@@ -1249,16 +1361,12 @@ function initMap() {
   });
   map.addControl(geo);
   geo.on('geolocate', function (e) {
-    userLocation = [e.coords.longitude, e.coords.latitude];
-    var accuracy = e.coords.accuracy; /* metros */
-    if (accuracy && accuracy > 1000 && !geo._lowAccuracyNoticed) {
-      geo._lowAccuracyNoticed = true;
-      var km = (accuracy / 1000).toFixed(accuracy >= 10000 ? 0 : 1);
-      showNotice('TU UBICACIÓN ES APROXIMADA (PRECISIÓN DE ~' + km + ' KM): EL NAVEGADOR NO ESTÁ DANDO TU POSICIÓN EXACTA. PARA ACTIVAR LA UBICACIÓN PRECISA EN IPHONE: AJUSTES → PRIVACIDAD Y SEGURIDAD → LOCALIZACIÓN → SAFARI → ACTIVA "UBICACIÓN PRECISA".');
-    }
+    /* Misma entrada que la petición directa de init() (0.0.18): al
+       llegar el GPS se vuelve a pedir los POIs alrededor del usuario. */
+    if (e && e.coords) onUserLocation(e.coords.longitude, e.coords.latitude, e.coords.accuracy);
   });
   geo.on('error', function () {
-    showNotice('SIN PERMISO DE GPS: EL MAPA FUNCIONA SIN TU UBICACIÓN EN VIVO.');
+    showNoGpsNotice();
   });
   map.on('load', function () {
     renderMarkers();
@@ -2468,6 +2576,7 @@ function init() {
   renderUserBox();
   renderAll();
   initMap();
+  requestUserLocation(); /* Pedir el GPS sin depender del 'load' del mapa (0.0.18). */
   initGoogleSignIn();
   initGoogleAuth();
   /* GIS carga con async/defer y puede llegar después de DOMContentLoaded:
