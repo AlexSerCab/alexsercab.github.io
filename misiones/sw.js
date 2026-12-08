@@ -5,7 +5,7 @@
 
 'use strict';
 
-var CACHE_NAME = 'misiones-v0.0.19'; /* 0.0.19 (8 dic 2026): como la 0.0.18, más ubicación aproximada (precisión > 1000 m) tratada como sin GPS. */
+var CACHE_NAME = 'misiones-v0.0.20'; /* 0.0.20 (8 dic 2026): botón GPS que centra siempre al tocarlo (el control es un interruptor y apagaba el seguimiento) + tarjetas del mapa por debajo de los controles para que no se traguen los toques. */
 var APP_SHELL = [
   './',
   './index.html',

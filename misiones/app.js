@@ -64,6 +64,9 @@ var userLocationCentered = false; /* Ya se centró el mapa en el usuario al lleg
 var geoLowAccuracyNoticed = false; /* Ya se avisó de ubicación aproximada. */
 var noGpsNoticeShown = false; /* Ya se avisó de que no hay GPS. */
 var poiRefetchQueued = false; /* Re-pedir POIs al terminar la carga en curso. */
+var geoControl = null; /* Referencia al GeolocateControl para el arreglo del botón GPS (0.0.20). */
+var gpsButtonFixed = false; /* Evita enganchar dos veces nuestro listener al botón GPS. */
+var centerOnGpsArrival = false; /* El botón GPS se tocó sin ubicación: centrar cuando llegue la primera posición. */
 var routeCoords = null;
 var placePick = null; /* { name, lat, lng } elegido en el formulario */
 var googleAuthClient = null; /* Cliente de token OAuth: un solo login con todos los permisos */
@@ -309,6 +312,11 @@ function onUserLocation(lng, lat, accuracy) {
     } catch (e) { /* Sin mapa: seguir. */ }
     userLocationCentered = true;
   }
+  /* 0.0.20: el botón GPS se tocó sin ubicación guardada; centrar al llegar la primera posición. */
+  if (centerOnGpsArrival) {
+    centerOnGpsArrival = false;
+    centerOnUser();
+  }
   /* Por si el 'load' del mapa nunca se disparó (estilo fallido): los
      interruptores de POI se crean ahí; sin esto la sección seguiría
      oculta aunque ya haya POIs. Solo si sigue oculta, para no
@@ -335,6 +343,60 @@ function requestUserLocation() {
       showNoGpsNotice();
     }, { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 });
   } catch (e) { showNoGpsNotice(); }
+}
+
+/* Botón GPS muerto (0.0.20): en Mapbox GL JS v3.9.2 el GeolocateControl
+   NO es un botón de "centrar en mí": es un interruptor. Con
+   trackUserLocation: true, un toque cuando ya está siguiendo
+   (ACTIVE_LOCK, icono azul) APAGA el seguimiento: borra el punto azul
+   y NO recentra nada, así que el usuario ve que "no hace nada" (y
+   además pierde el punto). Solo desde BACKGROUND un toque recentra, y
+   desde OFF solo arranca la espera de una posición nueva, que en
+   interiores puede tardar ("el botón no carga"). Como el usuario toca
+   el botón para centrarse, el centrado se hace aquí siempre, sin
+   depender del estado interno del control. */
+function attachGpsButtonFix() {
+  if (gpsButtonFixed || !map) return;
+  var b;
+  try { b = map.getContainer().querySelector('.mapboxgl-ctrl-geolocate'); } catch (e) { return; }
+  if (!b) return; /* El botón se crea tras resolver el permiso; se reintenta en 'load' y a los 1000 ms. */
+  gpsButtonFixed = true;
+  /* El listener del control se registró primero (en su _setupUI), así
+     que este corre después: el control ya hizo su cambio de estado y
+     aquí se corrige lo que haga falta. */
+  b.addEventListener('click', onGpsButtonTap);
+}
+
+function onGpsButtonTap() {
+  flash('GPS: CENTRANDO EN TU UBICACIÓN…');
+  centerOnUser();
+  /* Si el toque apagó el seguimiento (estaba en ACTIVE_LOCK), volver
+     a encenderlo para que el punto azul siga actualizándose. El botón
+     no tiene la clase de activo ni la de espera cuando quedó apagado. */
+  try {
+    var b = map && map.getContainer().querySelector('.mapboxgl-ctrl-geolocate');
+    if (b && !b.classList.contains('mapboxgl-ctrl-geolocate-active') &&
+        !b.classList.contains('mapboxgl-ctrl-geolocate-waiting') && geoControl) {
+      geoControl.trigger();
+    }
+  } catch (e) { /* Seguir sin seguimiento. */ }
+}
+
+function centerOnUser() {
+  if (!map) return;
+  if (userLocation) {
+    try {
+      /* El dato geolocateSource evita que el control crea que el usuario
+         movió el mapa a mano y se pase a segundo plano (BACKGROUND). */
+      map.easeTo({ center: userLocation, zoom: Math.max(map.getZoom(), 15), duration: 600 }, { geolocateSource: true });
+    } catch (e) { /* Sin mapa: seguir. */ }
+    return;
+  }
+  /* Sin ubicación guardada: pedir una fresca y centrar al llegar
+     (onUserLocation honra centerOnGpsArrival). */
+  centerOnGpsArrival = true;
+  userLocationRequested = false;
+  requestUserLocation();
 }
 
 function showNoGpsNotice() {
@@ -1354,6 +1416,8 @@ function initMap() {
     return;
   }
   mapboxgl.accessToken = getMapboxKey();
+  geoControl = null; /* 0.0.20: el mapa se recrea (p. ej. al cambiar la llave): el botón GPS es nuevo. */
+  gpsButtonFixed = false;
   map = new mapboxgl.Map({
     container: 'map',
     style: getMapStyle().url,
@@ -1373,6 +1437,8 @@ function initMap() {
     showUserHeading: true
   });
   map.addControl(geo);
+  geoControl = geo; /* 0.0.20: referencia para re-encender el seguimiento si el toque lo apagó. */
+  attachGpsButtonFix(); /* 0.0.20: el botón GPS debe centrar siempre al tocarlo (ver abajo). */
   geo.on('geolocate', function (e) {
     /* Misma entrada que la petición directa de init() (0.0.18): al
        llegar el GPS se vuelve a pedir los POIs alrededor del usuario. */
@@ -1394,6 +1460,8 @@ function initMap() {
     regeocodeMissingCoords();
     /* Intentar ubicación en vivo al cargar (pide permiso al usuario). */
     try { geo.trigger(); } catch (e) { /* Sin permiso: se sigue sin ubicación. */ }
+    attachGpsButtonFix(); /* 0.0.20: el botón ya existe tras el permiso; por si no existía al crear el mapa. */
+    setTimeout(attachGpsButtonFix, 1000); /* 0.0.20: respaldo por si el permiso tardó en resolverse. */
   });
   map.on('style.load', function () {
     /* Cambiar de estilo borra las capas y fuentes propias (la ruta
