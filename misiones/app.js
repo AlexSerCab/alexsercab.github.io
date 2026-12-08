@@ -1,0 +1,1258 @@
+/* MISIONES DE ALEX — app web estática (PWA).
+ * Datos en localStorage, con namespace por usuario.
+ * El client ID de Google de abajo es PÚBLICO por diseño.
+ * La llave de Mapbox NO va en este archivo: cada usuario pone su propia
+ * llave pública (pk.) en la app y se guarda solo en su navegador. */
+
+'use strict';
+
+var GOOGLE_CLIENT_ID = '25886474857-fq0vdv43ubba1giigjtkfpg4rrj7qgc1.apps.googleusercontent.com';
+var MAPBOX_KEY_STORAGE = 'misiones:mapboxKey';
+var mapboxKey = ''; /* Llave pública (pk.) del usuario, solo en su navegador. */
+
+var TYPE_COLORS = {
+  trabajo: '#FF2D78',
+  tramite: '#2D7DFF',
+  compras: '#2ECC71',
+  casa: '#FFD60A'
+};
+var TYPE_LABELS = {
+  trabajo: 'TRABAJO',
+  tramite: 'TRÁMITE',
+  compras: 'COMPRAS',
+  casa: 'CASA'
+};
+var XP_PER_MISSION = 150;
+var XP_PER_ITEM = 10;
+var XP_SUPER_BONUS = 100;
+var MAP_CENTER = [-97.85, 22.22]; /* Tampico / Madero */
+var ALEX_EMAIL = 'alexsercab@gmail.com';
+var SUPER_TITLE = 'Hacer el súper';
+
+/* ---------------- Estado ---------------- */
+var userId = 'invitado';
+var profile = null; /* { name, email, picture, sub } */
+var missions = [];
+var filter = 'todas';
+var selectedId = null;
+var map = null;
+var markers = {};
+var userLocation = null; /* [lng, lat] */
+var routeCoords = null;
+var placePick = null; /* { name, lat, lng } elegido en el formulario */
+var calTokenClient = null;
+var calAccessToken = null;
+
+/* ---------------- Llave de Mapbox por usuario ---------------- */
+/* Cada usuario pone su propia llave pública (pk.) en la app.
+ * Vive solo en su navegador (localStorage). Nunca se sube a ningún
+ * servidor y nunca va incrustada en el código. */
+function loadMapboxKey() {
+  try {
+    mapboxKey = localStorage.getItem(MAPBOX_KEY_STORAGE) || '';
+  } catch (e) { mapboxKey = ''; }
+  return mapboxKey;
+}
+
+function getMapboxKey() {
+  if (!mapboxKey) loadMapboxKey();
+  return mapboxKey;
+}
+
+function isValidMapboxKey(k) {
+  return typeof k === 'string' && k.trim().length > 10 && k.trim().indexOf('pk.') === 0;
+}
+
+function maskKey(k) {
+  if (!k) return '';
+  return k.slice(0, 6) + '…' + k.slice(-4);
+}
+
+/* Muestra el aviso sobre el mapa y el estado de la llave en ajustes. */
+function renderKeyState() {
+  var has = !!getMapboxKey();
+  $('map-nokey').hidden = has;
+  $('settings-current-key').textContent = has
+    ? ('LLAVE GUARDADA: ' + maskKey(mapboxKey) + ' (SOLO EN ESTE NAVEGADOR)')
+    : 'SIN LLAVE GUARDADA';
+}
+
+function showKeyPrompt() {
+  $('key-prompt').hidden = false;
+  $('key-error').hidden = true;
+  $('key-prompt').scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
+function openSettings() {
+  renderKeyState();
+  $('settings-key-input').value = '';
+  $('settings-key-error').hidden = true;
+  $('settings-panel').hidden = false;
+  $('settings-panel').scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
+function saveKeyFrom(inputEl, errorEl) {
+  var k = (inputEl.value || '').trim();
+  if (!isValidMapboxKey(k)) { errorEl.hidden = false; return; }
+  errorEl.hidden = true;
+  mapboxKey = k;
+  try {
+    localStorage.setItem(MAPBOX_KEY_STORAGE, k);
+  } catch (e) {
+    showNotice('NO SE PUDO GUARDAR LA LLAVE EN ESTE NAVEGADOR (ALMACENAMIENTO BLOQUEADO).');
+    return;
+  }
+  $('key-prompt').hidden = true;
+  $('settings-panel').hidden = true;
+  inputEl.value = '';
+  renderKeyState();
+  flash('LLAVE DE MAPBOX GUARDADA');
+  initMap();
+  /* Geocodificar las misiones pendientes ahora que hay llave. */
+  for (var i = 0; i < missions.length; i++) {
+    if (missions[i].needsGeocode && missions[i].place) geocodeAndAttach(missions[i]);
+  }
+  renderAll();
+}
+
+function clearMapboxKey() {
+  try { localStorage.removeItem(MAPBOX_KEY_STORAGE); } catch (e) { /* Ignorar. */ }
+  mapboxKey = '';
+  if (map) { try { map.remove(); } catch (e) { /* Ignorar. */ } map = null; markers = {}; }
+  renderKeyState();
+  flash('LLAVE DE MAPBOX BORRADA DE ESTE NAVEGADOR');
+}
+
+/* ---------------- Utilidades ---------------- */
+function $(id) { return document.getElementById(id); }
+
+function uid() {
+  return 'm' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+}
+
+function esc(s) {
+  return String(s == null ? '' : s)
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+
+function showNotice(msg) {
+  var n = $('notice');
+  n.textContent = msg;
+  n.hidden = false;
+}
+
+function flash(msg) {
+  var f = $('flash');
+  f.textContent = msg;
+  f.hidden = false;
+  clearTimeout(flash._t);
+  flash._t = setTimeout(function () { f.hidden = true; }, 4000);
+}
+
+/* ---------------- Persistencia por usuario ---------------- */
+function storeKey() { return 'misiones:' + userId; }
+function seedKey() { return 'misiones:seeded:' + userId; }
+
+function loadMissions() {
+  try {
+    var raw = localStorage.getItem(storeKey());
+    missions = raw ? JSON.parse(raw) : [];
+    if (!Array.isArray(missions)) missions = [];
+  } catch (e) {
+    missions = [];
+    showNotice('NO SE PUDIERON LEER TUS MISIONES GUARDADAS. SE EMPIEZA DESDE CERO.');
+  }
+}
+
+function saveMissions() {
+  try {
+    localStorage.setItem(storeKey(), JSON.stringify(missions));
+  } catch (e) {
+    showNotice('NO SE PUDO GUARDAR EN ESTE DISPOSITIVO (ALMACENAMIENTO LLENO O BLOQUEADO).');
+  }
+}
+
+function getMission(id) {
+  for (var i = 0; i < missions.length; i++) {
+    if (missions[i].id === id) return missions[i];
+  }
+  return null;
+}
+
+/* ---------------- XP y niveles ---------------- */
+function totalXP() {
+  var t = 0;
+  for (var i = 0; i < missions.length; i++) {
+    var m = missions[i];
+    if (m.completed) t += (m.xp || XP_PER_MISSION);
+    if (m.items) {
+      for (var j = 0; j < m.items.length; j++) {
+        if (m.items[j].done) t += XP_PER_ITEM;
+      }
+      if (m.completed) t += XP_SUPER_BONUS;
+    }
+  }
+  return t;
+}
+
+function levelFor(xp) { return Math.floor(xp / 100) + 1; }
+
+function renderHUD() {
+  var xp = totalXP();
+  var lvl = levelFor(xp);
+  $('hud-level').textContent = String(lvl);
+  $('hud-xp').textContent = String(xp);
+  $('xp-fill').style.width = String(xp % 100) + '%';
+  var active = 0, done = 0;
+  for (var i = 0; i < missions.length; i++) {
+    if (missions[i].completed) done++; else active++;
+  }
+  $('hud-counts').textContent = active + '/' + missions.length + ' activas · ' + done + ' completadas';
+}
+
+/* ---------------- Semillas ---------------- */
+function seedMissions() {
+  if (localStorage.getItem(seedKey())) return;
+  var now = Date.now();
+  var seeds;
+  if (profile && profile.email === ALEX_EMAIL) {
+    seeds = [
+      { id: uid(), title: 'Ir a Tesorería por el recibo del predial', type: 'tramite', xp: 150, place: 'Palacio Municipal de Ciudad Madero', lat: 22.24484, lng: -97.83344, due: '', completed: false, items: null },
+      { id: uid(), title: 'Seguimiento 10Pearls', type: 'trabajo', xp: 150, place: '', lat: null, lng: null, due: '', completed: false, items: null },
+      { id: uid(), title: 'Aclaración cargo IKEA Santander', type: 'tramite', xp: 150, place: '', lat: null, lng: null, due: '', completed: false, items: null },
+      { id: uid(), title: 'Envolver los regalos', type: 'casa', xp: 150, place: 'Papelería Omega, Tampico', lat: null, lng: null, due: '', completed: false, items: null, needsGeocode: true },
+      { id: uid(), title: 'Preparar aniversario 20 dic', type: 'casa', xp: 150, place: '', lat: null, lng: null, due: '2026-12-20', completed: false, items: null },
+      { id: uid(), title: 'Pagar colegiatura UNIR', type: 'tramite', xp: 150, place: '', lat: null, lng: null, due: '', completed: false, items: null },
+      {
+        id: uid(), title: SUPER_TITLE, type: 'compras', xp: 150, place: 'Walmart Tampico', lat: null, lng: null, due: '', completed: false, needsGeocode: true,
+        items: [
+          { name: 'Shampoo (Head&Shoulders de Manzana)', done: false },
+          { name: 'Jamón', done: false },
+          { name: 'Queso menonita', done: false },
+          { name: 'Café Soluble (Jacobs Intenso)', done: false },
+          { name: 'Café para espresso (Café Cordova Veracruz)', done: false },
+          { name: 'Salchicha', done: false },
+          { name: 'Jabón para trastes', done: false }
+        ]
+      }
+    ];
+  } else {
+    seeds = [
+      { id: uid(), title: 'Pagar un trámite', type: 'tramite', xp: 150, place: '', lat: null, lng: null, due: '', completed: false, items: null, example: true },
+      { id: uid(), title: 'Comprar un regalo', type: 'casa', xp: 150, place: '', lat: null, lng: null, due: '', completed: false, items: null, example: true },
+      {
+        id: uid(), title: SUPER_TITLE, type: 'compras', xp: 150, place: '', lat: null, lng: null, due: '', completed: false, example: true,
+        items: [
+          { name: 'Leche', done: false },
+          { name: 'Pan', done: false },
+          { name: 'Huevos', done: false }
+        ]
+      }
+    ];
+  }
+  missions = seeds;
+  saveMissions();
+  localStorage.setItem(seedKey(), '1');
+  /* Geocodificar las semillas que vienen sin coordenadas (solo lugares reales de la API). */
+  for (var i = 0; i < missions.length; i++) {
+    if (missions[i].needsGeocode && missions[i].place) {
+      geocodeAndAttach(missions[i]);
+    }
+  }
+  void now;
+}
+
+/* ---------------- Mapbox: geocodificación ---------------- */
+function geocode(query, callback) {
+  var token = getMapboxKey();
+  if (!token) { callback([]); return; }
+  var url = 'https://api.mapbox.com/geocoding/v5/mapbox.places/' +
+    encodeURIComponent(query) + '.json?access_token=' + token +
+    '&proximity=' + MAP_CENTER[0] + ',' + MAP_CENTER[1] +
+    '&limit=5&language=es';
+  fetch(url).then(function (r) { return r.json(); }).then(function (data) {
+    var out = [];
+    (data.features || []).forEach(function (f) {
+      out.push({
+        name: f.place_name || f.text,
+        short: f.text,
+        lat: f.center[1],
+        lng: f.center[0]
+      });
+    });
+    callback(out);
+  }).catch(function () { callback([]); });
+}
+
+/* Geocodifica el lugar de una misión y guarda sus coordenadas reales. */
+function geocodeAndAttach(mission) {
+  geocode(mission.place, function (results) {
+    if (!results.length) return; /* Sin resultado real: no inventar coordenadas. */
+    mission.lat = results[0].lat;
+    mission.lng = results[0].lng;
+    mission.needsGeocode = false;
+    saveMissions();
+    renderAll();
+  });
+}
+
+/* ---------------- Render: lista ---------------- */
+function filteredMissions() {
+  if (filter === 'todas') return missions.slice();
+  return missions.filter(function (m) { return m.type === filter; });
+}
+
+function renderList() {
+  var list = $('mission-list');
+  list.innerHTML = '';
+  var shown = filteredMissions();
+  $('empty-list').hidden = shown.length !== 0;
+  shown.forEach(function (m) {
+    var li = document.createElement('li');
+    var btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'mission-item tipo-' + m.type + (m.completed ? ' completed' : '') +
+      (m.id === selectedId ? ' selected' : '');
+    var meta = TYPE_LABELS[m.type] || m.type.toUpperCase();
+    if (m.due) meta += ' · LÍMITE ' + m.due;
+    if (m.place) meta += ' · ' + m.place;
+    if (m.example) meta += ' · EJEMPLO';
+    if (m.items) {
+      var doneCount = m.items.filter(function (it) { return it.done; }).length;
+      meta += ' · BOTÍN ' + doneCount + '/' + m.items.length;
+    }
+    btn.innerHTML =
+      '<span class="mission-body">' +
+        '<span class="mission-title">' + esc(m.title) + '</span>' +
+        '<span class="mission-meta">' + esc(meta) + '</span>' +
+      '</span>' +
+      '<span class="mission-xp">' + (m.xp || XP_PER_MISSION) + ' XP</span>';
+    btn.addEventListener('click', function () { selectMission(m.id, true); });
+    li.appendChild(btn);
+    list.appendChild(li);
+  });
+}
+
+/* ---------------- Render: panel ---------------- */
+function selectMission(id, centerMap) {
+  selectedId = id;
+  var m = getMission(id);
+  if (!m) { $('mission-panel').hidden = true; renderList(); return; }
+  $('mission-panel').hidden = false;
+  $('map-apps').hidden = true;
+  $('panel-title').textContent = m.title;
+  var meta = TYPE_LABELS[m.type] + ' · ' + (m.xp || XP_PER_MISSION) + ' XP' +
+    (m.due ? ' · LÍMITE ' + m.due : '') + (m.completed ? ' · COMPLETADA' : '');
+  $('panel-meta').textContent = meta;
+  $('panel-place').textContent = m.place ? ('📍 ' + m.place) : 'Sin lugar asignado.';
+  $('btn-complete').disabled = !!m.completed;
+  $('btn-complete').textContent = m.completed ? 'MISIÓN COMPLETADA' : 'COMPLETAR MISIÓN · +' + (m.xp || XP_PER_MISSION) + ' XP';
+  renderLoot(m);
+  renderPlaceSuggestions(m);
+  renderList();
+  if (centerMap && map && m.lat != null && m.lng != null) {
+    map.flyTo({ center: [m.lng, m.lat], zoom: 14 });
+  }
+}
+
+function renderLoot(m) {
+  var box = $('panel-loot');
+  if (!m.items) { box.hidden = true; return; }
+  box.hidden = false;
+  var doneCount = m.items.filter(function (it) { return it.done; }).length;
+  $('loot-count').textContent = 'BOTÍN ' + doneCount + '/' + m.items.length;
+  $('loot-fill').style.width = (m.items.length ? (doneCount / m.items.length * 100) : 0) + '%';
+  var ul = $('loot-list');
+  ul.innerHTML = '';
+  m.items.forEach(function (item, idx) {
+    var li = document.createElement('li');
+    li.className = 'loot-item' + (item.done ? ' checked' : '');
+    var cb = document.createElement('input');
+    cb.type = 'checkbox';
+    cb.checked = !!item.done;
+    cb.setAttribute('aria-label', item.name);
+    cb.addEventListener('change', function () { toggleLootItem(m, idx); });
+    var span = document.createElement('span');
+    span.textContent = item.name;
+    var xp = document.createElement('span');
+    xp.className = 'loot-xp';
+    xp.textContent = item.done ? '+10 XP' : '+10 XP';
+    var del = document.createElement('button');
+    del.type = 'button';
+    del.className = 'loot-del';
+    del.textContent = '✕';
+    del.setAttribute('aria-label', 'Quitar ' + item.name);
+    del.addEventListener('click', function () { removeLootItem(m, idx); });
+    li.appendChild(cb);
+    li.appendChild(span);
+    li.appendChild(xp);
+    li.appendChild(del);
+    ul.appendChild(li);
+  });
+}
+
+/* Sugerencias de lugar reales según la misión (solo resultados de la API). */
+function renderPlaceSuggestions(m) {
+  var box = $('panel-suggest');
+  var hay = /regal|envolver|papeler/i.test(m.title + ' ' + (m.place || ''));
+  var esSuper = /s[uú]per|compra/i.test(m.title) || m.type === 'compras';
+  var query = null;
+  if (hay) query = 'papelería';
+  else if (esSuper) query = 'supermercado';
+  if (!query) { box.hidden = true; return; }
+  box.hidden = false;
+  var ul = $('suggest-list');
+  ul.innerHTML = '<li>Buscando lugares reales cerca de Tampico…</li>';
+  geocode(query + ' Tampico', function (results) {
+    ul.innerHTML = '';
+    if (!results.length) {
+      ul.innerHTML = '<li>No se encontraron lugares reales para esta búsqueda.</li>';
+      return;
+    }
+    results.forEach(function (r) {
+      var li = document.createElement('li');
+      var span = document.createElement('span');
+      span.textContent = r.name;
+      var btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'btn';
+      btn.textContent = 'USAR ESTE LUGAR';
+      btn.addEventListener('click', function () {
+        m.place = r.name;
+        m.lat = r.lat;
+        m.lng = r.lng;
+        saveMissions();
+        renderAll();
+        selectMission(m.id, true);
+      });
+      li.appendChild(span);
+      li.appendChild(btn);
+      ul.appendChild(li);
+    });
+  });
+}
+
+/* ---------------- Botín del súper ---------------- */
+function toggleLootItem(m, idx) {
+  var item = m.items[idx];
+  item.done = !item.done;
+  if (item.done) {
+    flash('ARTÍCULO CONSEGUIDO +10 XP');
+    var doneCount = m.items.filter(function (it) { return it.done; }).length;
+    if (doneCount === m.items.length && !m.completed) {
+      m.completed = true;
+      saveMissions();
+      renderAll();
+      selectMission(m.id, false);
+      flash('MISIÓN COMPLETADA +150 XP · BONUS BOTÍN +100 XP · ¡NIVEL ' + levelFor(totalXP()) + '!');
+      return;
+    }
+  }
+  saveMissions();
+  renderAll();
+  selectMission(m.id, false);
+}
+
+function removeLootItem(m, idx) {
+  m.items.splice(idx, 1);
+  saveMissions();
+  renderAll();
+  selectMission(m.id, false);
+}
+
+function addLootItem(m, name) {
+  var n = (name || '').trim();
+  if (!n) return;
+  m.items.push({ name: n, done: false });
+  saveMissions();
+  renderAll();
+  selectMission(m.id, false);
+}
+
+/* ---------------- Completar / borrar ---------------- */
+function completeMission(m) {
+  if (m.completed) return;
+  if (m.items) {
+    var pending = m.items.filter(function (it) { return !it.done; }).length;
+    if (pending > 0) {
+      flash('AÚN FALTAN ' + pending + ' ARTÍCULOS DEL BOTÍN. MÁRCALOS TODOS PARA COMPLETAR LA MISIÓN.');
+      showNotice('NO SE PUEDE COMPLETAR "' + m.title.toUpperCase() + '" TODAVÍA: FALTAN ' + pending + ' ARTÍCULOS DEL BOTÍN. COMPLETA EL BOTÍN Y LA MISIÓN SE COMPLETA CON EL BONUS DE +100 XP.');
+      return;
+    }
+  }
+  m.completed = true;
+  saveMissions();
+  renderAll();
+  selectMission(m.id, false);
+  flash('MISIÓN COMPLETADA +' + (m.xp || XP_PER_MISSION) + ' XP · ¡NIVEL ' + levelFor(totalXP()) + '!');
+}
+
+function deleteMission(m) {
+  if (!window.confirm('¿Borrar la misión "' + m.title + '"?')) return;
+  missions = missions.filter(function (x) { return x.id !== m.id; });
+  saveMissions();
+  selectedId = null;
+  $('mission-panel').hidden = true;
+  renderAll();
+}
+
+/* ---------------- Mapa Mapbox ---------------- */
+function initMap() {
+  if (!getMapboxKey()) {
+    renderKeyState(); /* Sin llave: se muestra el aviso sobre el mapa. */
+    return;
+  }
+  if (map) return; /* Ya inicializado. */
+  if (typeof mapboxgl === 'undefined') {
+    showNotice('NO SE PUDO CARGAR MAPBOX (SIN CONEXIÓN O CDN BLOQUEADO). TUS MISIONES GUARDADAS SIGUEN DISPONIBLES.');
+    $('map-offline').hidden = false;
+    return;
+  }
+  mapboxgl.accessToken = getMapboxKey();
+  map = new mapboxgl.Map({
+    container: 'map',
+    style: 'mapbox://styles/mapbox/dark-v11',
+    center: MAP_CENTER,
+    zoom: 12
+  });
+  map.addControl(new mapboxgl.NavigationControl(), 'top-right');
+  var geo = new mapboxgl.GeolocateControl({
+    positionOptions: { enableHighAccuracy: true },
+    trackUserLocation: true,
+    showUserHeading: true
+  });
+  map.addControl(geo);
+  geo.on('geolocate', function (e) {
+    userLocation = [e.coords.longitude, e.coords.latitude];
+  });
+  geo.on('error', function () {
+    showNotice('SIN PERMISO DE GPS: EL MAPA FUNCIONA SIN TU UBICACIÓN EN VIVO.');
+  });
+  map.on('load', function () {
+    renderMarkers();
+    /* Intentar ubicación en vivo al cargar (pide permiso al usuario). */
+    try { geo.trigger(); } catch (e) { /* Sin permiso: se sigue sin ubicación. */ }
+  });
+  map.on('error', function () {
+    showNotice('EL MAPA DE MAPBOX DIO UN ERROR. SI TU LLAVE ES NUEVA O LA CAMBIASTE, REVÍSALA EN AJUSTES.');
+  });
+}
+
+function renderMarkers() {
+  if (!map) return;
+  Object.keys(markers).forEach(function (id) {
+    if (markers[id]) markers[id].remove();
+  });
+  markers = {};
+  missions.forEach(function (m) {
+    if (m.lat == null || m.lng == null) return;
+    var el = document.createElement('div');
+    el.className = 'map-pin' + (m.completed ? ' done' : '');
+    el.style.background = TYPE_COLORS[m.type] || '#ffffff';
+    el.title = m.title;
+    el.addEventListener('click', function () { selectMission(m.id, false); });
+    var marker = new mapboxgl.Marker({ element: el })
+      .setLngLat([m.lng, m.lat])
+      .addTo(map);
+    markers[m.id] = marker;
+  });
+}
+
+function drawRoute(geometry) {
+  if (!map) return;
+  if (map.getSource('route')) {
+    map.getSource('route').setData({ type: 'Feature', geometry: geometry, properties: {} });
+    return;
+  }
+  map.addSource('route', {
+    type: 'geojson',
+    data: { type: 'Feature', geometry: geometry, properties: {} }
+  });
+  map.addLayer({
+    id: 'route',
+    type: 'line',
+    source: 'route',
+    layout: { 'line-join': 'round', 'line-cap': 'round' },
+    paint: { 'line-color': '#FFD60A', 'line-width': 5 }
+  });
+}
+
+/* ---------------- Rutas ---------------- */
+function requestRoute(m) {
+  if (!getMapboxKey()) {
+    showNotice('FALTA TU LLAVE DE MAPBOX: AGRÉGALA EN AJUSTES PARA DIBUJAR LA RUTA EN EL MAPA. TAMBIÉN PUEDES ABRIRLA EN OTRA APP ABAJO.');
+    return;
+  }
+  if (!map) { showNotice('EL MAPA NO ESTÁ CARGADO: NO SE PUEDE DIBUJAR LA RUTA.'); return; }
+  var go = function () {
+    var from = userLocation || map.getCenter().toArray();
+    var url = 'https://api.mapbox.com/directions/v5/mapbox/driving/' +
+      from[0] + ',' + from[1] + ';' + m.lng + ',' + m.lat +
+      '?geometries=geojson&access_token=' + getMapboxKey();
+    fetch(url).then(function (r) { return r.json(); }).then(function (data) {
+      if (!data.routes || !data.routes.length) {
+        showNotice('NO SE PUDO CALCULAR LA RUTA A "' + m.title + '".');
+        return;
+      }
+      drawRoute(data.routes[0].geometry);
+      var mins = Math.round(data.routes[0].duration / 60);
+      var kms = (data.routes[0].distance / 1000).toFixed(1);
+      flash('RUTA LISTA: ' + kms + ' KM · ~' + mins + ' MIN');
+      var bounds = new mapboxgl.LngLatBounds();
+      bounds.extend(from);
+      bounds.extend([m.lng, m.lat]);
+      map.fitBounds(bounds, { padding: 40 });
+    }).catch(function () {
+      showNotice('ERROR AL PEDIR LA RUTA (SIN CONEXIÓN O MAPBOX NO RESPONDE).');
+    });
+  };
+  if (m.lat == null || m.lng == null) {
+    if (!m.place) {
+      showNotice('ESTA MISIÓN NO TIENE LUGAR NI COORDENADAS: ASÍGNALE UN LUGAR PRIMERO.');
+      return;
+    }
+    geocode(m.place, function (results) {
+      if (!results.length) {
+        showNotice('NO SE PUDO GEOCODIFICAR "' + m.place + '": NO HAY RUTA POSIBLE.');
+        return;
+      }
+      m.lat = results[0].lat;
+      m.lng = results[0].lng;
+      saveMissions();
+      renderAll();
+      go();
+    });
+    return;
+  }
+  go();
+}
+
+function openMapApps(m) {
+  var box = $('map-apps');
+  if (m.lat == null || m.lng == null) {
+    if (m.place) {
+      var q = encodeURIComponent(m.place);
+      $('link-gmaps').href = 'https://www.google.com/maps/dir/?api=1&destination=' + q;
+      $('link-amaps').href = 'https://maps.apple.com/?daddr=' + q;
+      $('link-waze').href = 'https://waze.com/ul?q=' + q;
+      box.hidden = false;
+      return;
+    }
+    showNotice('ESTA MISIÓN NO TIENE LUGAR: ASÍGNALE UNO PARA ABRIR LA RUTA EN OTRA APP.');
+    return;
+  }
+  var dest = m.lat + ',' + m.lng;
+  $('link-gmaps').href = 'https://www.google.com/maps/dir/?api=1&destination=' + dest;
+  $('link-amaps').href = 'https://maps.apple.com/?daddr=' + dest;
+  $('link-waze').href = 'https://waze.com/ul?ll=' + dest + '&navigate=yes';
+  box.hidden = false;
+}
+
+/* ---------------- Formulario de misión ---------------- */
+function openForm(m) {
+  placePick = null;
+  $('place-suggestions').innerHTML = '';
+  if (m) {
+    $('form-title').textContent = 'EDITAR MISIÓN';
+    $('form-id').value = m.id;
+    $('form-title-input').value = m.title;
+    $('form-type').value = m.type;
+    $('form-xp').value = String(m.xp || XP_PER_MISSION);
+    $('form-due').value = m.due || '';
+    $('form-place').value = m.place || '';
+    if (m.lat != null && m.lng != null) {
+      placePick = { name: m.place || '', lat: m.lat, lng: m.lng };
+    }
+  } else {
+    $('form-title').textContent = 'NUEVA MISIÓN';
+    $('form-id').value = '';
+    $('form-title-input').value = '';
+    $('form-type').value = 'trabajo';
+    $('form-xp').value = String(XP_PER_MISSION);
+    $('form-due').value = '';
+    $('form-place').value = '';
+  }
+  $('mission-form-wrap').hidden = false;
+  $('mission-form-wrap').scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
+function closeForm() {
+  $('mission-form-wrap').hidden = true;
+  $('place-suggestions').innerHTML = '';
+}
+
+function saveForm(e) {
+  e.preventDefault();
+  var id = $('form-id').value;
+  var title = $('form-title-input').value.trim();
+  var type = $('form-type').value;
+  var xp = parseInt($('form-xp').value, 10);
+  if (!xp || xp < 10) xp = XP_PER_MISSION;
+  var due = $('form-due').value || '';
+  var placeName = $('form-place').value.trim();
+  var m = id ? getMission(id) : null;
+
+  var finish = function (lat, lng) {
+    if (m) {
+      m.title = title; m.type = type; m.xp = xp; m.due = due;
+      m.place = placeName; m.lat = lat; m.lng = lng;
+    } else {
+      m = {
+        id: uid(), title: title, type: type, xp: xp, place: placeName,
+        lat: lat, lng: lng, due: due, completed: false,
+        items: title.toLowerCase() === SUPER_TITLE.toLowerCase() ? [] : null
+      };
+      missions.push(m);
+    }
+    saveMissions();
+    closeForm();
+    renderAll();
+    selectMission(m.id, true);
+  };
+
+  if (!placeName) { finish(null, null); return; }
+  if (placePick && placePick.name === placeName && placePick.lat != null) {
+    finish(placePick.lat, placePick.lng);
+    return;
+  }
+  /* Geocodificar el lugar escrito: solo coordenadas reales de la API. */
+  geocode(placeName, function (results) {
+    if (!results.length) {
+      if (!getMapboxKey()) {
+        showNotice('SIN TU LLAVE DE MAPBOX NO SE PUEDE GEOCODIFICAR "' + placeName + '". AGRÉGALA EN AJUSTES; LA MISIÓN SE GUARDA SIN COORDENADAS.');
+      } else {
+        showNotice('NO SE ENCONTRÓ EL LUGAR "' + placeName + '" EN MAPBOX. LA MISIÓN SE GUARDA SIN COORDENADAS; ELIGE UNA SUGERENCIA O PRUEBA OTRO NOMBRE.');
+      }
+      finish(null, null);
+      return;
+    }
+    finish(results[0].lat, results[0].lng);
+  });
+}
+
+/* Búsqueda de lugar en vivo mientras se escribe. */
+var placeDebounce = null;
+function onPlaceInput() {
+  var q = $('form-place').value.trim();
+  var ul = $('place-suggestions');
+  clearTimeout(placeDebounce);
+  if (q.length < 3) { ul.innerHTML = ''; return; }
+  placeDebounce = setTimeout(function () {
+    geocode(q, function (results) {
+      ul.innerHTML = '';
+      if (!results.length) {
+        ul.innerHTML = '<li>Sin resultados reales para "' + esc(q) + '".</li>';
+        return;
+      }
+      results.forEach(function (r) {
+        var li = document.createElement('li');
+        li.innerHTML = esc(r.short) + '<small>' + esc(r.name) + '</small>';
+        li.addEventListener('click', function () {
+          $('form-place').value = r.name;
+          placePick = { name: r.name, lat: r.lat, lng: r.lng };
+          ul.innerHTML = '';
+        });
+        ul.appendChild(li);
+      });
+    });
+  }, 350);
+}
+
+/* ---------------- Login Google (GIS) ---------------- */
+function decodeJwt(token) {
+  try {
+    var payload = token.split('.')[1];
+    payload = payload.replace(/-/g, '+').replace(/_/g, '/');
+    while (payload.length % 4) payload += '=';
+    return JSON.parse(atob(payload));
+  } catch (e) {
+    return null;
+  }
+}
+
+function handleCredential(response) {
+  var data = decodeJwt(response.credential);
+  if (!data || !data.sub) {
+    showNotice('NO SE PUDO LEER TU PERFIL DE GOOGLE. INTÉNTALO DE NUEVO.');
+    return;
+  }
+  profile = {
+    sub: data.sub,
+    name: data.name || data.email || 'Usuario',
+    email: data.email || '',
+    picture: data.picture || ''
+  };
+  userId = data.sub;
+  try {
+    localStorage.setItem('misiones:profile', JSON.stringify(profile));
+  } catch (e) { /* Perfil solo en memoria si no se puede guardar. */ }
+  loadMissions();
+  seedMissions();
+  renderUserBox();
+  renderAll();
+  flash('¡HOLA, ' + profile.name.toUpperCase() + '!');
+}
+
+function renderUserBox() {
+  if (profile) {
+    $('google-btn').hidden = true;
+    $('user-profile').hidden = false;
+    $('user-name').textContent = profile.name;
+    if (profile.picture) {
+      $('user-photo').src = profile.picture;
+      $('user-photo').hidden = false;
+    } else {
+      $('user-photo').hidden = true;
+    }
+  } else {
+    $('google-btn').hidden = false;
+    $('user-profile').hidden = true;
+  }
+}
+
+function initGoogleSignIn() {
+  if (!GOOGLE_CLIENT_ID) {
+    showNotice('FALTA EL CLIENT ID DE GOOGLE: EL INICIO DE SESIÓN NO ESTÁ DISPONIBLE.');
+    return;
+  }
+  if (typeof google === 'undefined' || !google.accounts || !google.accounts.id) {
+    showNotice('NO SE PUDO CARGAR GOOGLE IDENTITY SERVICES (SIN CONEXIÓN). EL LOGIN NO ESTÁ DISPONIBLE AHORA.');
+    return;
+  }
+  google.accounts.id.initialize({
+    client_id: GOOGLE_CLIENT_ID,
+    callback: handleCredential
+  });
+  google.accounts.id.renderButton($('google-btn'), {
+    theme: 'filled_black',
+    size: 'large',
+    text: 'signin_with',
+    shape: 'rectangular'
+  });
+}
+
+function logout() {
+  if (typeof google !== 'undefined' && google.accounts && google.accounts.id) {
+    try { google.accounts.id.disableAutoSelect(); } catch (e) { /* No crítico. */ }
+  }
+  profile = null;
+  calAccessToken = null;
+  userId = 'invitado';
+  try { localStorage.removeItem('misiones:profile'); } catch (e) { /* Ignorar. */ }
+  loadMissions();
+  seedMissions();
+  renderUserBox();
+  renderAll();
+  $('mission-panel').hidden = true;
+  selectedId = null;
+}
+
+function restoreSession() {
+  try {
+    var raw = localStorage.getItem('misiones:profile');
+    if (!raw) return;
+    var p = JSON.parse(raw);
+    if (p && p.sub) {
+      profile = p;
+      userId = p.sub;
+    }
+  } catch (e) { /* Sin sesión guardada. */ }
+}
+
+/* ---------------- Calendario y Google Tasks (solo lectura) ---------------- */
+/* Un solo cliente de token OAuth con los dos scopes de lectura:
+   calendario y Tasks. Mismo client ID, sin llaves nuevas. */
+function initCalendarClient() {
+  if (!GOOGLE_CLIENT_ID) return;
+  if (typeof google === 'undefined' || !google.accounts || !google.accounts.oauth2) return;
+  calTokenClient = google.accounts.oauth2.initTokenClient({
+    client_id: GOOGLE_CLIENT_ID,
+    scope: 'https://www.googleapis.com/auth/calendar.readonly https://www.googleapis.com/auth/tasks.readonly',
+    callback: function (resp) {
+      if (resp.error) {
+        showNotice('NO SE PUDO AUTORIZAR LA LECTURA DE CALENDARIO Y TASKS.');
+        return;
+      }
+      calAccessToken = resp.access_token;
+      if (importFromTasks._pending) {
+        importFromTasks._pending = false;
+        fetchTaskLists();
+      } else {
+        fetchCalendarEvents();
+      }
+    }
+  });
+}
+
+function importFromCalendar() {
+  if (!profile) {
+    showNotice('INICIA SESIÓN CON GOOGLE PRIMERO PARA LEER TU CALENDARIO.');
+    return;
+  }
+  if (!calTokenClient) {
+    showNotice('EL CLIENTE DE CALENDARIO DE GOOGLE NO ESTÁ LISTO (REVISA LA CONEXIÓN).');
+    return;
+  }
+  calTokenClient.requestAccessToken({ prompt: '' });
+}
+
+function fetchCalendarEvents() {
+  var now = new Date();
+  var max = new Date(now.getTime() + 30 * 24 * 60 * 60 * 1000);
+  var url = 'https://www.googleapis.com/calendar/v3/calendars/primary/events' +
+    '?timeMin=' + encodeURIComponent(now.toISOString()) +
+    '&timeMax=' + encodeURIComponent(max.toISOString()) +
+    '&maxResults=25&singleEvents=true&orderBy=startTime';
+  fetch(url, { headers: { Authorization: 'Bearer ' + calAccessToken } })
+    .then(function (r) { return r.json(); })
+    .then(function (data) {
+      var events = data.items || [];
+      renderCalendarSuggestions(events);
+    })
+    .catch(function () {
+      showNotice('NO SE PUDIERON LEER LOS EVENTOS DEL CALENDARIO (SIN CONEXIÓN O PERMISO DENEGADO).');
+    });
+}
+
+function renderCalendarSuggestions(events) {
+  var box = $('cal-suggestions');
+  var ul = $('cal-list');
+  ul.innerHTML = '';
+  if (!events.length) {
+    ul.innerHTML = '<li>No hay eventos en los próximos 30 días.</li>';
+  }
+  events.forEach(function (ev) {
+    var li = document.createElement('li');
+    var start = ev.start && (ev.start.dateTime || ev.start.date);
+    var when = start ? start.slice(0, 10) : 'Sin fecha';
+    var span = document.createElement('span');
+    span.textContent = (ev.summary || 'Evento sin título') + ' · ' + when +
+      (ev.location ? ' · ' + ev.location : '');
+    var btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'btn';
+    btn.textContent = 'AGREGAR';
+    btn.addEventListener('click', function () {
+      addMissionFromEvent(ev);
+      btn.disabled = true;
+      btn.textContent = 'AGREGADA';
+    });
+    li.appendChild(span);
+    li.appendChild(btn);
+    ul.appendChild(li);
+  });
+  box.hidden = false;
+  box.scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
+function addMissionFromEvent(ev) {
+  var start = ev.start && (ev.start.dateTime || ev.start.date);
+  var m = {
+    id: uid(),
+    title: ev.summary || 'Evento sin título',
+    type: 'tramite',
+    xp: XP_PER_MISSION,
+    place: ev.location || '',
+    lat: null,
+    lng: null,
+    due: start ? start.slice(0, 10) : '',
+    completed: false,
+    items: null
+  };
+  missions.push(m);
+  saveMissions();
+  renderAll();
+  if (m.place) geocodeAndAttach(m); /* Coordenadas reales de la API, nunca inventadas. */
+  flash('MISIÓN AGREGADA DESDE TU CALENDARIO');
+}
+
+/* ---------------- Google Tasks (solo lectura) ---------------- */
+function importFromTasks() {
+  if (!profile) {
+    showNotice('INICIA SESIÓN CON GOOGLE PRIMERO PARA LEER TUS TASKS.');
+    return;
+  }
+  if (!calTokenClient) {
+    showNotice('EL CLIENTE DE GOOGLE NO ESTÁ LISTO (REVISA LA CONEXIÓN).');
+    return;
+  }
+  importFromTasks._pending = true;
+  calTokenClient.requestAccessToken({ prompt: '' });
+}
+
+function tasksApiDisabledNotice() {
+  showNotice('GOOGLE TASKS API NO ESTÁ HABILITADA O EL PERMISO FUE DENEGADO. PÍDELE AL DUEÑO DEL PROYECTO DE GOOGLE CLOUD: APIS Y SERVICIOS → BIBLIOTECA → BUSCAR "GOOGLE TASKS API" → HABILITAR. DESPUÉS VUELVE A INICIAR SESIÓN. EL CALENDARIO Y EL RESTO SIGUEN FUNCIONANDO.');
+}
+
+function fetchTaskLists() {
+  fetch('https://tasks.googleapis.com/tasks/v1/users/@me/lists', {
+    headers: { Authorization: 'Bearer ' + calAccessToken }
+  })
+    .then(function (r) {
+      if (r.status === 403) { tasksApiDisabledNotice(); throw new Error('tasks api disabled'); }
+      return r.json();
+    })
+    .then(function (data) {
+      var lists = data.items || [];
+      if (!lists.length) {
+        renderTasksSuggestions([]);
+        return;
+      }
+      var pending = lists.length;
+      var out = [];
+      lists.forEach(function (list) {
+        fetch('https://tasks.googleapis.com/tasks/v1/lists/' + encodeURIComponent(list.id) + '/tasks?showCompleted=false&maxResults=50', {
+          headers: { Authorization: 'Bearer ' + calAccessToken }
+        })
+          .then(function (r) {
+            if (r.status === 403) { tasksApiDisabledNotice(); return { items: [] }; }
+            return r.json();
+          })
+          .then(function (tdata) {
+            out.push({ list: list, tasks: tdata.items || [] });
+          })
+          .catch(function () {
+            out.push({ list: list, tasks: [] });
+          })
+          .then(function () {
+            pending--;
+            if (pending === 0) renderTasksSuggestions(out);
+          });
+      });
+    })
+    .catch(function (e) {
+      if (e && e.message === 'tasks api disabled') return;
+      showNotice('NO SE PUDIERON LEER TUS LISTAS DE GOOGLE TASKS (SIN CONEXIÓN O PERMISO DENEGADO).');
+    });
+}
+
+function isShoppingList(title) {
+  return /compr|s[uú]per|mercado/i.test(title || '');
+}
+
+function missionWithTitleExists(title) {
+  var t = (title || '').trim().toLowerCase();
+  for (var i = 0; i < missions.length; i++) {
+    if (missions[i].title.trim().toLowerCase() === t && !missions[i].completed) return true;
+  }
+  return false;
+}
+
+function getOrCreateSuperMission() {
+  for (var i = 0; i < missions.length; i++) {
+    if (missions[i].title.toLowerCase() === SUPER_TITLE.toLowerCase() && missions[i].items) return missions[i];
+  }
+  var m = {
+    id: uid(), title: SUPER_TITLE, type: 'compras', xp: XP_PER_MISSION,
+    place: '', lat: null, lng: null, due: '', completed: false, items: []
+  };
+  missions.push(m);
+  return m;
+}
+
+function addTaskAsMission(task, listTitle) {
+  var title = (task.title || '').trim();
+  if (!title) return;
+  /* Tareas de una lista de compras/súper: van al botín, no como misión suelta. */
+  if (isShoppingList(listTitle)) {
+    var sup = getOrCreateSuperMission();
+    var exists = sup.items.some(function (it) { return it.name.trim().toLowerCase() === title.toLowerCase(); });
+    if (exists) return;
+    sup.items.push({ name: title, done: false });
+    if (sup.completed) sup.completed = false; /* Reabre la recolección si se agregan artículos. */
+    saveMissions();
+    renderAll();
+    flash('ARTÍCULO AGREGADO AL BOTÍN DE "HACER EL SÚPER"');
+    return;
+  }
+  if (missionWithTitleExists(title)) return;
+  var m = {
+    id: uid(),
+    title: title,
+    type: 'tramite',
+    xp: XP_PER_MISSION,
+    place: '',
+    lat: null,
+    lng: null,
+    due: task.due ? task.due.slice(0, 10) : '',
+    completed: false,
+    items: null
+  };
+  missions.push(m);
+  saveMissions();
+  renderAll();
+  flash('MISIÓN AGREGADA DESDE GOOGLE TASKS');
+}
+
+function renderTasksSuggestions(listsWithTasks) {
+  var box = $('tasks-suggestions');
+  var ul = $('tasks-list');
+  ul.innerHTML = '';
+  var total = 0;
+  listsWithTasks.forEach(function (entry) { total += entry.tasks.length; });
+  if (!total) {
+    ul.innerHTML = '<li>No hay tareas pendientes en Google Tasks.</li>';
+  }
+  listsWithTasks.forEach(function (entry) {
+    var listTitle = entry.list.title || 'Lista sin nombre';
+    entry.tasks.forEach(function (task) {
+      var title = (task.title || '').trim();
+      if (!title) return;
+      var li = document.createElement('li');
+      var span = document.createElement('span');
+      span.textContent = title + ' · ' + listTitle +
+        (task.due ? ' · LÍMITE ' + task.due.slice(0, 10) : '');
+      var btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'btn';
+      var shopping = isShoppingList(listTitle);
+      if (shopping) {
+        /* Solo consulta: no crear la misión del súper solo por mostrar la lista. */
+        var sup = null;
+        for (var i = 0; i < missions.length; i++) {
+          if (missions[i].title.toLowerCase() === SUPER_TITLE.toLowerCase() && missions[i].items) { sup = missions[i]; break; }
+        }
+        var inLoot = !!sup && sup.items.some(function (it) { return it.name.trim().toLowerCase() === title.toLowerCase(); });
+        btn.textContent = inLoot ? 'YA ESTÁ EN EL SÚPER' : 'AGREGAR AL SÚPER';
+        btn.disabled = inLoot;
+      } else {
+        btn.textContent = missionWithTitleExists(title) ? 'YA ESTÁ' : 'AGREGAR';
+        btn.disabled = missionWithTitleExists(title);
+      }
+      btn.addEventListener('click', function () {
+        addTaskAsMission(task, listTitle);
+        btn.disabled = true;
+        btn.textContent = shopping ? 'AGREGADO AL SÚPER' : 'AGREGADA';
+      });
+      li.appendChild(span);
+      li.appendChild(btn);
+      ul.appendChild(li);
+    });
+  });
+  box.hidden = false;
+  box.scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
+/* ---------------- Render general ---------------- */
+function renderAll() {
+  renderHUD();
+  renderList();
+  renderMarkers();
+}
+
+/* ---------------- Arranque ---------------- */
+function init() {
+  if (!GOOGLE_CLIENT_ID) {
+    showNotice('FALTA EL CLIENT ID DE GOOGLE: EL LOGIN NO FUNCIONARÁ.');
+  }
+  loadMapboxKey();
+  renderKeyState();
+  if (!getMapboxKey()) {
+    showKeyPrompt(); /* Primer uso sin llave: pedirla, sin bloquear el resto. */
+  }
+  if (!navigator.onLine) {
+    $('map-offline').hidden = false;
+    showNotice('SIN CONEXIÓN: SE MUESTRAN TUS MISIONES GUARDADAS EN ESTE DISPOSITIVO. EL MAPA NO CARGA SIN RED.');
+  }
+  window.addEventListener('offline', function () {
+    $('map-offline').hidden = false;
+    showNotice('SE PERDIÓ LA CONEXIÓN: SIGUES VIENDO TUS MISIONES GUARDADAS.');
+  });
+  window.addEventListener('online', function () {
+    $('map-offline').hidden = true;
+    if (!map) initMap();
+  });
+
+  restoreSession();
+  loadMissions();
+  seedMissions();
+  renderUserBox();
+  renderAll();
+  initMap();
+  initGoogleSignIn();
+  initCalendarClient();
+  /* GIS carga con async/defer y puede llegar después de DOMContentLoaded:
+     reintentar al terminar la carga de la ventana si el botón no se dibujó. */
+  window.addEventListener('load', function () {
+    if (!profile && $('google-btn').children.length === 0) initGoogleSignIn();
+    if (!calTokenClient) initCalendarClient();
+  });
+
+  /* Llave de Mapbox y ajustes */
+  $('btn-settings').addEventListener('click', openSettings);
+  $('btn-nokey-add').addEventListener('click', showKeyPrompt);
+  $('btn-key-save').addEventListener('click', function () { saveKeyFrom($('key-input'), $('key-error')); });
+  $('btn-key-later').addEventListener('click', function () { $('key-prompt').hidden = true; });
+  $('btn-settings-save').addEventListener('click', function () { saveKeyFrom($('settings-key-input'), $('settings-key-error')); });
+  $('btn-settings-delete').addEventListener('click', function () {
+    if (!window.confirm('¿Borrar tu llave de Mapbox de este navegador? El mapa dejará de cargar hasta que agregues otra.')) return;
+    clearMapboxKey();
+  });
+  $('btn-settings-close').addEventListener('click', function () { $('settings-panel').hidden = true; });
+
+  /* Filtros */
+  var filterBtns = document.querySelectorAll('.filter-btn');
+  filterBtns.forEach(function (btn) {
+    btn.addEventListener('click', function () {
+      filter = btn.getAttribute('data-filter');
+      filterBtns.forEach(function (b) { b.classList.toggle('active', b === btn); });
+      renderList();
+    });
+  });
+
+  /* Acciones */
+  $('btn-new').addEventListener('click', function () { openForm(null); });
+  $('btn-cancel-form').addEventListener('click', closeForm);
+  $('mission-form').addEventListener('submit', saveForm);
+  $('form-place').addEventListener('input', onPlaceInput);
+  $('btn-logout').addEventListener('click', logout);
+  $('btn-import-cal').addEventListener('click', importFromCalendar);
+  $('btn-import-tasks').addEventListener('click', importFromTasks);
+  $('btn-close-cal').addEventListener('click', function () { $('cal-suggestions').hidden = true; });
+  $('btn-close-tasks').addEventListener('click', function () { $('tasks-suggestions').hidden = true; });
+  $('btn-close-panel').addEventListener('click', function () {
+    $('mission-panel').hidden = true;
+    selectedId = null;
+    renderList();
+  });
+  $('btn-complete').addEventListener('click', function () {
+    var m = getMission(selectedId);
+    if (m) completeMission(m);
+  });
+  $('btn-edit').addEventListener('click', function () {
+    var m = getMission(selectedId);
+    if (m) openForm(m);
+  });
+  $('btn-delete').addEventListener('click', function () {
+    var m = getMission(selectedId);
+    if (m) deleteMission(m);
+  });
+  $('btn-route').addEventListener('click', function () {
+    var m = getMission(selectedId);
+    if (!m) return;
+    requestRoute(m);
+    openMapApps(m);
+  });
+  $('btn-loot-add').addEventListener('click', function () {
+    var m = getMission(selectedId);
+    if (!m || !m.items) return;
+    addLootItem(m, $('loot-new').value);
+    $('loot-new').value = '';
+  });
+  $('loot-new').addEventListener('keydown', function (e) {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      $('btn-loot-add').click();
+    }
+  });
+
+  /* Service worker (PWA): solo si hay soporte y no es file:// */
+  if ('serviceWorker' in navigator && window.location.protocol.indexOf('http') === 0) {
+    navigator.serviceWorker.register('sw.js').catch(function () {
+      /* Sin service worker: la app sigue funcionando online. */
+    });
+  }
+}
+
+document.addEventListener('DOMContentLoaded', init);

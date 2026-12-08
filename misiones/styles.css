@@ -1,0 +1,552 @@
+/* MISIONES DE ALEX — diseño aprobado: fondo negro, títulos enormes en
+   mayúsculas, tira fina de color a la izquierda por tipo, XP amarillo.
+   Sin tarjetas redondeadas sobrias: bloques rectos, bordes duros. */
+
+:root {
+  --bg: #000000;
+  --panel: #0d0d0d;
+  --panel-2: #161616;
+  --text: #ffffff;
+  --muted: #9a9a9a;
+  --line: #2a2a2a;
+  --xp: #FFD60A;
+  --trabajo: #FF2D78;
+  --tramite: #2D7DFF;
+  --compras: #2ECC71;
+  --casa: #FFD60A;
+  --danger: #ff3b30;
+}
+
+* { box-sizing: border-box; }
+
+html, body {
+  margin: 0;
+  padding: 0;
+  background: var(--bg);
+  color: var(--text);
+  font-family: "Arial Black", "Helvetica Neue", Arial, sans-serif;
+  -webkit-text-size-adjust: 100%;
+}
+
+body { font-size: 16px; line-height: 1.4; }
+
+#app { max-width: 720px; margin: 0 auto; padding: 0 12px 40px; }
+
+h1, h2, h3 {
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  margin: 0;
+}
+
+button, input, select, a {
+  font-family: inherit;
+  -webkit-tap-highlight-color: transparent;
+}
+
+button { cursor: pointer; }
+
+/* ---------- Avisos ---------- */
+.notice {
+  margin-top: 12px;
+  padding: 10px 12px;
+  background: #2b1a00;
+  border-left: 5px solid var(--xp);
+  color: #ffe27a;
+  font-size: 13px;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+
+.flash {
+  position: fixed;
+  top: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 999;
+  background: var(--xp);
+  color: #000;
+  font-weight: 900;
+  font-size: 18px;
+  text-transform: uppercase;
+  padding: 14px 20px;
+  text-align: center;
+  box-shadow: 0 0 0 4px #000, 0 0 24px rgba(255, 214, 10, 0.6);
+  max-width: 92vw;
+}
+
+/* ---------- HUD ---------- */
+#hud {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 20px 0 12px;
+  border-bottom: 3px solid var(--text);
+}
+
+.hud-title h1 {
+  font-size: 44px;
+  line-height: 0.95;
+}
+
+.hud-sub {
+  font-size: 20px;
+  color: var(--xp);
+  letter-spacing: 0.35em;
+}
+
+.hud-xp { min-width: 200px; flex: 1; max-width: 320px; }
+
+.hud-level {
+  font-size: 22px;
+  color: var(--text);
+}
+
+.hud-xp-num {
+  font-size: 30px;
+  color: var(--xp);
+  line-height: 1.1;
+}
+
+.xp-bar {
+  height: 10px;
+  background: var(--line);
+  margin: 6px 0;
+  overflow: hidden;
+}
+
+.xp-fill {
+  height: 100%;
+  background: var(--xp);
+  transition: width 0.4s ease;
+}
+
+.hud-counts {
+  font-size: 12px;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+.user-box { display: flex; align-items: center; gap: 8px; }
+
+.user-profile {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+}
+
+.user-profile img {
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  border: 2px solid var(--xp);
+}
+
+.user-profile button {
+  background: none;
+  border: 1px solid var(--line);
+  color: var(--muted);
+  padding: 4px 8px;
+  font-size: 11px;
+  text-transform: uppercase;
+}
+
+/* ---------- Mapa ---------- */
+#map-wrap { position: relative; margin-top: 12px; }
+
+#map {
+  width: 100%;
+  height: 320px;
+  background: #111;
+  border: 1px solid var(--line);
+}
+
+.map-offline {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  background: rgba(0, 0, 0, 0.85);
+  color: var(--xp);
+  font-size: 12px;
+  padding: 8px 10px;
+  text-transform: uppercase;
+}
+
+.map-pin {
+  width: 26px;
+  height: 26px;
+  border-radius: 50% 50% 50% 0;
+  transform: rotate(-45deg);
+  border: 3px solid #000;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.7);
+  cursor: pointer;
+}
+
+.map-pin.done { opacity: 0.35; }
+
+/* ---------- Llave de Mapbox / ajustes ---------- */
+.map-nokey {
+  position: absolute;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.92);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 20px;
+  text-align: center;
+}
+
+.map-nokey[hidden] { display: none; }
+
+.map-nokey p { margin: 0; text-transform: uppercase; font-size: 14px; }
+
+.settings-btn {
+  background: var(--panel);
+  border: 2px solid var(--line);
+  color: var(--text);
+  font-size: 20px;
+  padding: 6px 12px;
+}
+
+.steps { font-size: 14px; text-transform: uppercase; padding-left: 20px; }
+.steps li { margin-bottom: 6px; }
+.steps a, .form-wrap a { color: var(--xp); }
+
+.key-error {
+  color: var(--danger);
+  font-size: 13px;
+  text-transform: uppercase;
+  margin: 4px 0 8px;
+}
+
+/* ---------- Filtros: solo iconos ---------- */
+#filters {
+  display: flex;
+  gap: 10px;
+  justify-content: center;
+  margin: 16px 0 12px;
+}
+
+.filter-btn {
+  width: 52px;
+  height: 52px;
+  border-radius: 50%;
+  border: 2px solid var(--line);
+  background: var(--panel);
+  color: #fff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+}
+
+.filter-btn svg { width: 26px; height: 26px; }
+
+.filter-btn.active {
+  border-color: var(--xp);
+  background: #1f1a00;
+  box-shadow: 0 0 0 2px var(--xp);
+}
+
+/* ---------- Botones ---------- */
+.btn {
+  background: var(--panel-2);
+  color: var(--text);
+  border: 2px solid var(--line);
+  padding: 12px 16px;
+  font-size: 14px;
+  font-weight: 900;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  text-decoration: none;
+  display: inline-block;
+  text-align: center;
+}
+
+.btn-primary {
+  background: var(--xp);
+  border-color: var(--xp);
+  color: #000;
+}
+
+.btn-danger {
+  border-color: var(--danger);
+  color: var(--danger);
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-bottom: 16px;
+}
+
+.actions .btn { flex: 1; min-width: 200px; }
+
+/* ---------- Lista de misiones (menú de pausa) ---------- */
+.mission-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.mission-item {
+  display: flex;
+  align-items: stretch;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-left: 6px solid var(--muted);
+  margin-bottom: 8px;
+  padding: 14px 12px;
+  cursor: pointer;
+  text-align: left;
+  width: 100%;
+  color: var(--text);
+}
+
+.mission-item:hover, .mission-item.selected { background: var(--panel-2); }
+
+.mission-item.tipo-trabajo { border-left-color: var(--trabajo); }
+.mission-item.tipo-tramite { border-left-color: var(--tramite); }
+.mission-item.tipo-compras { border-left-color: var(--compras); }
+.mission-item.tipo-casa { border-left-color: var(--casa); }
+
+.mission-item.completed { opacity: 0.55; }
+.mission-item.completed .mission-title { text-decoration: line-through; }
+
+.mission-body { flex: 1; min-width: 0; }
+
+.mission-title {
+  font-size: 20px;
+  text-transform: uppercase;
+  line-height: 1.15;
+}
+
+.mission-meta {
+  font-size: 12px;
+  color: var(--muted);
+  text-transform: uppercase;
+  margin-top: 4px;
+}
+
+.mission-xp {
+  color: var(--xp);
+  font-size: 18px;
+  font-weight: 900;
+  white-space: nowrap;
+  align-self: center;
+  padding-left: 10px;
+}
+
+.empty-list {
+  color: var(--muted);
+  text-transform: uppercase;
+  text-align: center;
+  padding: 24px 0;
+}
+
+/* ---------- Panel de misión ---------- */
+.mission-panel {
+  position: relative;
+  background: var(--panel);
+  border: 2px solid var(--text);
+  padding: 20px 16px;
+  margin-top: 16px;
+}
+
+.mission-panel h2 { font-size: 28px; margin-bottom: 8px; padding-right: 32px; }
+
+.panel-close {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  background: none;
+  border: none;
+  color: var(--muted);
+  font-size: 20px;
+  padding: 6px 10px;
+}
+
+.panel-meta {
+  font-size: 13px;
+  color: var(--muted);
+  text-transform: uppercase;
+  margin-bottom: 6px;
+}
+
+.panel-place { font-size: 15px; margin: 6px 0 12px; }
+
+.panel-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 14px;
+}
+
+.panel-actions .btn { flex: 1; min-width: 140px; }
+
+.map-apps { margin-top: 14px; }
+.map-apps h3 { font-size: 15px; margin-bottom: 8px; }
+.map-apps-btns { display: flex; flex-wrap: wrap; gap: 8px; }
+.map-apps-btns .btn { flex: 1; min-width: 120px; }
+
+/* ---------- Botín ---------- */
+.panel-loot { border-top: 1px solid var(--line); margin-top: 12px; padding-top: 12px; }
+
+.loot-head {
+  display: flex;
+  justify-content: space-between;
+  font-size: 16px;
+  text-transform: uppercase;
+  color: var(--xp);
+}
+
+.loot-bar { margin: 8px 0 12px; }
+
+#loot-list { list-style: none; margin: 0; padding: 0; }
+
+.loot-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 4px;
+  border-bottom: 1px solid var(--line);
+}
+
+.loot-item input[type="checkbox"] {
+  width: 22px;
+  height: 22px;
+  accent-color: var(--xp);
+  flex-shrink: 0;
+}
+
+.loot-item span { flex: 1; }
+
+.loot-item.checked span { text-decoration: line-through; color: var(--muted); }
+
+.loot-item .loot-xp { color: var(--xp); font-size: 13px; white-space: nowrap; }
+
+.loot-item .loot-del {
+  background: none;
+  border: none;
+  color: var(--danger);
+  font-size: 16px;
+  padding: 4px 6px;
+}
+
+.loot-add { display: flex; gap: 8px; margin-top: 12px; }
+.loot-add input { flex: 1; min-width: 0; }
+
+/* ---------- Sugerencias ---------- */
+.panel-suggest { border-top: 1px solid var(--line); margin-top: 12px; padding-top: 12px; }
+.panel-suggest h3 { font-size: 15px; margin-bottom: 8px; color: var(--xp); }
+.panel-suggest ul, .cal-suggestions ul { list-style: none; margin: 0; padding: 0; }
+.panel-suggest li, .cal-suggestions li {
+  padding: 8px 0;
+  border-bottom: 1px solid var(--line);
+  font-size: 14px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+}
+.panel-suggest li button, .cal-suggestions li button { flex-shrink: 0; }
+
+/* ---------- Calendario ---------- */
+.cal-suggestions {
+  background: var(--panel);
+  border: 2px solid var(--tramite);
+  padding: 16px;
+  margin-bottom: 16px;
+}
+
+.cal-suggestions h2 { font-size: 20px; margin-bottom: 6px; }
+
+.hint {
+  font-size: 12px;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+
+/* ---------- Formulario ---------- */
+.form-wrap {
+  background: var(--panel);
+  border: 2px solid var(--text);
+  padding: 20px 16px;
+  margin-top: 16px;
+}
+
+.form-wrap h2 { font-size: 24px; margin-bottom: 14px; }
+
+.form-wrap label {
+  display: block;
+  font-size: 13px;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  margin-bottom: 12px;
+}
+
+.form-wrap input[type="text"],
+.form-wrap input[type="number"],
+.form-wrap input[type="date"],
+.form-wrap select {
+  display: block;
+  width: 100%;
+  margin-top: 6px;
+  background: #000;
+  color: var(--text);
+  border: 2px solid var(--line);
+  padding: 12px;
+  font-size: 16px;
+  border-radius: 0;
+}
+
+.form-wrap input:focus, .form-wrap select:focus {
+  border-color: var(--xp);
+  outline: none;
+}
+
+.form-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 8px; }
+.form-actions .btn { flex: 1; min-width: 140px; }
+
+.place-suggestions {
+  list-style: none;
+  margin: -6px 0 12px;
+  padding: 0;
+  background: #000;
+  border: 1px solid var(--line);
+}
+
+.place-suggestions li {
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--line);
+  cursor: pointer;
+  font-size: 14px;
+}
+
+.place-suggestions li:hover { background: var(--panel-2); }
+.place-suggestions li small { display: block; color: var(--muted); }
+
+.footer {
+  margin-top: 28px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+  font-size: 11px;
+  color: var(--muted);
+  text-transform: uppercase;
+  text-align: center;
+  letter-spacing: 0.05em;
+}
+
+@media (max-width: 480px) {
+  .hud-title h1 { font-size: 34px; }
+  #map { height: 260px; }
+  .mission-title { font-size: 17px; }
+}
