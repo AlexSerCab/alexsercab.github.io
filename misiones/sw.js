@@ -5,7 +5,7 @@
 
 'use strict';
 
-var CACHE_NAME = 'misiones-v8'; /* v8 (8 dic 2026): selector de estilo de mapa (oscuro/calles/satélite) y ficha de misión al tocar un pin. */
+var CACHE_NAME = 'misiones-v9'; /* v9 (8 dic 2026): ruta dibujada en rosa (#FF2D78) con contorno oscuro, en los tres estilos de mapa. */
 var APP_SHELL = [
   './',
   './index.html',

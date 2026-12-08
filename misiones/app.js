@@ -214,6 +214,12 @@ function totalXP() {
 
 function levelFor(xp) { return Math.floor(xp / 100) + 1; }
 
+/* NEW QUEST (foto de Jess Yin que inspiró la app): misión creada hace
+   menos de 24 h. Las misiones viejas sin createdAt nunca llevan la etiqueta. */
+function isNewMission(m) {
+  return !!m.createdAt && (Date.now() - m.createdAt < 24 * 3600 * 1000);
+}
+
 function renderHUD() {
   var xp = totalXP();
   var lvl = levelFor(xp);
@@ -370,6 +376,232 @@ function retrievePlace(mapboxId, callback) {
   }).catch(function () { callback(null); });
 }
 
+/* ---------------- Puntos de interés (POI) ----------------
+ * Capa de POIs cercanos (radio de 30 km, como las sugerencias) con
+ * categorías que se activan/desactivan UNA POR UNA, cada una con su
+ * propio interruptor (8 dic 2026, pedido de Alex). Usa la API Search
+ * Box de Mapbox con la llave del usuario; sin llave no se muestra nada
+ * (la sección queda oculta y el aviso del mapa ya explica que falta
+ * la llave). Al tocar un POI se muestra su nombre y categoría, con
+ * opción de trazar ruta hacia él o usarlo como lugar de una misión.
+ * Cada categoría se busca con el endpoint de categoría; si la API no
+ * devuelve nada o el slug falla, se intenta con una búsqueda de texto
+ * (suggest + retrieve) con la palabra en español de la categoría. */
+var POI_CATEGORIES = [
+  { id: 'gasolinera', label: 'GASOLINERAS', slug: 'gas_station', query: 'gasolinera', icon: '⛽', color: '#FF9F1C' },
+  { id: 'cafe', label: 'CAFÉS', slug: 'cafe', query: 'café', icon: '☕', color: '#C68A4B' },
+  { id: 'restaurante', label: 'RESTAURANTES', slug: 'restaurant', query: 'restaurante', icon: '🍽', color: '#FF5C8A' },
+  { id: 'parque', label: 'PARQUES', slug: 'park', query: 'parque', icon: '🌳', color: '#2ECC71' },
+  { id: 'cine', label: 'CINES', slug: 'cinema', query: 'cine', icon: '🎬', color: '#4F8CFF' },
+  { id: 'monumento', label: 'MONUMENTOS', slug: 'monument', query: 'monumento', icon: '🏛', color: '#FFD60A' },
+  { id: 'recreativo', label: 'RECREATIVO', slug: 'amusement_park', query: 'parque de diversiones', icon: '🎡', color: '#8B3DFF' }
+];
+var POI_STORAGE = 'misiones:poiOff'; /* ids de categorías apagadas */
+var poiEnabled = {}; /* id de categoría -> bool */
+var poiMarkers = {}; /* categoría -> [mapboxgl.Marker] */
+var poiCache = {}; /* categoría -> [poi], para no volver a pedir al reactivar */
+var poiLoading = {};
+var poiLastCenter = null;
+
+function findPoiCategory(id) {
+  for (var i = 0; i < POI_CATEGORIES.length; i++) {
+    if (POI_CATEGORIES[i].id === id) return POI_CATEGORIES[i];
+  }
+  return null;
+}
+
+function loadPoiEnabled() {
+  POI_CATEGORIES.forEach(function (c) { poiEnabled[c.id] = true; });
+  try {
+    var off = JSON.parse(localStorage.getItem(POI_STORAGE) || '[]');
+    off.forEach(function (id) { poiEnabled[id] = false; });
+  } catch (e) { /* Ignorar. */ }
+}
+
+function savePoiEnabled() {
+  var off = POI_CATEGORIES.filter(function (c) { return !poiEnabled[c.id]; })
+    .map(function (c) { return c.id; });
+  try { localStorage.setItem(POI_STORAGE, JSON.stringify(off)); } catch (e) { /* Ignorar. */ }
+}
+
+/* Interruptores por categoría: cada uno muestra u oculta solo su categoría. */
+function renderPoiToggles() {
+  var sec = $('poi-section');
+  if (!sec) return;
+  var hasKey = !!getMapboxKey();
+  sec.hidden = !hasKey;
+  if (!hasKey) return;
+  var box = $('poi-toggles');
+  box.innerHTML = '';
+  POI_CATEGORIES.forEach(function (cat) {
+    var b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'poi-toggle' + (poiEnabled[cat.id] ? ' active' : '');
+    b.setAttribute('data-poi-cat', cat.id);
+    b.setAttribute('aria-pressed', poiEnabled[cat.id] ? 'true' : 'false');
+    var ic = document.createElement('span');
+    ic.className = 'poi-toggle-icon';
+    ic.textContent = cat.icon;
+    var lb = document.createElement('span');
+    lb.textContent = cat.label;
+    b.appendChild(ic);
+    b.appendChild(lb);
+    b.addEventListener('click', function () { togglePoiCategory(cat.id); });
+    box.appendChild(b);
+  });
+  $('poi-hint').textContent = 'CERCA DE TI (30 KM). TOCA UN PUNTO PARA VERLO.';
+}
+
+function togglePoiCategory(id) {
+  poiEnabled[id] = !poiEnabled[id];
+  savePoiEnabled();
+  renderPoiToggles();
+  if (!poiEnabled[id]) { clearPoiCategory(id); return; }
+  if (poiCache[id]) { renderPoiCategory(findPoiCategory(id), poiCache[id]); return; }
+  fetchPoiCategory(findPoiCategory(id));
+}
+
+function clearPoiCategory(id) {
+  (poiMarkers[id] || []).forEach(function (mk) { mk.remove(); });
+  poiMarkers[id] = [];
+}
+
+/* Carga los POIs de las categorías activas. Se vuelve a cargar solo si
+   el usuario se movió más de 3 km (o si se fuerza), para no gastar
+   llamadas a la API en cada movimiento del mapa. */
+function fetchPois(force) {
+  var token = getMapboxKey();
+  if (!token || !map) return;
+  var c = searchCenter();
+  if (!force && poiLastCenter &&
+      distanceKm(poiLastCenter[0], poiLastCenter[1], c[0], c[1]) < 3) return;
+  poiLastCenter = c;
+  POI_CATEGORIES.forEach(function (cat) {
+    if (poiEnabled[cat.id]) fetchPoiCategory(cat);
+  });
+}
+
+function fetchPoiCategory(cat) {
+  if (!cat) return;
+  var token = getMapboxKey();
+  if (!token || poiLoading[cat.id]) return;
+  poiLoading[cat.id] = true;
+  var c = searchCenter();
+  var url = 'https://api.mapbox.com/search/searchbox/v1/category/' + cat.slug +
+    '?proximity=' + c[0] + ',' + c[1] +
+    '&bbox=' + searchBboxStr() + '&language=es&limit=15' +
+    '&session_token=<redacted>' +
+    '&access_token=<redacted>';
+  fetch(url).then(function (r) { return r.json(); }).then(function (data) {
+    poiLoading[cat.id] = false;
+    var feats = (data.features || []).filter(function (f) {
+      return f.geometry && f.geometry.coordinates &&
+        inSearchZone(f.geometry.coordinates[0], f.geometry.coordinates[1]);
+    }).map(function (f) {
+      var p = f.properties || {};
+      return {
+        id: f.id || p.mapbox_id || '',
+        name: p.name || '',
+        address: p.full_address || p.address || '',
+        lat: f.geometry.coordinates[1],
+        lng: f.geometry.coordinates[0]
+      };
+    }).filter(function (p) { return p.name; });
+    if (!feats.length) { fetchPoiCategoryFallback(cat); return; }
+    poiCache[cat.id] = feats;
+    renderPoiCategory(cat, feats);
+  }).catch(function () { poiLoading[cat.id] = false; fetchPoiCategoryFallback(cat); });
+}
+
+/* Respaldo si el endpoint de categoría falla o no devuelve nada:
+   búsqueda de texto con la palabra en español + retrieve de
+   coordenadas (máx. 5 por categoría). */
+function fetchPoiCategoryFallback(cat) {
+  searchPlaces(cat.query, function (places) {
+    if (!places.length) return;
+    var pending = 0, out = [];
+    places.slice(0, 5).forEach(function (pl) {
+      pending++;
+      retrievePlace(pl.mapbox_id, function (r) {
+        pending--;
+        if (r) out.push({ id: pl.mapbox_id, name: r.name || pl.name, address: r.address || pl.address, lat: r.lat, lng: r.lng });
+        if (pending === 0 && out.length) { poiCache[cat.id] = out; renderPoiCategory(cat, out); }
+      });
+    });
+  });
+}
+
+function renderPoiCategory(cat, pois) {
+  clearPoiCategory(cat.id);
+  if (!map) return;
+  poiMarkers[cat.id] = pois.map(function (p) {
+    var el = document.createElement('div');
+    el.className = 'poi-marker';
+    el.style.borderColor = cat.color;
+    el.textContent = cat.icon;
+    el.title = p.name;
+    el.addEventListener('click', function () { openPoiPopup(p, cat); });
+    var marker = new mapboxgl.Marker({ element: el })
+      .setLngLat([p.lng, p.lat])
+      .addTo(map);
+    return marker;
+  });
+}
+
+/* Ficha de un POI al tocarlo: nombre, categoría, ruta hacia él o
+   usarlo como lugar de una misión (abre el formulario con el lugar
+   y sus coordenadas ya puestos). */
+function openPoiPopup(p, cat) {
+  if (!map) return;
+  closeMissionPopup();
+  var box = document.createElement('div');
+  box.className = 'mission-popup';
+  var head = document.createElement('div');
+  head.className = 'mission-popup-head';
+  var chip = document.createElement('span');
+  chip.className = 'mission-popup-type';
+  chip.style.background = cat.color;
+  chip.textContent = cat.label;
+  head.appendChild(chip);
+  var title = document.createElement('h3');
+  title.textContent = p.name;
+  var desc = document.createElement('p');
+  desc.className = 'mission-popup-desc';
+  desc.textContent = p.address || 'Sin dirección registrada.';
+  var actions = document.createElement('div');
+  actions.className = 'mission-popup-actions';
+  var btnRoute = document.createElement('button');
+  btnRoute.type = 'button';
+  btnRoute.className = 'btn btn-primary';
+  btnRoute.textContent = 'CÓMO LLEGAR';
+  btnRoute.addEventListener('click', function () {
+    closeMissionPopup();
+    requestRoute({ title: p.name, lat: p.lat, lng: p.lng });
+  });
+  var btnUse = document.createElement('button');
+  btnUse.type = 'button';
+  btnUse.className = 'btn';
+  btnUse.textContent = 'USAR COMO LUGAR';
+  btnUse.addEventListener('click', function () {
+    closeMissionPopup();
+    openForm(null);
+    var placeText = p.address ? (p.name + ', ' + p.address) : p.name;
+    $('form-place').value = placeText;
+    placePick = { name: placeText, lat: p.lat, lng: p.lng };
+  });
+  actions.appendChild(btnRoute);
+  actions.appendChild(btnUse);
+  box.appendChild(head);
+  box.appendChild(title);
+  box.appendChild(desc);
+  box.appendChild(actions);
+  currentPopup = new mapboxgl.Popup({ offset: 15, maxWidth: '300px', closeButton: true })
+    .setLngLat([p.lng, p.lat])
+    .setDOMContent(box)
+    .addTo(map);
+  currentPopup.on('close', function () { currentPopup = null; });
+}
+
 /* Geocodifica el lugar de una misión y guarda sus coordenadas reales.
    Con guardia anti-duplicados: sin ella, cada renderAll volvería a pedir
    la misma geocodificación para una misión sin coordenadas. */
@@ -394,6 +626,50 @@ function filteredMissions() {
   return missions.filter(function (m) { return m.type === filter; });
 }
 
+/* XP ganado por las misiones completadas de la lista (misma cuenta que
+   el total: XP de misión + 10 por artículo de botín hecho + 100 de
+   bonus al completar una recolección). */
+function completedXP(list) {
+  var t = 0;
+  list.forEach(function (m) {
+    if (!m.completed) return;
+    t += (m.xp || XP_PER_MISSION);
+    if (m.items) {
+      m.items.forEach(function (it) { if (it.done) t += XP_PER_ITEM; });
+      t += XP_SUPER_BONUS;
+    }
+  });
+  return t;
+}
+
+function appendMissionRow(list, m) {
+  var row = document.createElement('div');
+  row.className = 'mission-row';
+  row.setAttribute('data-mission-id', m.id);
+  var btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = 'mission-item tipo-' + m.type + (m.completed ? ' completed' : '') +
+    (m.id === selectedId ? ' selected' : '');
+  var meta = TYPE_LABELS[m.type] || m.type.toUpperCase();
+  if (m.due) meta += ' · LÍMITE ' + m.due;
+  if (m.place) meta += ' · ' + m.place;
+  if (m.sourceCalendar) meta += ' · 📅 ' + m.sourceCalendar;
+  if (m.example) meta += ' · EJEMPLO';
+  if (m.items) {
+    var doneCount = m.items.filter(function (it) { return it.done; }).length;
+    meta += ' · BOTÍN ' + doneCount + '/' + m.items.length;
+  }
+  btn.innerHTML =
+    '<span class="mission-body">' +
+      '<span class="mission-title">' + esc(m.title) + '</span>' +
+      '<span class="mission-meta">' + esc(meta) + '</span>' +
+    '</span>' +
+    '<span class="mission-xp">' + (m.xp || XP_PER_MISSION) + ' XP</span>';
+  btn.addEventListener('click', function () { selectMission(m.id, true, true); });
+  row.appendChild(btn);
+  list.appendChild(row);
+}
+
 function renderList() {
   var list = $('mission-list');
   /* Si el panel estaba en línea dentro de la lista, sacarlo antes de
@@ -407,33 +683,18 @@ function renderList() {
   list.innerHTML = '';
   var shown = filteredMissions();
   $('empty-list').hidden = shown.length !== 0;
-  shown.forEach(function (m) {
-    var row = document.createElement('div');
-    row.className = 'mission-row';
-    row.setAttribute('data-mission-id', m.id);
-    var btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = 'mission-item tipo-' + m.type + (m.completed ? ' completed' : '') +
-      (m.id === selectedId ? ' selected' : '');
-    var meta = TYPE_LABELS[m.type] || m.type.toUpperCase();
-    if (m.due) meta += ' · LÍMITE ' + m.due;
-    if (m.place) meta += ' · ' + m.place;
-    if (m.sourceCalendar) meta += ' · 📅 ' + m.sourceCalendar;
-    if (m.example) meta += ' · EJEMPLO';
-    if (m.items) {
-      var doneCount = m.items.filter(function (it) { return it.done; }).length;
-      meta += ' · BOTÍN ' + doneCount + '/' + m.items.length;
-    }
-    btn.innerHTML =
-      '<span class="mission-body">' +
-        '<span class="mission-title">' + esc(m.title) + '</span>' +
-        '<span class="mission-meta">' + esc(meta) + '</span>' +
-      '</span>' +
-      '<span class="mission-xp">' + (m.xp || XP_PER_MISSION) + ' XP</span>';
-    btn.addEventListener('click', function () { selectMission(m.id, true, true); });
-    row.appendChild(btn);
-    list.appendChild(row);
-  });
+  /* Activas arriba y completadas agrupadas en su propia sección, como
+     en el Space personal: no desaparecen, quedan con su XP ganado. */
+  var active = shown.filter(function (m) { return !m.completed; });
+  var done = shown.filter(function (m) { return m.completed; });
+  active.forEach(function (m) { appendMissionRow(list, m); });
+  if (done.length) {
+    var head = document.createElement('div');
+    head.className = 'mission-group-head';
+    head.textContent = 'COMPLETADAS · ' + done.length + ' · +' + completedXP(done) + ' XP';
+    list.appendChild(head);
+    done.forEach(function (m) { appendMissionRow(list, m); });
+  }
   placePanel(panel);
 }
 
@@ -754,6 +1015,10 @@ function initMap() {
   });
   map.on('load', function () {
     renderMarkers();
+    renderPoiToggles();
+    fetchPois(true);
+    /* Al mover el mapa más de 3 km, recargar los POIs de la zona nueva. */
+    map.on('moveend', function () { fetchPois(false); });
     /* Misiones con lugar pero sin coordenadas (p. ej. la geocodificación
        falló cuando se guardaron): intentar ubicarlas ahora que hay mapa
        y llave, para que también tengan su pin. */
@@ -770,6 +1035,10 @@ function initMap() {
        porque son DOM, no capas del estilo. */
     renderMarkers();
     if (currentRouteGeometry) drawRoute(currentRouteGeometry);
+  });
+  /* Las tarjetas sobre el mapa se reposicionan al mover el mapa. */
+  ['move', 'zoom', 'rotate', 'resize'].forEach(function (ev) {
+    map.on(ev, positionMapCards);
   });
   map.on('error', function () {
     showNotice('EL MAPA DE MAPBOX DIO UN ERROR. SI TU LLAVE ES NUEVA O LA CAMBIASTE, REVÍSALA EN AJUSTES.');
@@ -793,6 +1062,89 @@ function renderMarkers() {
       .setLngLat([m.lng, m.lat])
       .addTo(map);
     markers[m.id] = marker;
+  });
+  renderMapCards();
+}
+
+/* Tarjetas de misión sobre el mapa (8 dic 2026, pedido de Alex; foto de
+   Jess Yin que inspiró la app): las tarjetas se ven DIRECTAMENTE SOBRE
+   el mapa, ancladas a su pin, sin tocar nada. Solo misiones activas con
+   lugar dentro de la zona visible del mapa. Al tocar una tarjeta se abre
+   el detalle de esa misión. No es el popup que solo sale al tocar el pin. */
+var mapCards = {}; /* id de misión -> elemento de tarjeta sobre el mapa */
+
+function renderMapCards() {
+  var layer = $('map-cards');
+  if (!layer || !map) return;
+  Object.keys(mapCards).forEach(function (id) {
+    var old = mapCards[id];
+    if (old && old.parentNode) old.parentNode.removeChild(old);
+  });
+  mapCards = {};
+  var bounds = null;
+  try { bounds = map.getBounds(); } catch (e) { bounds = null; }
+  missions.forEach(function (m) {
+    if (m.completed || m.lat == null || m.lng == null) return;
+    if (bounds && !bounds.contains([m.lng, m.lat])) return;
+    var el = document.createElement('div');
+    el.className = 'map-card';
+    el.style.borderLeftColor = TYPE_COLORS[m.type] || '#ffffff';
+    var icon = document.createElement('span');
+    icon.className = 'map-card-icon';
+    icon.textContent = ((m.title || '?').trim().charAt(0) || '?').toUpperCase();
+    var body = document.createElement('div');
+    body.className = 'map-card-body';
+    var title = document.createElement('span');
+    title.className = 'map-card-title';
+    title.textContent = m.title;
+    body.appendChild(title);
+    var note = (m.desc || m.place || '').trim();
+    if (note) {
+      var desc = document.createElement('span');
+      desc.className = 'map-card-desc';
+      desc.textContent = note.length > 80 ? note.slice(0, 77) + '…' : note;
+      body.appendChild(desc);
+    }
+    var meta = document.createElement('span');
+    meta.className = 'map-card-meta';
+    if (isNewMission(m)) {
+      var tag = document.createElement('span');
+      tag.className = 'map-card-new';
+      tag.textContent = 'NEW QUEST';
+      meta.appendChild(tag);
+    }
+    var xp = document.createElement('span');
+    xp.className = 'map-card-xp';
+    xp.textContent = '+' + (m.xp || XP_PER_MISSION) + ' XP';
+    meta.appendChild(xp);
+    body.appendChild(meta);
+    el.appendChild(icon);
+    el.appendChild(body);
+    el.addEventListener('click', function () { selectMission(m.id, false, true); });
+    layer.appendChild(el);
+    mapCards[m.id] = el;
+  });
+  positionMapCards();
+}
+
+function positionMapCards() {
+  var layer = $('map-cards');
+  if (!layer || !map) return;
+  var placed = []; /* anclas ya puestas, para no tapar una tarjeta con otra */
+  Object.keys(mapCards).forEach(function (id) {
+    var m = getMission(id);
+    var el = mapCards[id];
+    if (!m || m.completed || m.lat == null || m.lng == null) { el.style.display = 'none'; return; }
+    var p = map.project([m.lng, m.lat]);
+    var x = p.x, top = p.y - 14; /* anclada encima de su pin */
+    var tries = 0;
+    while (tries < 4 && placed.some(function (r) {
+      return Math.abs(r.x - x) < 190 && Math.abs(r.y - top) < 74;
+    })) { top += 78; tries++; }
+    placed.push({ x: x, y: top });
+    el.style.display = '';
+    el.style.left = x + 'px';
+    el.style.top = top + 'px';
   });
 }
 
@@ -887,12 +1239,21 @@ function drawRoute(geometry) {
     type: 'geojson',
     data: { type: 'Feature', geometry: geometry, properties: {} }
   });
+  /* Contorno oscuro bajo la línea rosa: que se lea sobre los tres estilos
+     de mapa (oscuro, calles claras y satélite). */
+  map.addLayer({
+    id: 'route-casing',
+    type: 'line',
+    source: 'route',
+    layout: { 'line-join': 'round', 'line-cap': 'round' },
+    paint: { 'line-color': '#14060D', 'line-width': 9, 'line-opacity': 0.85 }
+  });
   map.addLayer({
     id: 'route',
     type: 'line',
     source: 'route',
     layout: { 'line-join': 'round', 'line-cap': 'round' },
-    paint: { 'line-color': '#FFD60A', 'line-width': 5 }
+    paint: { 'line-color': '#FF2D78', 'line-width': 5 }
   });
 }
 
@@ -1022,6 +1383,7 @@ function saveForm(e) {
       m = {
         id: uid(), title: title, type: type, xp: xp, place: placeName,
         lat: lat, lng: lng, due: due, desc: desc, completed: false,
+        createdAt: Date.now(),
         items: title.toLowerCase() === SUPER_TITLE.toLowerCase() ? [] : null
       };
       missions.push(m);
@@ -1554,6 +1916,7 @@ function addMissionFromEvent(ev) {
     due: start ? start.slice(0, 10) : '',
     desc: ev.description || '',
     completed: false,
+    createdAt: Date.now(),
     items: null,
     sourceCalendar: ev.calendarName || ''
   };
@@ -1652,7 +2015,8 @@ function getOrCreateSuperMission() {
   }
   var m = {
     id: uid(), title: SUPER_TITLE, type: 'compras', xp: XP_PER_MISSION,
-    place: '', lat: null, lng: null, due: '', completed: false, items: []
+    place: '', lat: null, lng: null, due: '', completed: false, items: [],
+    createdAt: Date.now()
   };
   missions.push(m);
   return m;
@@ -1685,6 +2049,7 @@ function addTaskAsMission(task, listTitle) {
     due: task.due ? task.due.slice(0, 10) : '',
     desc: task.notes || '',
     completed: false,
+    createdAt: Date.now(),
     items: null
   };
   missions.push(m);
@@ -1776,6 +2141,8 @@ function init() {
 
   restoreSession();
   loadMissions();
+  loadPoiEnabled();
+  renderPoiToggles();
   renderUserBox();
   renderAll();
   initMap();

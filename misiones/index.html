@@ -54,6 +54,7 @@
   <!-- Mapa -->
   <section id="map-wrap">
     <div id="map"></div>
+    <div id="map-cards" class="map-cards"></div>
     <div id="map-style" class="map-style" role="group" aria-label="Estilo del mapa">
       <button type="button" class="map-style-btn active" data-style="dark">OSCURO</button>
       <button type="button" class="map-style-btn" data-style="streets">CALLES</button>
@@ -65,6 +66,13 @@
       <button id="btn-nokey-add" type="button" class="btn btn-primary">AGREGAR MI LLAVE DE MAPBOX</button>
     </div>
     <div id="map-offline" class="map-offline" hidden>SIN CONEXIÓN: EL MAPA NO CARGA, PERO TUS MISIONES GUARDADAS SÍ ESTÁN AQUÍ.</div>
+  </section>
+
+  <!-- Puntos de interés cercanos -->
+  <section id="poi-section" class="poi-section" hidden>
+    <h3>PUNTOS DE INTERÉS</h3>
+    <div id="poi-toggles" class="poi-toggles"></div>
+    <p id="poi-hint" class="hint">CERCA DE TI (30 KM). TOCA UN PUNTO PARA VERLO.</p>
   </section>
 
   <!-- Llave de Mapbox: primer uso -->
@@ -227,7 +235,7 @@
     </form>
   </section>
 
-  <footer class="footer">TUS DATOS VIVEN SOLO EN ESTE DISPOSITIVO. NADA SE SUBE A UN SERVIDOR. · VERSIÓN 8</footer>
+  <footer class="footer">TUS DATOS VIVEN SOLO EN ESTE DISPOSITIVO. NADA SE SUBE A UN SERVIDOR. · VERSIÓN 9</footer>
 </div>
 
 <script src="app.js"></script>
