@@ -5,7 +5,7 @@
 
 'use strict';
 
-var CACHE_NAME = 'misiones-v0.1.1'; /* 0.1.1 (8 dic 2026): importación masiva (AGREGAR TODAS / AGREGAR SELECCIÓN con casillas, sin duplicados), Lista de Compras en verde billete #85BB65, Finanzas morado "buckme" #8B3DFF con palabras clave de banco/dinero. */
+var CACHE_NAME = 'misiones-v0.2.0'; /* 0.2.0 (8 dic 2026): pantalla principal tal cual el render de Alex — mapa a pantalla completa, barra superior con hamburguesa + logo MISIONES + avatar, botón rosa + NUEVA MISIÓN, barra inferior MAPA / MISIÓNES / RANGOS / PERFIL, importar detrás del menú con dos entradas exactas (IMPORTAR DESDE GOOGLE CALENDAR / IMPORTAR DESDE GOOGLE TASKS) con insignia de pendientes por fuente. */
 var APP_SHELL = [
   './',
   './index.html',

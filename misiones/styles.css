@@ -55,7 +55,7 @@ html, body {
 
 body { font-size: 16px; line-height: 1.4; }
 
-#app { max-width: 720px; margin: 0 auto; padding: 0 12px calc(104px + env(safe-area-inset-bottom, 0px)); } /* 0.1.1: hueco para la barra inferior fija. */
+#app { max-width: 720px; margin: 0 auto; height: 100dvh; display: flex; flex-direction: column; padding: 0 0 calc(68px + env(safe-area-inset-bottom, 0px)); } /* 0.2.0: pantalla completa como el render (mapa protagonista); el hueco de abajo es para la barra inferior fija. */
 
 h1, h2, h3 {
   text-transform: uppercase;
@@ -74,7 +74,7 @@ button { cursor: pointer; }
 
 /* ---------- Avisos ---------- */
 .notice {
-  margin-top: 12px;
+  margin: 0;
   padding: 10px 12px;
   background: #2b0a1e;
   border-left: 5px solid var(--xp);
@@ -84,145 +84,198 @@ button { cursor: pointer; }
   letter-spacing: 0.03em;
 }
 
-/* Aviso flash estilo barra abajo (0.1.1, boceto elegido por Alex): el
-   aviso viejo era gigante, con degradado y letras enormes ("feo y
-   barato"). Ahora es una barra delgada oscura, con franja rosa sólida
-   a la izquierda, icono de mira y texto blanco pequeño; flota sobre la
-   barra inferior de navegación. El mismo estilo cubre todos los avisos
-   flash (errores y confirmaciones), porque todos pasan por flash(). */
+/* Aviso flash exacto al render (0.2.0): barra oscura ANCHA con franja
+   rosa GRUESA a la izquierda, icono de mira y texto "GPS:" en negrita
+   + resto en peso normal y minúsculas (sin text-transform uppercase).
+   En la vista del mapa flota sobre el botón rosa + NUEVA MISIÓN; en
+   las demás vistas, sobre la barra inferior. El mismo estilo cubre
+   todos los avisos flash, porque todos pasan por flash(). */
 .flash {
   position: fixed;
   left: 12px;
   right: 12px;
-  bottom: calc(68px + env(safe-area-inset-bottom, 0px));
+  bottom: calc(80px + env(safe-area-inset-bottom, 0px));
   z-index: 999;
   max-width: 696px;
   margin: 0 auto;
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 12px;
   background: rgba(11, 8, 18, 0.96);
   border: 1px solid var(--line);
-  border-radius: 12px;
-  padding: 10px 14px;
+  border-radius: 14px;
+  padding: 14px 16px;
   color: var(--text);
-  font-size: 13px;
-  font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0.03em;
+  font-size: 15px;
+  font-weight: 400;
   box-shadow: 0 4px 16px rgba(0, 0, 0, 0.7);
 }
 
+#app[data-view="mapa"] .flash { bottom: calc(148px + env(safe-area-inset-bottom, 0px)); }
+
+.flash b { font-weight: 900; }
+
 .flash-bar {
   flex: none;
-  width: 4px;
+  width: 6px;
   align-self: stretch;
   background: var(--sunset);
-  border-radius: 2px;
+  border-radius: 3px;
 }
 
 .flash-icon {
   flex: none;
-  width: 18px;
-  height: 18px;
+  width: 22px;
+  height: 22px;
   display: flex;
   color: #fff;
 }
 
-.flash-icon svg { width: 18px; height: 18px; display: block; }
+.flash-icon svg { width: 22px; height: 22px; display: block; }
 
 #flash-text { flex: 1; min-width: 0; }
 
-/* ---------- HUD ---------- */
-#hud {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-end;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 20px 0 12px;
-  border-bottom: 3px solid var(--sunset); /* 0.1.0: borde sólido, sin border-image con degradado. */
-}
-
-.hud-title h1 {
-  font-size: 52px;
-  line-height: 0.95;
-  background: var(--sunset);
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
-  -webkit-text-fill-color: transparent;
-}
-
-.hud-xp { min-width: 200px; flex: 1; max-width: 320px; }
-
-.hud-level {
-  font-size: 22px;
-  color: var(--text);
-}
-
-.hud-xp-num {
-  font-size: 30px;
-  color: var(--xp);
-  line-height: 1.1;
-}
-
-.xp-bar {
-  height: 10px;
-  background: var(--line);
-  margin: 6px 0;
-  overflow: hidden;
-}
-
-.xp-fill {
-  height: 100%;
-  background: var(--sunset);
-  transition: width 0.4s ease;
-}
-
-.hud-counts {
-  font-size: 12px;
-  color: var(--muted);
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
-}
-
-.user-box { display: flex; align-items: center; gap: 8px; }
-
-.user-profile {
+/* ---------- Barra superior (0.2.0, render de Alex) ----------
+ * Hamburguesa a la izquierda (con punto rosa), logo MISIONES al
+ * centro en itálica gruesa con subrayado rosa, avatar con anillo
+ * rosa a la derecha. Sin campana: la app no tiene notificaciones
+ * reales que mostrar y una campana muerta sería peor que no tenerla. */
+#topbar {
+  flex: none;
   display: flex;
   align-items: center;
-  gap: 8px;
-  font-size: 13px;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  background: var(--bg);
+  border-bottom: 1px solid var(--line);
+  z-index: 40;
 }
 
-.user-profile img {
-  width: 32px;
-  height: 32px;
+.topbar-btn {
+  position: relative;
+  width: 44px;
+  height: 44px;
+  flex: none;
+  background: var(--panel);
+  border: 2px solid var(--line);
+  border-radius: 12px;
+  color: #fff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+}
+
+.topbar-btn::after {
+  content: "";
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  width: 8px;
+  height: 8px;
   border-radius: 50%;
-  border: 2px solid var(--xp);
+  background: var(--sunset);
 }
 
-.user-profile button {
-  background: none;
-  border: 1px solid var(--line);
-  color: var(--muted);
-  padding: 4px 8px;
-  font-size: 11px;
+.topbar-btn svg { width: 24px; height: 24px; display: block; }
+
+.topbar-logo {
+  font-family: "Anton", "Arial Black", "Helvetica Neue", Arial, sans-serif;
+  font-size: 30px;
+  font-style: italic;
+  letter-spacing: 0.02em;
+  color: #fff;
+  line-height: 1;
+  text-align: center;
+}
+
+.topbar-logo::after {
+  content: "";
+  display: block;
+  height: 4px;
+  margin-top: 2px;
+  background: var(--sunset);
+  transform: skewX(-14deg);
+}
+
+.topbar-avatar {
+  width: 44px;
+  height: 44px;
+  flex: none;
+  border-radius: 50%;
+  border: 2px solid var(--sunset);
+  background: var(--panel);
+  color: #fff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  padding: 0;
+}
+
+.topbar-avatar img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.topbar-avatar svg { width: 24px; height: 24px; display: block; }
+
+/* ---------- Vistas (0.2.0) ---------- */
+#views { flex: 1; min-height: 0; position: relative; }
+
+.view {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.view-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 16px 12px 24px;
+}
+
+#view-mapa { padding: 0; }
+
+.view-title { font-size: 28px; margin-bottom: 12px; }
+
+.view-sub { font-size: 15px; color: var(--muted); margin: 20px 0 8px; }
+
+/* Botón rosa grande (0.2.0, render): píldora rosa sólida con texto
+   blanco, sobre el mapa y encima de la barra inferior. */
+.btn-new-mission {
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  bottom: 12px;
+  z-index: 5;
+  height: 56px;
+  background: var(--sunset);
+  border: none;
+  border-radius: 999px;
+  color: #fff;
+  font-size: 18px;
+  font-weight: 900;
   text-transform: uppercase;
+  letter-spacing: 0.04em;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  box-shadow: 0 4px 16px rgba(255, 45, 120, 0.4);
 }
 
 /* ---------- Mapa ---------- */
-#map-wrap { position: relative; margin-top: 12px; }
+#map-wrap { position: relative; flex: 1; min-height: 0; margin-top: 0; }
 
 #map {
   width: 100%;
-  /* Forma 2 (0.1.0): el mapa es el protagonista, a pantalla casi
-     completa; la leyenda flota encima a la izquierda. */
-  height: min(72vh, 620px);
-  min-height: 380px;
+  /* 0.2.0: el mapa es el protagonista a pantalla completa (render);
+     llena la vista entre la barra superior y el botón rosa. */
+  height: 100%;
+  min-height: 0;
   background: #111;
-  border: 1px solid var(--line);
+  border: none;
 }
 
 .map-offline {
@@ -261,11 +314,11 @@ button { cursor: pointer; }
 
 /* ---------- Tarjetas de misión sobre el mapa (foto de Jess Yin) ---------- */
 /* Botón propio para centrar en mi ubicación (0.0.21, pedido de Alex):
-   redondo, estilo GTA, bajo los controles de Mapbox (arriba a la derecha:
-   navegación ~87px + GPS ~29px + márgenes ≈ 136px desde arriba). */
+   redondo, estilo GTA, bajo el botón de capas (arriba a la derecha:
+   zoom ~62px + márgenes ≈ 76px, capas 34px ≈ 122px desde arriba). */
 .btn-center-gps {
   position: absolute;
-  top: 150px;
+  top: 122px;
   right: 10px;
   z-index: 3;
   width: 34px;
@@ -501,14 +554,42 @@ button { cursor: pointer; }
   text-transform: uppercase;
 }
 
-/* ---------- Selector de estilo del mapa ---------- */
+/* ---------- Selector de estilo del mapa (0.2.0, render) ----------
+ * Un solo botón de capas a la derecha, bajo el zoom; abre el menú con
+ * OSCURO / CALLES / SATÉLITE. */
 .map-style {
   position: absolute;
-  top: 10px;
-  left: 10px;
+  top: 76px;
+  right: 10px;
+  left: auto;
   z-index: 5;
+}
+
+.map-style-layers {
+  width: 34px;
+  height: 34px;
+  background: rgba(11, 8, 18, 0.88);
+  color: var(--text);
+  border: 2px solid var(--line);
   display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  cursor: pointer;
+}
+
+.map-style-layers svg { width: 20px; height: 20px; display: block; }
+
+.map-style-menu {
+  position: absolute;
+  top: 42px;
+  right: 0;
+  display: flex;
+  flex-direction: column;
   gap: 6px;
+  background: rgba(11, 8, 18, 0.95);
+  border: 2px solid var(--line);
+  padding: 6px;
 }
 
 .map-style-btn {
@@ -637,14 +718,6 @@ button { cursor: pointer; }
 
 .map-nokey p { margin: 0; text-transform: uppercase; font-size: 14px; }
 
-.settings-btn {
-  background: var(--panel);
-  border: 2px solid var(--line);
-  color: var(--text);
-  font-size: 20px;
-  padding: 6px 12px;
-}
-
 .steps { font-size: 14px; text-transform: uppercase; padding-left: 20px; }
 .steps li { margin-bottom: 6px; }
 .steps a, .form-wrap a { color: var(--xp); }
@@ -656,23 +729,35 @@ button { cursor: pointer; }
   margin: 4px 0 8px;
 }
 
-/* ---------- Leyenda Forma 2 (mapa del menú de GTA 6, 0.1.0) ----------
- * Panel flotante sobre el mapa, a la izquierda bajo los botones de
- * estilo: filas con icono + nombre + conteo. Las filas SON el selector
- * de tipo. Debajo, LUGARES con los filtros de POI y la entrada
- * SUGERENCIAS. Se cierra con la ✕ y se reabre con la pastilla. */
+/* ---------- Menú hamburguesa (0.2.0, render) ----------
+ * Cajón lateral fijo con la leyenda Forma 2 (categorías, LUGARES,
+ * importar), Ajustes, DIAGNÓSTICO GPS y llave de Mapbox. Se abre con
+ * la hamburguesa de la barra superior y se cierra con la ✕ o tocando
+ * fuera (scrim). */
 .legend {
-  position: absolute;
-  left: 10px;
-  top: 56px;
-  z-index: 5;
-  width: 248px;
-  max-width: calc(100% - 20px);
-  max-height: calc(100% - 66px);
+  position: fixed;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 950;
+  width: min(320px, 86vw);
+  max-height: none;
   overflow-y: auto;
-  background: rgba(11, 8, 18, 0.92);
-  border: 2px solid var(--line);
-  padding: 10px;
+  background: rgba(11, 8, 18, 0.98);
+  border: none;
+  border-right: 2px solid var(--line);
+  padding: 16px 12px calc(20px + env(safe-area-inset-bottom, 0px));
+  transform: translateX(-105%);
+  transition: transform 0.25s ease;
+}
+
+.legend.open { transform: translateX(0); }
+
+.drawer-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 940;
+  background: rgba(0, 0, 0, 0.55);
 }
 
 .legend-head {
@@ -749,21 +834,61 @@ button { cursor: pointer; }
   border-color: transparent;
 }
 
-.legend-sugerencias { border-left-color: var(--line); }
-
-.btn-legend {
-  position: absolute;
-  left: 10px;
-  top: 56px;
-  z-index: 6;
-  background: rgba(11, 8, 18, 0.92);
+/* Entradas de importar (0.2.0, corrección de Alex 8 dic 2026): dos
+   filas separadas con los nombres exactos, prominentes y arriba del
+   menú, cada una con su insignia de pendientes y su punto rosa de
+   atención. La etiqueta "SUGERENCIAS" ya no se usa. */
+.menu-import {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  background: rgba(255, 45, 120, 0.10);
+  border: 2px solid var(--sunset);
   color: var(--text);
-  border: 2px solid var(--line);
-  padding: 8px 12px;
+  padding: 10px;
   font-size: 12px;
   font-weight: 900;
   text-transform: uppercase;
-  letter-spacing: 0.04em;
+  letter-spacing: 0.03em;
+  text-align: left;
+  position: relative;
+}
+
+.legend-section .menu-import + .menu-import { margin-top: 8px; }
+
+.menu-import-icon { width: 24px; height: 24px; flex: none; display: flex; color: var(--vice-pink); }
+.menu-import-icon svg { width: 24px; height: 24px; display: block; }
+
+.menu-import-name { flex: 1; min-width: 0; line-height: 1.3; }
+
+/* Insignia con el conteo de pendientes por fuente (0.2.0): se esconde
+   en 0; el punto rosa solo con sesión vigente, pendientes y sin
+   revisar esa fuente. */
+.sug-badge {
+  flex: none;
+  min-width: 24px;
+  height: 24px;
+  padding: 0 7px;
+  border-radius: 999px;
+  background: var(--sunset);
+  color: #000;
+  font-size: 13px;
+  font-weight: 900;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.sug-dot {
+  position: absolute;
+  top: -5px;
+  right: -5px;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--sunset);
+  border: 2px solid var(--bg);
 }
 
 /* Los filtros de POI viven en la leyenda: chips pequeños en varias
@@ -839,27 +964,18 @@ button { cursor: pointer; }
 
 .bottom-nav-item:active { color: var(--vice-pink); }
 
-.bottom-nav-icon { width: 22px; height: 22px; display: flex; }
-.bottom-nav-icon svg { width: 22px; height: 22px; display: block; }
-
-.bottom-nav-star {
-  flex: none;
-  width: 56px;
-  height: 56px;
-  border-radius: 50%;
-  background: var(--sunset);
-  color: #000;
-  border: none;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  margin-top: -26px;
-  box-shadow: 0 4px 14px rgba(255, 45, 120, 0.5);
-  padding: 0;
+/* Pestaña activa (0.2.0, render): rosa con barrita debajo. */
+.bottom-nav-item.active { color: var(--vice-pink); }
+.bottom-nav-item.active::after {
+  content: "";
+  width: 18px;
+  height: 3px;
+  background: var(--vice-pink);
+  border-radius: 2px;
 }
 
-.bottom-nav-star .bottom-nav-icon { width: 26px; height: 26px; }
-.bottom-nav-star .bottom-nav-icon svg { width: 26px; height: 26px; }
+.bottom-nav-icon { width: 22px; height: 22px; display: flex; }
+.bottom-nav-icon svg { width: 22px; height: 22px; display: block; }
 
 /* ---------- Lista de misiones (menú de pausa) ---------- */
 .mission-list {
@@ -989,9 +1105,24 @@ button { cursor: pointer; }
   padding: 24px 0;
 }
 
+/* ---------- Hojas fijas (0.2.0) ----------
+ * Panel de misión, formulario, llave de Mapbox e importar se abren
+ * como hojas fijas sobre la vista actual (por encima de la barra
+ * inferior, por debajo del aviso flash). */
+.sheet {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: calc(68px + env(safe-area-inset-bottom, 0px));
+  z-index: 850;
+  max-width: 720px;
+  margin: 0 auto;
+  max-height: calc(100dvh - 68px - 90px);
+  overflow-y: auto;
+}
+
 /* ---------- Panel de misión ---------- */
 .mission-panel {
-  position: relative;
   background: var(--panel);
   border: 2px solid var(--line);
   border-top: 5px solid var(--sunset); /* 0.1.0: sólido, sin border-image. */
@@ -1131,7 +1262,7 @@ button { cursor: pointer; }
   border: 2px solid var(--line);
   border-top: 5px solid var(--sunset); /* 0.1.0: sólido, sin border-image. */
   padding: 20px 16px;
-  margin-top: 16px;
+  margin-top: 0; /* 0.2.0: dentro del cajón no lleva hueco arriba. */
 }
 
 .form-wrap h2 { font-size: 24px; margin-bottom: 14px; }
@@ -1198,16 +1329,14 @@ button { cursor: pointer; }
 }
 
 @media (max-width: 480px) {
-  .hud-title h1 { font-size: 34px; }
   /* Forma 2: el mapa sigue siendo el protagonista también en móvil. */
-  #map { height: min(68vh, 520px); min-height: 340px; }
   .map-card { width: 170px; }
   .mission-title { font-size: 17px; }
   /* Ficha compacta en móvil: menos relleno y botones más bajos para
      que quepa completa sin recortar CÓMO LLEGAR / ABRIR EN MAPS. */
   .mapboxgl-popup-content { padding: 10px; }
   .mission-popup-actions .btn { padding: 10px 12px; font-size: 13px; }
-  .legend { width: 230px; }
+  .topbar-logo { font-size: 26px; }
 }
 
 /* ---------- Categorías (0.1.0) ---------- */
@@ -1273,3 +1402,168 @@ button { cursor: pointer; }
 .icon-pick svg { width: 26px; height: 26px; }
 
 .icon-pick.active { border-color: var(--sunset); box-shadow: 0 0 10px rgba(255, 45, 120, 0.5); }
+
+/* ---------- Barra de XP ---------- */
+.xp-bar {
+  height: 10px;
+  background: var(--line);
+  margin: 6px 0;
+  overflow: hidden;
+}
+
+.xp-fill {
+  height: 100%;
+  background: var(--sunset);
+  transition: width 0.4s ease;
+}
+
+/* ---------- Rangos (0.2.0) ---------- */
+.rango-hero {
+  background: var(--panel);
+  border: 2px solid var(--line);
+  border-top: 5px solid var(--sunset);
+  padding: 20px 16px;
+  text-align: center;
+}
+
+.rango-level {
+  font-size: 16px;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+}
+
+.rango-name {
+  font-family: "Anton", "Arial Black", "Helvetica Neue", Arial, sans-serif;
+  font-size: 44px;
+  color: var(--vice-pink);
+  line-height: 1.05;
+  text-transform: uppercase;
+}
+
+.rango-xp {
+  font-size: 24px;
+  color: var(--xp);
+  font-weight: 900;
+  margin: 6px 0;
+}
+
+.rango-next {
+  font-size: 13px;
+  color: var(--muted);
+  text-transform: uppercase;
+  margin-top: 8px;
+}
+
+.rank-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.rank-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  background: var(--panel);
+  border: 2px solid var(--line);
+  padding: 10px 12px;
+}
+
+.rank-row.current { border-color: var(--sunset); }
+.rank-row.locked { opacity: 0.45; }
+
+.rank-row-name {
+  flex: 1;
+  font-weight: 900;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.rank-row-level { color: var(--muted); font-size: 12px; text-transform: uppercase; }
+
+.rank-row-state { font-size: 11px; font-weight: 900; color: var(--vice-pink); text-transform: uppercase; }
+
+.rango-counts {
+  font-size: 12px;
+  color: var(--muted);
+  text-transform: uppercase;
+  text-align: center;
+  margin-top: 16px;
+}
+
+/* ---------- Perfil (0.2.0) ---------- */
+.perfil-card {
+  background: var(--panel);
+  border: 2px solid var(--line);
+  border-top: 5px solid var(--sunset);
+  padding: 20px 16px;
+  text-align: center;
+}
+
+.perfil-avatar-wrap {
+  width: 84px;
+  height: 84px;
+  margin: 0 auto 10px;
+  border-radius: 50%;
+  border: 3px solid var(--sunset);
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--panel-2);
+  color: #fff;
+}
+
+.perfil-avatar-wrap img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.perfil-avatar-wrap svg { width: 44px; height: 44px; display: block; }
+
+.perfil-name {
+  font-family: "Anton", "Arial Black", "Helvetica Neue", Arial, sans-serif;
+  font-size: 26px;
+  text-transform: uppercase;
+}
+
+.perfil-level { font-size: 14px; color: var(--muted); text-transform: uppercase; margin: 4px 0 8px; }
+
+.perfil-card .xp-bar { max-width: 280px; margin: 0 auto; }
+
+.perfil-stats {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin: 14px 0;
+}
+
+.perfil-stat {
+  background: var(--panel);
+  border: 2px solid var(--line);
+  padding: 12px;
+  text-align: center;
+}
+
+.perfil-stat-num { font-size: 26px; font-weight: 900; color: var(--xp); }
+
+.perfil-stat-label { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.05em; }
+
+#view-perfil .user-profile { justify-content: center; margin-top: 12px; }
+#view-perfil .btn { width: 100%; }
+
+.user-profile {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+}
+
+.user-profile button {
+  background: none;
+  border: 1px solid var(--line);
+  color: var(--muted);
+  padding: 4px 8px;
+  font-size: 11px;
+  text-transform: uppercase;
+}

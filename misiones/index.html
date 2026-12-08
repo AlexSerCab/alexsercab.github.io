@@ -21,7 +21,7 @@
 <script src="https://accounts.google.com/gsi/client" id="gis-script" async defer></script>
 </head>
 <body>
-<div id="app">
+<div id="app" data-view="mapa">
 
   <!-- Aviso de errores / estado -->
   <div id="notice" class="notice" hidden></div>
@@ -29,87 +29,216 @@
   <!-- Reintento manual del estilo del mapa (0.0.21): se muestra cuando
        la carga del estilo falla con 429; vuelve a pedir el estilo. -->
   <button id="btn-retry-style" type="button" class="btn" style="margin-top:10px" hidden>REINTENTAR CARGAR EL MAPA</button>
-  <!-- Aviso flash estilo barra abajo (0.1.1, boceto elegido por Alex):
-       barra delgada oscura con franja rosa a la izquierda, icono de mira
-       y texto blanco pequeño; el texto vive en #flash-text para que
-       flash() no borre el icono ni la franja al escribir. -->
+  <!-- Aviso flash exacto al render (0.2.0): barra oscura ancha con
+       franja rosa GRUESA a la izquierda, icono de mira y texto "GPS:"
+       en negrita + resto en peso normal y minúsculas; el texto vive en
+       #flash-text para que flash() no borre el icono ni la franja. -->
   <div id="flash" class="flash" hidden><span class="flash-bar"></span><span class="flash-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="6.5"/><circle cx="12" cy="12" r="1.6" fill="currentColor" stroke="none"/><path d="M12 2v3.5M12 18.5V22M2 12h3.5M18.5 12H22"/></svg></span><span id="flash-text"></span></div>
 
-  <!-- HUD: nivel y XP -->
-  <header id="hud">
-    <div class="hud-title">
-      <h1>MISIONES</h1>
-    </div>
-    <div class="hud-xp">
-      <div class="hud-level">NIVEL <span id="hud-level">1</span></div>
-      <div class="hud-xp-num"><span id="hud-xp">0</span> XP</div>
-      <div class="xp-bar"><div id="xp-fill" class="xp-fill" style="width:0%"></div></div>
-      <div id="hud-counts" class="hud-counts">0/0 activas · 0 completadas</div>
-    </div>
-    <div id="user-box" class="user-box">
-      <div id="google-btn"><button id="btn-google-login" type="button" class="btn btn-primary">INICIAR SESIÓN CON GOOGLE</button></div>
-      <div id="user-profile" class="user-profile" hidden>
-        <img id="user-photo" alt="" referrerpolicy="no-referrer">
-        <span id="user-name"></span>
-        <button id="btn-logout" type="button">SALIR</button>
-      </div>
-      <button id="btn-settings" type="button" class="settings-btn" aria-label="Ajustes" title="Ajustes">⚙</button>
-    </div>
+  <!-- Barra superior (0.2.0, render de Alex): hamburguesa a la
+       izquierda, logo MISIONES al centro, avatar a la derecha. Sin
+       campana: la app no tiene notificaciones reales que mostrar y una
+       campana muerta sería peor que no tenerla. -->
+  <header id="topbar">
+    <button id="btn-menu" type="button" class="topbar-btn" aria-label="Menú" title="Menú">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+    </button>
+    <div class="topbar-logo">MISIONES</div>
+    <button id="btn-avatar" type="button" class="topbar-avatar" aria-label="Perfil" title="Perfil">
+      <img id="avatar-photo" alt="" referrerpolicy="no-referrer" hidden>
+      <svg id="avatar-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="8" r="4"/><path d="M4 21c1.5-4 4.5-6 8-6s6.5 2 8 6"/></svg>
+    </button>
   </header>
 
-  <!-- Mapa -->
-  <section id="map-wrap">
-    <div id="map"></div>
-    <div id="map-cards" class="map-cards"></div>
-    <div id="map-style" class="map-style" role="group" aria-label="Estilo del mapa">
-      <button type="button" class="map-style-btn active" data-style="dark">OSCURO</button>
-      <button type="button" class="map-style-btn" data-style="streets">CALLES</button>
-      <button type="button" class="map-style-btn" data-style="satellite">SATÉLITE</button>
-    </div>
-    <!-- Botón propio para centrar en mi ubicación (0.0.21, pedido de Alex):
-         el GeolocateControl de Mapbox es un interruptor de seguimiento,
-         no un botón de centrar; este botón es solo de la app y siempre
-         centra, sin depender del estado interno del control. -->
-    <button id="btn-center-gps" type="button" class="btn-center-gps" aria-label="Centrar en mi ubicación" title="Centrar en mí">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="6.5"/><circle cx="12" cy="12" r="1.6" fill="currentColor" stroke="none"/><path d="M12 2v3.5M12 18.5V22M2 12h3.5M18.5 12H22"/></svg>
-    </button>
-    <!-- Leyenda Forma 2 (0.1.0, mapa del menú de GTA 6): el mapa es el
-         protagonista y los filtros viven aquí, como filas con icono +
-         nombre + conteo. Las filas SON el selector de tipo (tocar una
-         filtra por esa categoría). Debajo, LUGARES con los filtros de
-         POI y la entrada SUGERENCIAS (calendario y Tasks). -->
-    <button id="btn-legend" type="button" class="btn-legend" aria-label="Mostrar leyenda" hidden>☰ LEYENDA</button>
-    <aside id="legend" class="legend" aria-label="Leyenda del mapa">
-      <div class="legend-head">
-        <span>LEYENDA</span>
-        <button id="btn-legend-close" type="button" class="legend-close" aria-label="Cerrar leyenda">✕</button>
-      </div>
-      <div class="legend-section">
-        <h3>MISIONES</h3>
-        <nav id="filters" class="legend-filters" aria-label="Filtrar misiones por tipo"></nav>
-      </div>
-      <div id="legend-lugares" class="legend-section" hidden>
-        <h3>LUGARES</h3>
-        <div id="poi-toggles" class="poi-toggles"></div>
-        <div id="poi-hint" class="hint"></div>
-      </div>
-      <div class="legend-section">
-        <button id="btn-sugerencias" type="button" class="legend-row legend-sugerencias">
-          <span class="legend-row-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M8 3v4M16 3v4M3 10h18"/></svg></span>
-          <span class="legend-row-name">SUGERENCIAS</span>
+  <div id="views">
+    <!-- Vista MAPA: mapa oscuro a pantalla completa, protagonista. -->
+    <section id="view-mapa" class="view">
+      <div id="map-wrap">
+        <div id="map"></div>
+        <div id="map-cards" class="map-cards"></div>
+        <!-- Selector de estilo (0.2.0, render): un solo botón de capas
+             que abre el menú con OSCURO / CALLES / SATÉLITE. -->
+        <div id="map-style" class="map-style" role="group" aria-label="Estilo del mapa">
+          <button id="btn-map-style" type="button" class="map-style-layers" aria-label="Estilo del mapa" title="Estilo del mapa">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l9 5-9 5-9-5 9-5z"/><path d="M3 13l9 5 9-5"/></svg>
+          </button>
+          <div id="map-style-menu" class="map-style-menu" hidden>
+            <button type="button" class="map-style-btn active" data-style="dark">OSCURO</button>
+            <button type="button" class="map-style-btn" data-style="streets">CALLES</button>
+            <button type="button" class="map-style-btn" data-style="satellite">SATÉLITE</button>
+          </div>
+        </div>
+        <!-- Botón propio para centrar en mi ubicación (0.0.21, pedido de Alex):
+             el GeolocateControl de Mapbox es un interruptor de seguimiento,
+             no un botón de centrar; este botón es solo de la app y siempre
+             centra, sin depender del estado interno del control. -->
+        <button id="btn-center-gps" type="button" class="btn-center-gps" aria-label="Centrar en mi ubicación" title="Centrar en mí">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="6.5"/><circle cx="12" cy="12" r="1.6" fill="currentColor" stroke="none"/><path d="M12 2v3.5M12 18.5V22M2 12h3.5M18.5 12H22"/></svg>
         </button>
+        <div id="map-nokey" class="map-nokey" hidden>
+          <p>PARA VER EL MAPA NECESITAS TU LLAVE GRATUITA DE MAPBOX.</p>
+          <p class="hint">Cada usuario usa su propia llave. Se guarda solo en tu navegador.</p>
+          <button id="btn-nokey-add" type="button" class="btn btn-primary">AGREGAR MI LLAVE DE MAPBOX</button>
+        </div>
+        <div id="map-offline" class="map-offline" hidden>SIN CONEXIÓN: EL MAPA NO CARGA, PERO TUS MISIONES GUARDADAS SÍ ESTÁN AQUÍ.</div>
       </div>
-    </aside>
-    <div id="map-nokey" class="map-nokey" hidden>
-      <p>PARA VER EL MAPA NECESITAS TU LLAVE GRATUITA DE MAPBOX.</p>
-      <p class="hint">Cada usuario usa su propia llave. Se guarda solo en tu navegador.</p>
-      <button id="btn-nokey-add" type="button" class="btn btn-primary">AGREGAR MI LLAVE DE MAPBOX</button>
+      <!-- Botón rosa grande (0.2.0, render): vuelve el botón que la
+           0.1.1 quitó en favor de la ★; la ★ de la barra inferior se
+           quita y este botón es la vía de crear. -->
+      <button id="btn-new-mission" type="button" class="btn-new-mission">+ NUEVA MISIÓN</button>
+    </section>
+
+    <!-- Vista MISIÓNES: la lista de misiones actual. -->
+    <section id="view-misiones" class="view" hidden>
+      <div class="view-scroll">
+        <h2 id="filter-title" class="filter-title">TODAS LAS MISIONES</h2>
+        <div id="mission-list" class="mission-list"></div>
+        <p id="empty-list" class="empty-list" hidden>NO HAY MISIONES AQUÍ. CREA LA PRIMERA.</p>
+      </div>
+    </section>
+
+    <!-- Vista RANGOS (0.2.0): nivel, XP y rangos con datos reales. -->
+    <section id="view-rangos" class="view" hidden>
+      <div class="view-scroll">
+        <h2 class="view-title">RANGOS</h2>
+        <div class="rango-hero">
+          <div class="rango-level">NIVEL <span id="rangos-level">1</span></div>
+          <div class="rango-name" id="rangos-rank">NOVATO</div>
+          <div class="rango-xp"><span id="rangos-xp">0</span> XP</div>
+          <div class="xp-bar"><div id="rangos-fill" class="xp-fill" style="width:0%"></div></div>
+          <div id="rangos-next" class="rango-next"></div>
+        </div>
+        <h3 class="view-sub">TODOS LOS RANGOS</h3>
+        <ul id="rank-list" class="rank-list"></ul>
+        <p id="rangos-counts" class="rango-counts"></p>
+      </div>
+    </section>
+
+    <!-- Vista PERFIL (0.2.0): usuario, nivel, XP y estadísticas reales. -->
+    <section id="view-perfil" class="view" hidden>
+      <div class="view-scroll">
+        <h2 class="view-title">PERFIL</h2>
+        <div class="perfil-card">
+          <span class="perfil-avatar-wrap">
+            <img id="user-photo" alt="" referrerpolicy="no-referrer" hidden>
+            <svg id="perfil-avatar-fallback" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="8" r="4"/><path d="M4 21c1.5-4 4.5-6 8-6s6.5 2 8 6"/></svg>
+          </span>
+          <div id="user-name" class="perfil-name">INVITADO</div>
+          <div class="perfil-level">NIVEL <span id="perfil-level">1</span> · <span id="perfil-xp">0</span> XP</div>
+          <div class="xp-bar"><div id="perfil-fill" class="xp-fill" style="width:0%"></div></div>
+        </div>
+        <div id="perfil-stats" class="perfil-stats"></div>
+        <div id="google-btn"><button id="btn-google-login" type="button" class="btn btn-primary">INICIAR SESIÓN CON GOOGLE</button></div>
+        <div id="user-profile" class="user-profile" hidden>
+          <button id="btn-logout" type="button">SALIR</button>
+        </div>
+        <p class="footer">TUS DATOS VIVEN SOLO EN ESTE DISPOSITIVO. NADA SE SUBE A UN SERVIDOR. · VERSIÓN 0.2.0</p>
+      </div>
+    </section>
+  </div>
+
+  <!-- Menú hamburguesa (0.2.0, render): cajón lateral con la leyenda
+       Forma 2 (categorías, LUGARES, importar), Ajustes, DIAGNÓSTICO
+       GPS y llave de Mapbox. Toda la funcionalidad actual vive aquí. -->
+  <div id="drawer-scrim" class="drawer-scrim" hidden></div>
+  <aside id="legend" class="legend" aria-label="Menú">
+    <div class="legend-head">
+      <span>MENÚ</span>
+      <button id="btn-legend-close" type="button" class="legend-close" aria-label="Cerrar menú">✕</button>
     </div>
-    <div id="map-offline" class="map-offline" hidden>SIN CONEXIÓN: EL MAPA NO CARGA, PERO TUS MISIONES GUARDADAS SÍ ESTÁN AQUÍ.</div>
-  </section>
+    <!-- Importar (0.2.0, corrección de Alex 8 dic 2026): dos filas
+         separadas con los nombres exactos, prominentes y arriba del
+         menú, cada una con su insignia de pendientes y su punto rosa
+         de atención. La etiqueta "SUGERENCIAS" ya no se usa aquí. -->
+    <div class="legend-section">
+      <h3>IMPORTAR</h3>
+      <button id="btn-import-cal-top" type="button" class="menu-import">
+        <span class="menu-import-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M8 3v4M16 3v4M3 10h18"/></svg></span>
+        <span class="menu-import-name">IMPORTAR DESDE GOOGLE CALENDAR</span>
+        <span class="sug-badge sug-badge-cal" hidden>0</span>
+        <span class="sug-dot sug-dot-cal" hidden></span>
+      </button>
+      <button id="btn-import-tasks-top" type="button" class="menu-import">
+        <span class="menu-import-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6h12M9 12h12M9 18h12"/><path d="M4 6l1 1 2-2M4 12l1 1 2-2M4 18l1 1 2-2"/></svg></span>
+        <span class="menu-import-name">IMPORTAR DESDE GOOGLE TASKS</span>
+        <span class="sug-badge sug-badge-tasks" hidden>0</span>
+        <span class="sug-dot sug-dot-tasks" hidden></span>
+      </button>
+    </div>
+    <div class="legend-section">
+      <h3>MISIONES</h3>
+      <nav id="filters" class="legend-filters" aria-label="Filtrar misiones por tipo"></nav>
+    </div>
+    <div id="legend-lugares" class="legend-section" hidden>
+      <h3>LUGARES</h3>
+      <div id="poi-toggles" class="poi-toggles"></div>
+      <div id="poi-hint" class="hint"></div>
+    </div>
+    <!-- Las mismas dos entradas de importar, en la leyenda donde antes
+         estaba la única SUGERENCIAS: segunda vía visible, con las
+         mismas insignias. -->
+    <div class="legend-section">
+      <h3>IMPORTAR</h3>
+      <button id="btn-import-cal" type="button" class="menu-import">
+        <span class="menu-import-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M8 3v4M16 3v4M3 10h18"/></svg></span>
+        <span class="menu-import-name">IMPORTAR DESDE GOOGLE CALENDAR</span>
+        <span class="sug-badge sug-badge-cal" hidden>0</span>
+        <span class="sug-dot sug-dot-cal" hidden></span>
+      </button>
+      <button id="btn-import-tasks" type="button" class="menu-import">
+        <span class="menu-import-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6h12M9 12h12M9 18h12"/><path d="M4 6l1 1 2-2M4 12l1 1 2-2M4 18l1 1 2-2"/></svg></span>
+        <span class="menu-import-name">IMPORTAR DESDE GOOGLE TASKS</span>
+        <span class="sug-badge sug-badge-tasks" hidden>0</span>
+        <span class="sug-dot sug-dot-tasks" hidden></span>
+      </button>
+    </div>
+    <!-- Ajustes (0.2.0): vive dentro del cajón del menú, no como
+         sección aparte de la página. -->
+    <div class="legend-section">
+      <h3>AJUSTES</h3>
+      <section id="settings-panel" class="form-wrap">
+        <p id="settings-current-key" class="panel-meta">SIN LLAVE GUARDADA</p>
+        <p class="hint">Tu llave de Mapbox vive solo en este navegador. Puedes cambiarla o borrarla cuando quieras.</p>
+        <label>CAMBIAR LLAVE DE MAPBOX
+          <input id="settings-key-input" type="text" autocomplete="off" spellcheck="false" placeholder="pk.… tu llave pública" maxlength="200">
+        </label>
+        <p id="settings-key-error" class="key-error" hidden>ESA NO PARECE UNA LLAVE VÁLIDA: DEBE EMPEZAR CON "pk.".</p>
+        <div class="form-actions">
+          <button id="btn-settings-save" type="button" class="btn btn-primary">GUARDAR LLAVE</button>
+          <button id="btn-settings-delete" type="button" class="btn btn-danger">BORRAR MI LLAVE</button>
+          <button id="btn-settings-close" type="button" class="btn">CERRAR</button>
+        </div>
+        <p class="hint">¿NO TIENES LLAVE? CRÉALA GRATIS EN <a href="https://www.mapbox.com" target="_blank" rel="noopener">MAPBOX.COM</a> → ACCOUNT → ACCESS TOKENS.</p>
+        <!-- Diagnóstico GPS en vivo (0.0.21): estado del botón GPS de Mapbox,
+             de la ubicación y del mapa, sin abrir la consola. -->
+        <div class="gps-diag">
+          <h3>DIAGNÓSTICO GPS</h3>
+          <p id="gps-diag-text" class="panel-meta">SIN DATOS AÚN.</p>
+          <p class="hint">SI EL BOTÓN GPS NO RESPONDE, LEE ESTO Y MÁNDAME CAPTURA.</p>
+        </div>
+        <!-- Categorías (0.1.0): las listas de Google Tasks y los calendarios
+             crean categorías solos; aquí se ven todas, se cambia el icono
+             de cada una y se añaden categorías manuales. -->
+        <div class="cat-settings">
+          <h3>CATEGORÍAS</h3>
+          <p class="hint">TOCA UNA CATEGORÍA PARA CAMBIAR SU ICONO.</p>
+          <div id="cat-list" class="cat-list"></div>
+          <div class="cat-add">
+            <input id="cat-new-name" type="text" placeholder="Nombre de la categoría" maxlength="40">
+            <button id="btn-cat-add" type="button" class="btn">AGREGAR CATEGORÍA</button>
+          </div>
+          <div id="icon-picker" class="icon-picker" hidden>
+            <h3>ICONO DE <span id="icon-picker-name"></span></h3>
+            <div id="icon-grid" class="icon-grid"></div>
+            <button id="btn-icon-close" type="button" class="btn">CERRAR</button>
+          </div>
+        </div>
+      </section>
+    </div>
+  </aside>
 
   <!-- Llave de Mapbox: primer uso -->
-  <section id="key-prompt" class="form-wrap" hidden>
+  <section id="key-prompt" class="form-wrap sheet" hidden>
     <h2>LLAVE DE MAPBOX</h2>
     <p>Para ver el mapa necesitas tu llave pública gratuita de Mapbox. Es gratis y tarda un minuto:</p>
     <ol class="steps">
@@ -128,80 +257,8 @@
     </div>
   </section>
 
-  <!-- Ajustes -->
-  <section id="settings-panel" class="form-wrap" hidden>
-    <h2>AJUSTES</h2>
-    <p id="settings-current-key" class="panel-meta">SIN LLAVE GUARDADA</p>
-    <p class="hint">Tu llave de Mapbox vive solo en este navegador. Puedes cambiarla o borrarla cuando quieras.</p>
-    <label>CAMBIAR LLAVE DE MAPBOX
-      <input id="settings-key-input" type="text" autocomplete="off" spellcheck="false" placeholder="pk.… tu llave pública" maxlength="200">
-    </label>
-    <p id="settings-key-error" class="key-error" hidden>ESA NO PARECE UNA LLAVE VÁLIDA: DEBE EMPEZAR CON "pk.".</p>
-    <div class="form-actions">
-      <button id="btn-settings-save" type="button" class="btn btn-primary">GUARDAR LLAVE</button>
-      <button id="btn-settings-delete" type="button" class="btn btn-danger">BORRAR MI LLAVE</button>
-      <button id="btn-settings-close" type="button" class="btn">CERRAR</button>
-    </div>
-    <p class="hint">¿NO TIENES LLAVE? CRÉALA GRATIS EN <a href="https://www.mapbox.com" target="_blank" rel="noopener">MAPBOX.COM</a> → ACCOUNT → ACCESS TOKENS.</p>
-    <!-- Diagnóstico GPS en vivo (0.0.21): estado del botón GPS de Mapbox,
-         de la ubicación y del mapa, sin abrir la consola. -->
-    <div class="gps-diag">
-      <h3>DIAGNÓSTICO GPS</h3>
-      <p id="gps-diag-text" class="panel-meta">SIN DATOS AÚN.</p>
-      <p class="hint">SI EL BOTÓN GPS NO RESPONDE, LEE ESTO Y MÁNDAME CAPTURA.</p>
-    </div>
-    <!-- Categorías (0.1.0): las listas de Google Tasks y los calendarios
-         crean categorías solos; aquí se ven todas, se cambia el icono
-         de cada una y se añaden categorías manuales. -->
-    <div class="cat-settings">
-      <h3>CATEGORÍAS</h3>
-      <p class="hint">TOCA UNA CATEGORÍA PARA CAMBIAR SU ICONO.</p>
-      <div id="cat-list" class="cat-list"></div>
-      <div class="cat-add">
-        <input id="cat-new-name" type="text" placeholder="Nombre de la categoría" maxlength="40">
-        <button id="btn-cat-add" type="button" class="btn">AGREGAR CATEGORÍA</button>
-      </div>
-      <div id="icon-picker" class="icon-picker" hidden>
-        <h3>ICONO DE <span id="icon-picker-name"></span></h3>
-        <div id="icon-grid" class="icon-grid"></div>
-        <button id="btn-icon-close" type="button" class="btn">CERRAR</button>
-      </div>
-    </div>
-  </section>
-
-  <!-- Sugerencias del calendario -->
-  <section id="cal-suggestions" class="cal-suggestions" hidden>
-    <h2>SUGERENCIAS DE TU CALENDARIO</h2>
-    <p class="hint">Se leen todos tus calendarios (principal, Social, Novia, Familia, Trabajo…). Elige cuáles agregar como misiones. Nada se agrega sin que lo confirmes.</p>
-    <ul id="cal-list"></ul>
-    <div class="sug-bulk">
-      <button id="btn-cal-all" type="button" class="btn btn-primary">AGREGAR TODAS</button>
-      <button id="btn-cal-selected" type="button" class="btn">AGREGAR SELECCIÓN</button>
-    </div>
-    <button id="btn-close-cal" type="button" class="btn">CERRAR</button>
-  </section>
-
-  <!-- Sugerencias de Google Tasks -->
-  <section id="tasks-suggestions" class="cal-suggestions" hidden>
-    <h2>SUGERENCIAS DE GOOGLE TASKS</h2>
-    <p class="hint">Elige cuáles agregar como misiones. Las de una lista de compras o súper van directo al botín de "Hacer el súper". Nada se agrega sin que lo confirmes.</p>
-    <ul id="tasks-list"></ul>
-    <div class="sug-bulk">
-      <button id="btn-tasks-all" type="button" class="btn btn-primary">AGREGAR TODAS</button>
-      <button id="btn-tasks-selected" type="button" class="btn">AGREGAR SELECCIÓN</button>
-    </div>
-    <button id="btn-close-tasks" type="button" class="btn">CERRAR</button>
-  </section>
-
-  <!-- Lista de misiones estilo menú de pausa -->
-  <main>
-    <h2 id="filter-title" class="filter-title">TODAS LAS MISIONES</h2>
-    <div id="mission-list" class="mission-list"></div>
-    <p id="empty-list" class="empty-list" hidden>NO HAY MISIONES AQUÍ. CREA LA PRIMERA.</p>
-  </main>
-
-  <!-- Panel de misión seleccionada -->
-  <section id="mission-panel" class="mission-panel" hidden>
+  <!-- Panel de misión seleccionada (hoja fija sobre la vista actual) -->
+  <section id="mission-panel" class="mission-panel sheet" hidden>
     <button id="btn-close-panel" type="button" class="panel-close" aria-label="Cerrar panel">✕</button>
     <h2 id="panel-title"></h2>
     <div id="panel-meta" class="panel-meta"></div>
@@ -238,8 +295,8 @@
     </div>
   </section>
 
-  <!-- Formulario nueva / editar misión -->
-  <section id="mission-form-wrap" class="form-wrap" hidden>
+  <!-- Formulario nueva / editar misión (hoja fija) -->
+  <section id="mission-form-wrap" class="form-wrap sheet" hidden>
     <form id="mission-form">
       <h2 id="form-title">NUEVA MISIÓN</h2>
       <input id="form-id" type="hidden">
@@ -272,29 +329,50 @@
     </form>
   </section>
 
-  <footer class="footer">TUS DATOS VIVEN SOLO EN ESTE DISPOSITIVO. NADA SE SUBE A UN SERVIDOR. · VERSIÓN 0.1.1</footer>
+  <!-- Importar desde el calendario (hoja fija) -->
+  <section id="cal-suggestions" class="cal-suggestions sheet" hidden>
+    <h2>IMPORTAR DESDE GOOGLE CALENDAR</h2>
+    <p class="hint">Se leen todos tus calendarios (principal, Social, Novia, Familia, Trabajo…). Elige cuáles agregar como misiones. Nada se agrega sin que lo confirmes.</p>
+    <ul id="cal-list"></ul>
+    <div class="sug-bulk">
+      <button id="btn-cal-all" type="button" class="btn btn-primary">AGREGAR TODAS</button>
+      <button id="btn-cal-selected" type="button" class="btn">AGREGAR SELECCIÓN</button>
+    </div>
+    <button id="btn-close-cal" type="button" class="btn">CERRAR</button>
+  </section>
 
-  <!-- Barra inferior (0.1.1, bocetos elegidos por Alex): solo secciones
-       reales de la app — Mapa, Misiones, ★ Nueva Misión y Ajustes. La
-       estrella central REEMPLAZA al botón grande + NUEVA MISIÓN (que se
-       quitó de .actions). No hay Equipo ni Perfil: esas funciones no
-       existen en la app. -->
+  <!-- Importar desde Google Tasks (hoja fija) -->
+  <section id="tasks-suggestions" class="cal-suggestions sheet" hidden>
+    <h2>IMPORTAR DESDE GOOGLE TASKS</h2>
+    <p class="hint">Elige cuáles agregar como misiones. Las de una lista de compras o súper van directo al botín de "Hacer el súper". Nada se agrega sin que lo confirmes.</p>
+    <ul id="tasks-list"></ul>
+    <div class="sug-bulk">
+      <button id="btn-tasks-all" type="button" class="btn btn-primary">AGREGAR TODAS</button>
+      <button id="btn-tasks-selected" type="button" class="btn">AGREGAR SELECCIÓN</button>
+    </div>
+    <button id="btn-close-tasks" type="button" class="btn">CERRAR</button>
+  </section>
+
+  <!-- Barra inferior (0.2.0, render de Alex): Mapa, MisióNES, Rangos y
+       Perfil, las 4 secciones reales. Sin ★ (la vía de crear es el
+       botón rosa + NUEVA MISIÓN) y sin Ajustes (vive en el menú). -->
   <nav id="bottom-nav" class="bottom-nav" aria-label="Navegación principal">
     <div class="bottom-nav-inner">
-      <button id="btn-nav-map" type="button" class="bottom-nav-item">
+      <button id="btn-nav-map" type="button" class="bottom-nav-item active">
         <span class="bottom-nav-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21s-7-5.3-7-11a7 7 0 0 1 14 0c0 5.7-7 11-7 11z"/><circle cx="12" cy="10" r="2.5"/></svg></span>
         <span>MAPA</span>
       </button>
       <button id="btn-nav-missions" type="button" class="bottom-nav-item">
         <span class="bottom-nav-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M9 6h12M9 12h12M9 18h12"/><circle cx="4" cy="6" r="1" fill="currentColor" stroke="none"/><circle cx="4" cy="12" r="1" fill="currentColor" stroke="none"/><circle cx="4" cy="18" r="1" fill="currentColor" stroke="none"/></svg></span>
-        <span>MISIONES</span>
+        <span>MISIÓNES</span>
       </button>
-      <button id="btn-nav-new" type="button" class="bottom-nav-star" aria-label="Nueva misión" title="Nueva misión">
-        <span class="bottom-nav-icon"><svg viewBox="0 0 24 24" fill="currentColor" stroke="none"><path d="M12 2.6l2.9 5.9 6.5.9-4.7 4.6 1.1 6.5L12 17.4l-5.8 3.1 1.1-6.5L2.6 9.4l6.5-.9z"/></svg></span>
+      <button id="btn-nav-rangos" type="button" class="bottom-nav-item">
+        <span class="bottom-nav-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 21h8M12 17v4M7 4h10v5a5 5 0 0 1-10 0V4z"/><path d="M7 6H4a1 1 0 0 0-1 1c0 2 1.5 3 4 3M17 6h3a1 1 0 0 1 1 1c0 2-1.5 3-4 3"/></svg></span>
+        <span>RANGOS</span>
       </button>
-      <button id="btn-nav-settings" type="button" class="bottom-nav-item">
-        <span class="bottom-nav-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="3.2"/><path d="M12 2.8v3M12 18.2v3M2.8 12h3M18.2 12h3M5.5 5.5l2.1 2.1M16.4 16.4l2.1 2.1M18.5 5.5l-2.1 2.1M7.6 16.4l-2.1 2.1"/></svg></span>
-        <span>AJUSTES</span>
+      <button id="btn-nav-perfil" type="button" class="bottom-nav-item">
+        <span class="bottom-nav-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="8" r="4"/><path d="M4 21c1.5-4 4.5-6 8-6s6.5 2 8 6"/></svg></span>
+        <span>PERFIL</span>
       </button>
     </div>
   </nav>

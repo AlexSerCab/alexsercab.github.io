@@ -294,7 +294,7 @@ function renderKeyState() {
 function showKeyPrompt() {
   $('key-prompt').hidden = false;
   $('key-error').hidden = true;
-  $('key-prompt').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  /* 0.2.0: la llave es una hoja fija; no hay scroll de página. */
 }
 
 function openSettings() {
@@ -302,9 +302,12 @@ function openSettings() {
   renderCategorySettings(); /* 0.1.0: la lista de categorías vive en Ajustes. */
   $('settings-key-input').value = '';
   $('settings-key-error').hidden = true;
-  $('settings-panel').hidden = false;
+  /* 0.2.0: Ajustes vive dentro del cajón del menú; abrirlo y bajar
+     hasta la sección de Ajustes. */
+  setLegendOpen(true);
   updateGpsDiag('ajustes'); /* 0.0.21: el diagnóstico se lee aquí. */
-  $('settings-panel').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  var sp = $('settings-panel');
+  if (sp) sp.scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
 
 function saveKeyFrom(inputEl, errorEl) {
@@ -319,7 +322,7 @@ function saveKeyFrom(inputEl, errorEl) {
     return;
   }
   $('key-prompt').hidden = true;
-  $('settings-panel').hidden = true;
+  setLegendOpen(false); /* 0.2.0: Ajustes vive en el cajón del menú. */
   inputEl.value = '';
   renderKeyState();
   flash('LLAVE DE MAPBOX GUARDADA');
@@ -357,12 +360,20 @@ function showNotice(msg) {
   n.hidden = false;
 }
 
-/* Aviso flash estilo barra abajo (0.1.1): el texto va en #flash-text
-   para no borrar el icono de mira ni la franja rosa al escribir. */
+/* Aviso flash exacto al render (0.2.0): "GPS:" en negrita y el resto
+   en peso normal y minúsculas; el texto va en #flash-text para no
+   borrar el icono de mira ni la franja rosa al escribir. */
 function flash(msg) {
   var f = $('flash');
   var t = $('flash-text');
-  if (t) t.textContent = msg; else f.textContent = msg;
+  if (t) {
+    var m = String(msg || '');
+    if (m.indexOf('GPS:') === 0) {
+      t.innerHTML = '<b>GPS:</b> ' + esc(m.slice(4).trim());
+    } else {
+      t.textContent = m;
+    }
+  } else f.textContent = msg;
   f.hidden = false;
   clearTimeout(flash._t);
   flash._t = setTimeout(function () { f.hidden = true; }, 4000);
@@ -398,7 +409,7 @@ function getMission(id) {
   return null;
 }
 
-/* ---------------- XP y niveles ---------------- */
+/* ---------------- XP, niveles y rangos ---------------- */
 function totalXP() {
   var t = 0;
   for (var i = 0; i < missions.length; i++) {
@@ -416,23 +427,95 @@ function totalXP() {
 
 function levelFor(xp) { return Math.floor(xp / 100) + 1; }
 
-/* NEW QUEST (foto de Jess Yin que inspiró la app): misión creada hace
-   menos de 24 h. Las misiones viejas sin createdAt nunca llevan la etiqueta. */
-function isNewMission(m) {
-  return !!m.createdAt && (Date.now() - m.createdAt < 24 * 3600 * 1000);
+/* Rangos (0.2.0, vista RANGOS): nombres por nivel, con datos reales
+   de la app (XP total y nivel). Sin inventar progreso: el siguiente
+   rango es el de la lista cuyo nivel aún no se alcanza. */
+var RANKS = [
+  { level: 1, name: 'NOVATO' },
+  { level: 2, name: 'APRENDIZ' },
+  { level: 4, name: 'CALLEJERO' },
+  { level: 6, name: 'VETERANO' },
+  { level: 8, name: 'ÉLITE' },
+  { level: 10, name: 'MAESTRO' },
+  { level: 12, name: 'LEYENDA' }
+];
+
+function rankFor(level) {
+  var r = RANKS[0];
+  for (var i = 0; i < RANKS.length; i++) {
+    if (level >= RANKS[i].level) r = RANKS[i];
+  }
+  return r;
 }
 
+function setText(id, txt) {
+  var el = $(id);
+  if (el) el.textContent = txt;
+}
+
+function renderRankList(level) {
+  var ul = $('rank-list');
+  if (!ul) return;
+  ul.innerHTML = '';
+  RANKS.forEach(function (r) {
+    var li = document.createElement('li');
+    var reached = level >= r.level;
+    var current = rankFor(level).level === r.level;
+    li.className = 'rank-row' + (current ? ' current' : '') + ((!reached && !current) ? ' locked' : '');
+    li.innerHTML = '<span class="rank-row-name">' + esc(r.name) + '</span>' +
+      '<span class="rank-row-level">NIVEL ' + r.level + '+</span>' +
+      '<span class="rank-row-state">' + (current ? 'TU RANGO' : (reached ? 'ALCANZADO' : 'BLOQUEADO')) + '</span>';
+    ul.appendChild(li);
+  });
+}
+
+function renderPerfilStats(active, done) {
+  var box = $('perfil-stats');
+  if (!box) return;
+  var total = missions.length;
+  var xp = totalXP();
+  box.innerHTML =
+    '<div class="perfil-stat"><div class="perfil-stat-num">' + active + '</div><div class="perfil-stat-label">ACTIVAS</div></div>' +
+    '<div class="perfil-stat"><div class="perfil-stat-num">' + done + '</div><div class="perfil-stat-label">COMPLETADAS</div></div>' +
+    '<div class="perfil-stat"><div class="perfil-stat-num">' + total + '</div><div class="perfil-stat-label">TOTAL</div></div>' +
+    '<div class="perfil-stat"><div class="perfil-stat-num">' + xp + '</div><div class="perfil-stat-label">XP TOTAL</div></div>';
+}
+
+/* El HUD viejo (nivel y XP en la barra superior) ya no existe (0.2.0,
+   render): el nivel y el XP viven en las vistas RANGOS y PERFIL. */
 function renderHUD() {
   var xp = totalXP();
   var lvl = levelFor(xp);
-  $('hud-level').textContent = String(lvl);
-  $('hud-xp').textContent = String(xp);
-  $('xp-fill').style.width = String(xp % 100) + '%';
+  var rank = rankFor(lvl);
   var active = 0, done = 0;
   for (var i = 0; i < missions.length; i++) {
     if (missions[i].completed) done++; else active++;
   }
-  $('hud-counts').textContent = active + '/' + missions.length + ' activas · ' + done + ' completadas';
+  var pct = xp % 100;
+  setText('rangos-level', String(lvl));
+  setText('rangos-rank', rank.name);
+  setText('rangos-xp', String(xp));
+  var rf = $('rangos-fill');
+  if (rf) rf.style.width = pct + '%';
+  var next = null;
+  for (var i = 0; i < RANKS.length; i++) {
+    if (RANKS[i].level > lvl) { next = RANKS[i]; break; }
+  }
+  setText('rangos-next', next ? ('TE FALTAN ' + ((next.level - 1) * 100 - xp) + ' XP PARA ' + next.name) : 'RANGO MÁXIMO ALCANZADO');
+  setText('rangos-counts', active + '/' + missions.length + ' activas · ' + done + ' completadas');
+  setText('perfil-level', String(lvl));
+  setText('perfil-xp', String(xp));
+  var pf = $('perfil-fill');
+  if (pf) pf.style.width = pct + '%';
+  setText('user-name', profile ? profile.name : 'INVITADO');
+  renderRankList(lvl);
+  renderPerfilStats(active, done);
+}
+
+/* NEW QUEST (foto de Jess Yin que inspiró la app): misión creada hace
+   menos de 24 h. Las misiones viejas sin createdAt nunca llevan la etiqueta. */
+function isNewMission(m) {
+  return !!m.createdAt && (Date.now() - m.createdAt < 24 * 3600 * 1000);
 }
 
 /* ---------------- Semillas: NO HAY ----------------
@@ -676,7 +759,7 @@ function schedulePoiFlush() {
 }
 
 function onGpsButtonTap() {
-  flash('GPS: CENTRANDO EN TU UBICACIÓN…');
+  flash('GPS: centrado en tu ubicación…');
   centerOnUser();
   /* Si el toque apagó el seguimiento (estaba en ACTIVE_LOCK), volver
      a encenderlo para que el punto azul siga actualizándose. El botón
@@ -1636,28 +1719,134 @@ function renderFilters() {
       /* 0.1.1: al cambiar el filtro se redibujan también los pines y
          las tarjetas del mapa, no solo la lista. */
       renderMarkers();
+      /* 0.2.0: la leyenda vive en el cajón; al elegir un filtro se
+         cierra para ver el mapa filtrado. */
+      setLegendOpen(false);
     });
   }
 }
 
-/* Mostrar u ocultar la leyenda (Forma 2). Por defecto abierta: los
-   filtros se ven al abrir la app; la pastilla la vuelve a abrir. */
+/* Mostrar u ocultar el cajón del menú (0.2.0): la leyenda Forma 2 ya
+   no es un panel flotante sobre el mapa, es un cajón lateral fijo que
+   se desliza desde la izquierda; el scrim oscuro cierra al tocar
+   fuera. Por defecto cerrado. */
 function setLegendOpen(open) {
   var legend = $('legend');
-  var pill = $('btn-legend');
-  if (!legend || !pill) return;
-  legend.hidden = !open;
-  pill.hidden = open;
+  var scrim = $('drawer-scrim');
+  if (!legend) return;
+  legend.classList.toggle('open', !!open);
+  if (scrim) scrim.hidden = !open;
 }
 
-/* Entrada SUGERENCIAS de la leyenda: abre los paneles de sugerencias
-   (calendario y Tasks, uno por uno). Con token vigente se piden los
-   dos a la vez; si la sesión caducó o no hay sesión, solo el
-   calendario: pedir los dos a la vez pisaría la acción pendiente de
-   renovación del token (requestGoogleAccess la sobrescribe). */
-function openSuggestions() {
+/* Vistas de la pantalla principal (0.2.0, render de Alex): mapa a
+   pantalla completa, lista, rangos y perfil. Una sola visible a la
+   vez; el mapa se repone al volver (resize) porque Mapbox no pinta
+   bien un lienzo que estuvo oculto. */
+var currentView = 'mapa';
+function setView(name) {
+  var views = ['mapa', 'misiones', 'rangos', 'perfil'];
+  if (views.indexOf(name) < 0) name = 'mapa';
+  currentView = name;
+  var app = $('app');
+  if (app) app.setAttribute('data-view', name);
+  views.forEach(function (v) {
+    var el = $('view-' + v);
+    if (el) el.hidden = (v !== name);
+  });
+  var navMap = { mapa: 'btn-nav-map', misiones: 'btn-nav-missions', rangos: 'btn-nav-rangos', perfil: 'btn-nav-perfil' };
+  views.forEach(function (v) {
+    var b = $(navMap[v]);
+    if (b) b.classList.toggle('active', v === name);
+  });
+  setLegendOpen(false);
+  if (name === 'mapa' && map) {
+    try { map.resize(); } catch (e) { /* Sin mapa. */ }
+    renderMapCards();
+  }
+  if (name === 'rangos' || name === 'perfil') renderHUD();
+}
+
+/* Entradas de importar (0.2.0, corrección de Alex 8 dic 2026): dos
+   filas separadas con los nombres exactos "IMPORTAR DESDE GOOGLE
+   CALENDAR" e "IMPORTAR DESDE GOOGLE TASKS" (la etiqueta
+   "SUGERENCIAS" ya no se usa). Cada una abre SU propio panel; al
+   abrirla se marca esa fuente como revisada (apaga su punto rosa). */
+function openCalendarImport() {
+  markSuggestionsReviewed('cal');
+  updateSuggestionBadges();
   importFromCalendar();
-  if (profile && googleTokenValid()) importFromTasks();
+}
+
+function openTasksImport() {
+  markSuggestionsReviewed('tasks');
+  updateSuggestionBadges();
+  importFromTasks();
+}
+
+/* Conteo de pendientes por fuente (0.2.0): lo que se puede importar
+   todavía (sin duplicados; en el súper, lo que no está en el botín). */
+function pendingCalendarCount() {
+  var n = 0;
+  calSuggestions.forEach(function (ev) {
+    if (!missionWithTitleExists(ev.summary || 'Evento sin título')) n++;
+  });
+  return n;
+}
+
+function pendingTasksCount() {
+  var n = 0;
+  taskSuggestions.forEach(function (entry) {
+    var listTitle = entry.list.title || 'Lista sin nombre';
+    var shopping = isShoppingList(listTitle);
+    entry.tasks.forEach(function (task) {
+      var title = (task.title || '').trim();
+      if (!title) return;
+      if (shopping) {
+        var sup = null;
+        for (var i = 0; i < missions.length; i++) {
+          if (missions[i].title.toLowerCase() === SUPER_TITLE.toLowerCase() && missions[i].items) { sup = missions[i]; break; }
+        }
+        if (!(sup && sup.items.some(function (it) { return it.name.trim().toLowerCase() === title.toLowerCase(); }))) n++;
+      } else if (!missionWithTitleExists(title)) n++;
+    });
+  });
+  return n;
+}
+
+function suggestionsReviewed(src) {
+  try { return localStorage.getItem('misiones:sug-visto-' + src) === '1'; } catch (e) { return false; }
+}
+
+function markSuggestionsReviewed(src) {
+  try { localStorage.setItem('misiones:sug-visto-' + src, '1'); } catch (e) { /* Ignorar. */ }
+}
+
+/* Insignias de pendientes (0.2.0): una por fuente (calendario y Tasks
+   por separado), en el menú y en la leyenda (mismas clases, se
+   actualizan todas a la vez). La insignia muestra el conteo y
+   desaparece en 0; el punto rosa solo con sesión vigente, pendientes
+   y sin revisar esa fuente. */
+function updateSuggestionBadges() {
+  var cal = pendingCalendarCount();
+  var tas = pendingTasksCount();
+  var bc = document.querySelectorAll('.sug-badge-cal');
+  for (var i = 0; i < bc.length; i++) { bc[i].textContent = String(cal); bc[i].hidden = (cal === 0); }
+  var bt = document.querySelectorAll('.sug-badge-tasks');
+  for (var j = 0; j < bt.length; j++) { bt[j].textContent = String(tas); bt[j].hidden = (tas === 0); }
+  var logged = !!profile && googleTokenValid();
+  var dc = document.querySelectorAll('.sug-dot-cal');
+  for (var k = 0; k < dc.length; k++) dc[k].hidden = !(logged && cal > 0 && !suggestionsReviewed('cal'));
+  var dt = document.querySelectorAll('.sug-dot-tasks');
+  for (var m = 0; m < dt.length; m++) dt[m].hidden = !(logged && tas > 0 && !suggestionsReviewed('tasks'));
+}
+
+/* Precarga silenciosa de sugerencias (0.2.0): para que las insignias
+   de pendientes tengan el conteo real sin abrir el menú. Solo con
+   sesión y token vigente; no muestra los paneles. */
+function preloadSuggestions() {
+  if (!profile || !googleTokenValid()) return;
+  fetchCalendarEvents(true);
+  fetchTaskLists(true);
 }
 
 /* Lista de categorías en Ajustes: tocar una abre el selector de icono. */
@@ -1750,55 +1939,26 @@ function renderList() {
   placePanel(panel);
 }
 
-/* Coloca el panel de detalle: justo debajo de la fila de la misión
-   seleccionada (en línea, dentro de la lista) cuando la misión está
-   visible; si no (abierta desde un pin con filtro activo, o sin
-   selección), vuelve a su sitio por defecto, después de la lista.
-   Recibe el nodo del panel como parámetro: renderList lo desconecta
-   de la lista antes de vaciarla, y un nodo desconectado NO se
-   encuentra con getElementById, así que buscarlo aquí por id
-   devolvería null y rompería el panel (bug v5: el segundo tap
-   moría con TypeError y el panel quedaba fuera del DOM). Si no
-   llega el nodo, se busca por id; si ni así aparece, no se hace
-   nada en vez de lanzar una excepción que deje la app rota. */
+/* Coloca el panel de detalle (0.2.0): el panel ya no se mueve dentro
+   de la lista; es una hoja fija sobre la vista actual, así que aquí
+   solo se asegura de que siga siendo hijo directo del #app (si quedó
+   dentro de la lista por un DOM viejo en caliente, se saca). */
 function placePanel(panelNode) {
   var panel = panelNode || $('mission-panel');
   if (!panel) return;
-  var list = $('mission-list');
-  var main = list.parentNode;
-  if (panel.hidden || !selectedId) {
-    if (panel.parentNode !== main.parentNode || panel.previousSibling !== main) {
-      main.parentNode.insertBefore(panel, main.nextSibling);
-    }
-    panel.classList.remove('inline');
-    return;
-  }
-  var row = list.querySelector('[data-mission-id="' + selectedId + '"]');
-  if (row) {
-    list.insertBefore(panel, row.nextSibling);
-    panel.classList.add('inline');
-  } else {
-    if (panel.parentNode !== main.parentNode || panel.previousSibling !== main) {
-      main.parentNode.insertBefore(panel, main.nextSibling);
-    }
-    panel.classList.remove('inline');
-  }
+  panel.classList.remove('inline');
+  var app = $('app');
+  if (app && panel.parentNode !== app) app.appendChild(panel);
 }
 
-/* Lleva la vista a la fila de la misión seleccionada (o al panel si la
-   fila no está visible). Scroll instantáneo, no suave: en Safari de
-   iPhone el suave se interrumpe con los cambios de layout y la vista
-   terminaba abajo de la página. Doble requestAnimationFrame para que el
-   layout se asiente tras mover el panel. */
+/* Lleva la fila de la misión seleccionada arriba de la lista (0.2.0):
+   la página ya no hace scroll (vistas fijas); solo se sube la fila
+   para que la hoja de detalle no la tape. Sin fila visible
+   (selección desde el mapa), no se hace nada. */
 function scrollSelectedRowIntoView() {
+  if (currentView !== 'misiones') return;
   var row = $('mission-list').querySelector('[data-mission-id="' + selectedId + '"]');
-  var target = row || $('mission-panel');
-  requestAnimationFrame(function () {
-    requestAnimationFrame(function () {
-      var y = target.getBoundingClientRect().top + window.scrollY - 8;
-      window.scrollTo(0, y);
-    });
-  });
+  if (row) row.scrollIntoView({ behavior: 'auto', block: 'start' });
 }
 
 /* ---------------- Render: panel ----------------
@@ -2061,7 +2221,11 @@ function initMap() {
     center: MAP_CENTER,
     zoom: 12
   });
-  map.addControl(new mapboxgl.NavigationControl(), 'top-right');
+  /* Controles del mapa (0.2.0, render): zoom arriba a la derecha y
+     brújula abajo a la izquierda, como dos controles separados (el
+     render los muestra separados, no en un solo bloque). */
+  map.addControl(new mapboxgl.NavigationControl({ showCompass: false }), 'top-right');
+  map.addControl(new mapboxgl.NavigationControl({ showZoom: false }), 'bottom-left');
   var geo = new mapboxgl.GeolocateControl({
     /* Ubicación precisa: sin enableHighAccuracy el navegador (sobre todo
        Safari en iPhone con "Ubicación precisa" desactivada) devuelve una
@@ -2589,7 +2753,7 @@ function openForm(m) {
     $('form-place').value = '';
   }
   $('mission-form-wrap').hidden = false;
-  $('mission-form-wrap').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  /* 0.2.0: el formulario es una hoja fija; no hay scroll de página. */
 }
 
 function closeForm() {
@@ -2773,6 +2937,7 @@ function fetchGoogleProfile(done) {
         loadMissions();
         renderUserBox();
         renderAll();
+        preloadSuggestions(); /* 0.2.0: insignias de importar con el conteo real. */
         flash('¡HOLA, ' + profile.name.toUpperCase() + '!');
       }
       if (done) done();
@@ -2795,21 +2960,40 @@ function setLoggedOut(msg) {
 }
 
 function renderUserBox() {
-  if (profile) {
-    $('user-profile').hidden = false;
-    $('user-name').textContent = profile.name;
-    if (profile.picture) {
-      $('user-photo').src = profile.picture;
-      $('user-photo').hidden = false;
+  var up = $('user-profile');
+  if (up) up.hidden = !profile;
+  var un = $('user-name');
+  if (un && profile) un.textContent = profile.name;
+  var uph = $('user-photo');
+  var fb = $('perfil-avatar-fallback');
+  if (uph) {
+    if (profile && profile.picture) {
+      uph.src = profile.picture;
+      uph.hidden = false;
+      if (fb) fb.hidden = true;
     } else {
-      $('user-photo').hidden = true;
+      uph.hidden = true;
+      if (fb) fb.hidden = false;
     }
-  } else {
-    $('user-profile').hidden = true;
+  }
+  /* Avatar de la barra superior (0.2.0): foto si hay sesión, icono de
+     persona si no. */
+  var ap = $('avatar-photo');
+  var ai = $('avatar-icon');
+  if (ap) {
+    if (profile && profile.picture) {
+      ap.src = profile.picture;
+      ap.hidden = false;
+      if (ai) ai.hidden = true;
+    } else {
+      ap.hidden = true;
+      if (ai) ai.hidden = false;
+    }
   }
   /* El botón de login se ve cuando NO hay token vigente: sin sesión, o
      con la sesión caducada (para volver a autorizar sin pelear). */
-  $('google-btn').hidden = googleTokenValid();
+  var gb = $('google-btn');
+  if (gb) gb.hidden = googleTokenValid();
 }
 
 /* ---------------- Login Google (GIS): carga robusta ----------------
@@ -3043,7 +3227,7 @@ function importFromCalendar() {
    Mismo scope calendar.readonly ya autorizado en el login único: no
    se pide otro permiso ni otro consentimiento. Si un calendario no
    se puede leer, se sigue con los demás y se avisa cuáles fallaron. */
-function fetchCalendarEvents() {
+function fetchCalendarEvents(silent) {
   var now = new Date();
   var max = new Date(now.getTime() + 30 * 24 * 60 * 60 * 1000);
   var headers = { Authorization: 'Bearer ' + calAccessToken };
@@ -3054,7 +3238,7 @@ function fetchCalendarEvents() {
     })
     .then(function (data) {
       var calendars = data.items || [];
-      if (!calendars.length) { renderCalendarSuggestions([], []); return; }
+      if (!calendars.length) { renderCalendarSuggestions([], [], silent); return; }
       var pending = calendars.length;
       var revoked = false;
       var allEvents = [];
@@ -3092,7 +3276,7 @@ function fetchCalendarEvents() {
                 var sb = (b.start && (b.start.dateTime || b.start.date)) || '';
                 return sa < sb ? -1 : (sa > sb ? 1 : 0);
               });
-              renderCalendarSuggestions(allEvents, failed);
+              renderCalendarSuggestions(allEvents, failed, silent);
             }
           });
       });
@@ -3108,7 +3292,7 @@ function fetchCalendarEvents() {
 var calSuggestions = [];
 var taskSuggestions = [];
 
-function renderCalendarSuggestions(events, failedCalendars) {
+function renderCalendarSuggestions(events, failedCalendars, silent) {
   var box = $('cal-suggestions');
   var ul = $('cal-list');
   ul.innerHTML = '';
@@ -3148,11 +3332,14 @@ function renderCalendarSuggestions(events, failedCalendars) {
     li.appendChild(btn);
     ul.appendChild(li);
   });
-  box.hidden = false;
+  /* 0.2.0: en precarga silenciosa no se muestra el panel (solo se
+     actualiza la insignia de pendientes). Sin scroll: el panel es
+     una hoja fija. */
+  if (!silent) box.hidden = false;
   if (failedCalendars && failedCalendars.length) {
     showNotice('NO SE PUDIERON LEER ESTOS CALENDARIOS: ' + failedCalendars.join(', ') + '. LOS DEMÁS SÍ SE LEYERON.');
   }
-  box.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  updateSuggestionBadges();
 }
 
 function addMissionFromEvent(ev) {
@@ -3214,7 +3401,7 @@ function googleTokenRevoked() {
   showNotice('TU AUTORIZACIÓN DE GOOGLE CADUCÓ O FUE REVOCADA: TOCA "INICIAR SESIÓN CON GOOGLE" PARA VOLVER A AUTORIZAR. TUS MISIONES GUARDADAS SIGUEN EN ESTE DISPOSITIVO.');
 }
 
-function fetchTaskLists() {
+function fetchTaskLists(silent) {
   fetch('https://tasks.googleapis.com/tasks/v1/users/@me/lists', {
     headers: { Authorization: 'Bearer ' + calAccessToken }
   })
@@ -3233,7 +3420,7 @@ function fetchTaskLists() {
       });
       renderFilters();
       if (!lists.length) {
-        renderTasksSuggestions([]);
+        renderTasksSuggestions([], silent);
         return;
       }
       var pending = lists.length;
@@ -3254,7 +3441,7 @@ function fetchTaskLists() {
           })
           .then(function () {
             pending--;
-            if (pending === 0) renderTasksSuggestions(out);
+            if (pending === 0) renderTasksSuggestions(out, silent);
           });
       });
     })
@@ -3330,7 +3517,7 @@ function addTaskAsMission(task, listTitle) {
   return true;
 }
 
-function renderTasksSuggestions(listsWithTasks) {
+function renderTasksSuggestions(listsWithTasks, silent) {
   var box = $('tasks-suggestions');
   var ul = $('tasks-list');
   ul.innerHTML = '';
@@ -3386,8 +3573,11 @@ function renderTasksSuggestions(listsWithTasks) {
       ul.appendChild(li);
     });
   });
-  box.hidden = false;
-  box.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  /* 0.2.0: en precarga silenciosa no se muestra el panel (solo se
+     actualiza la insignia de pendientes). Sin scroll: el panel es
+     una hoja fija. */
+  if (!silent) box.hidden = false;
+  updateSuggestionBadges();
 }
 
 /* ---------------- Importación masiva (0.1.1, aprobado por Alex) ----------------
@@ -3467,10 +3657,17 @@ function renderAll() {
   renderFilters();
   renderList();
   renderMarkers();
+  updateSuggestionBadges(); /* 0.2.0: borrar/completar una misión puede volver a dejar su sugerencia pendiente. */
 }
 
 /* ---------------- Arranque ---------------- */
 function init() {
+  /* Guarda anti-doble-inicio (0.2.0): si DOMContentLoaded se dispara
+     dos veces (o el script se carga dos veces), no se crean dos mapas
+     ni se duplican los listeners — con dos listeners, un interruptor
+     como el menú de capas se togglearía dos veces y no haría nada. */
+  if (init._done) return;
+  init._done = true;
   if (!GOOGLE_CLIENT_ID) {
     showNotice('FALTA EL CLIENT ID DE GOOGLE: EL LOGIN NO FUNCIONARÁ.');
   }
@@ -3526,7 +3723,7 @@ function init() {
   var centerBtn = $('btn-center-gps');
   if (centerBtn) {
     centerBtn.addEventListener('click', function () {
-      flash('GPS: CENTRANDO EN TU UBICACIÓN…');
+      flash('GPS: centrado en tu ubicación…');
       centerOnUser();
       updateGpsDiag('tap-propio');
     });
@@ -3537,16 +3734,31 @@ function init() {
   updateGpsDiag('init');
 
   /* Selector de estilo del mapa (oscuro / calles / satélite): el estilo
-     elegido se guarda y se recuerda al reabrir. */
+     elegido se guarda y se recuerda al reabrir. El botón de capas
+     abre/cierra el menú; al elegir un estilo el menú se cierra. */
   (function () {
     var btns = document.querySelectorAll('#map-style .map-style-btn');
     for (var i = 0; i < btns.length; i++) {
       btns[i].addEventListener('click', function () {
         setMapStyle(this.getAttribute('data-style'));
+        var menu = $('map-style-menu');
+        if (menu) menu.hidden = true;
       });
     }
     renderMapStyleButtons();
   })();
+  var layersBtn = $('btn-map-style');
+  if (layersBtn) {
+    layersBtn.addEventListener('click', function () {
+      var menu = $('map-style-menu');
+      if (menu) menu.hidden = !menu.hidden;
+    });
+  }
+
+  /* Vista inicial (0.2.0): mapa, como el render. Precarga silenciosa
+     de sugerencias para las insignias de importar. */
+  setView('mapa');
+  preloadSuggestions();
 
   /* Si el script de Google (etiqueta estática) termina de cargar tarde,
      reintentar el login aunque ya se hubiera declarado fallido. */
@@ -3563,8 +3775,7 @@ function init() {
     requestGoogleAccess({ prompt: 'consent' }, null);
   });
 
-  /* Llave de Mapbox y ajustes */
-  $('btn-settings').addEventListener('click', openSettings);
+  /* Llave de Mapbox y ajustes (0.2.0: Ajustes vive en el cajón). */
   $('btn-nokey-add').addEventListener('click', showKeyPrompt);
   $('btn-key-save').addEventListener('click', function () { saveKeyFrom($('key-input'), $('key-error')); });
   $('btn-key-later').addEventListener('click', function () { $('key-prompt').hidden = true; });
@@ -3573,12 +3784,19 @@ function init() {
     if (!window.confirm('¿Borrar tu llave de Mapbox de este navegador? El mapa dejará de cargar hasta que agregues otra.')) return;
     clearMapboxKey();
   });
-  $('btn-settings-close').addEventListener('click', function () { $('settings-panel').hidden = true; });
+  $('btn-settings-close').addEventListener('click', function () { setLegendOpen(false); });
 
-  /* Leyenda Forma 2: abrir/cerrar y entrada SUGERENCIAS. */
-  $('btn-legend').addEventListener('click', function () { setLegendOpen(true); });
+  /* Menú hamburguesa (0.2.0): abre/cierra el cajón; el scrim cierra
+     al tocar fuera. */
+  $('btn-menu').addEventListener('click', function () { setLegendOpen(true); });
   $('btn-legend-close').addEventListener('click', function () { setLegendOpen(false); });
-  $('btn-sugerencias').addEventListener('click', openSuggestions);
+  $('drawer-scrim').addEventListener('click', function () { setLegendOpen(false); });
+  /* Importar (0.2.0): dos entradas por fuente, en el menú y en la
+     leyenda; cada una abre su propio panel. */
+  $('btn-import-cal-top').addEventListener('click', openCalendarImport);
+  $('btn-import-tasks-top').addEventListener('click', openTasksImport);
+  $('btn-import-cal').addEventListener('click', openCalendarImport);
+  $('btn-import-tasks').addEventListener('click', openTasksImport);
 
   /* Categorías (0.1.0): agregar manual y selector de icono. Los
      filtros son delegados (ver renderFilters), no se enganchan aquí. */
@@ -3588,18 +3806,15 @@ function init() {
   });
   $('btn-icon-close').addEventListener('click', function () { $('icon-picker').hidden = true; });
 
-  /* Acciones: el botón grande + NUEVA MISIÓN ya no existe (0.1.1): la
-     estrella central de la barra inferior es la vía de crear. */
-  /* Barra inferior (0.1.1, bocetos de Alex): Mapa, Misiones, ★ Nueva
-     Misión, Ajustes. Solo secciones reales: no hay Equipo ni Perfil. */
-  $('btn-nav-map').addEventListener('click', function () {
-    var w = $('map-wrap'); if (w) w.scrollIntoView();
-  });
-  $('btn-nav-missions').addEventListener('click', function () {
-    var l = $('mission-list'); if (l) l.scrollIntoView();
-  });
-  $('btn-nav-new').addEventListener('click', function () { openForm(null); });
-  $('btn-nav-settings').addEventListener('click', openSettings);
+  /* Barra inferior (0.2.0, render): Mapa, MisióNES, Rangos y Perfil
+     cambian de vista; el botón rosa + NUEVA MISIÓN es la vía de
+     crear; el avatar abre el Perfil. */
+  $('btn-nav-map').addEventListener('click', function () { setView('mapa'); });
+  $('btn-nav-missions').addEventListener('click', function () { setView('misiones'); });
+  $('btn-nav-rangos').addEventListener('click', function () { setView('rangos'); });
+  $('btn-nav-perfil').addEventListener('click', function () { setView('perfil'); });
+  $('btn-new-mission').addEventListener('click', function () { openForm(null); });
+  $('btn-avatar').addEventListener('click', function () { setView('perfil'); });
   $('btn-cancel-form').addEventListener('click', closeForm);
   $('mission-form').addEventListener('submit', saveForm);
   $('form-place').addEventListener('input', onPlaceInput);
