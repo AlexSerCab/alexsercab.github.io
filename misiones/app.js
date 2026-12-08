@@ -1281,8 +1281,26 @@ function initMap() {
   ['move', 'zoom', 'rotate', 'resize'].forEach(function (ev) {
     map.on(ev, positionMapCards);
   });
-  map.on('error', function () {
-    showNotice('EL MAPA DE MAPBOX DIO UN ERROR. SI TU LLAVE ES NUEVA O LA CAMBIASTE, REVÍSALA EN AJUSTES.');
+  map.on('error', function (e) {
+    /* Mostrar el error real, no el aviso genérico (0.0.16): el aviso viejo
+       culpaba a la llave aunque funcionara (p. ej. al pasar a SATÉLITE
+       fallaba la carga del estilo o de un mosaico, no la llave). */
+    var err = (e && e.error) || {};
+    try { console.error('[mapa] error de Mapbox:', e); } catch (ex) { /* Sin consola: seguir. */ }
+    var status = parseInt(err.status != null ? err.status : (err.error && err.error.status), 10);
+    if (isNaN(status)) status = null;
+    var msg = (typeof err.message === 'string' ? err.message : '').trim();
+    if (msg.length > 120) msg = msg.slice(0, 120) + '…';
+    var detail = msg ? ' ' + msg.toUpperCase() : '';
+    if (status === 401 || status === 403) {
+      showNotice('ERROR DEL MAPA (' + status + '): MAPBOX RECHAZÓ TU LLAVE. REVÍSALA EN AJUSTES.' + detail);
+    } else if (status) {
+      showNotice('ERROR DEL MAPA (' + status + '): NO SE PUDO CARGAR EL ESTILO O UN MOSAICO.' + detail);
+    } else if (msg) {
+      showNotice('ERROR DEL MAPA: ' + msg.toUpperCase());
+    } else {
+      showNotice('EL MAPA DE MAPBOX DIO UN ERROR SIN DETALLE. PRUEBA RECARGAR LA PÁGINA.');
+    }
   });
 }
 
