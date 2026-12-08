@@ -1,8 +1,9 @@
-/* MISIONES — tema GTA 6 / Vice City (8 dic 2026).
- * Atardecer de Vice City: rosa neón, naranja, dorado y turquesa del mar
- * sobre negro violeta de noche. Títulos enormes en mayúsculas con
- * degradado, como el logo de GTA 6. Se mantiene la lista estilo menú
- * de pausa, la tira fina de color a la izquierda por tipo y los iconos
+/* MISIONES — tema GTA 6 / Vice City, paleta ROSA dominante (8 dic 2026,
+ * pedido de Alex: el rosa es el color principal, como el logo de GTA 6).
+ * Rosa/magenta domina títulos, botones principales, barra de XP y acentos;
+ * naranja y turquesa quedan como secundarios. Títulos enormes en
+ * mayúsculas con degradado rosa. Se mantiene la lista estilo menú de
+ * pausa, la tira fina de color a la izquierda por tipo y los iconos
  * minimalistas. Sin arte oficial de Rockstar: estilo inspirado. */
 
 :root {
@@ -12,7 +13,7 @@
   --text: #ffffff;
   --muted: #b9b3c9;
   --line: #332a4d;
-  --xp: #ffc93d;
+  --xp: #ff5c8a;
   --vice-pink: #ff2d78;
   --vice-hot: #ff5c8a;
   --vice-orange: #ff8a3d;
@@ -20,7 +21,9 @@
   --vice-teal: #19d3c5;
   --vice-blue: #4f8cff;
   --vice-purple: #8b3dff;
-  --sunset: linear-gradient(100deg, #ff2d78 0%, #ff8a3d 45%, #ffc93d 72%, #19d3c5 100%);
+  /* Degradado rosa dominante: el rosa cubre la primera mitad, el
+     naranja queda de secundario y el turquesa solo cierra la cola. */
+  --sunset: linear-gradient(100deg, #ff2d78 0%, #ff5c8a 38%, #ff8a3d 68%, #19d3c5 100%);
   /* Tira de color por tipo, como se aprobó: rosa trabajo, azul trámite,
      verde compras, amarillo casa. No se toca. */
   --trabajo: #ff2d78;
@@ -32,11 +35,16 @@
 
 * { box-sizing: border-box; }
 
+/* El atributo hidden debe ganar siempre: sin esto, las reglas con
+   display (como .btn { display: inline-block }) lo anulaban y los
+   botones con hidden seguían visibles (bug del botón de reintento). */
+[hidden] { display: none !important; }
+
 html, body {
   margin: 0;
   padding: 0;
   background:
-    radial-gradient(120% 34% at 50% 0%, rgba(255, 45, 120, 0.20) 0%, rgba(255, 138, 61, 0.10) 45%, rgba(11, 8, 18, 0) 70%),
+    radial-gradient(120% 34% at 50% 0%, rgba(255, 45, 120, 0.28) 0%, rgba(255, 138, 61, 0.12) 45%, rgba(11, 8, 18, 0) 70%),
     var(--bg);
   background-attachment: fixed;
   color: var(--text);
@@ -67,9 +75,9 @@ button { cursor: pointer; }
 .notice {
   margin-top: 12px;
   padding: 10px 12px;
-  background: #2b1a00;
+  background: #2b0a1e;
   border-left: 5px solid var(--xp);
-  color: #ffe27a;
+  color: #ffb3cd;
   font-size: 13px;
   text-transform: uppercase;
   letter-spacing: 0.03em;
@@ -116,7 +124,7 @@ button { cursor: pointer; }
 
 .hud-sub {
   font-size: 20px;
-  color: var(--vice-teal);
+  color: var(--vice-hot);
   letter-spacing: 0.35em;
 }
 
@@ -318,10 +326,14 @@ button { cursor: pointer; }
 
 /* ---------- Lista de misiones (menú de pausa) ---------- */
 .mission-list {
-  list-style: none;
   margin: 0;
   padding: 0;
 }
+
+/* Cada misión es una fila; el panel de detalle se inserta justo debajo
+   de la fila seleccionada (ver placePanel en app.js), así el detalle se
+   abre ahí mismo en la misión, con todos sus botones visibles. */
+.mission-row { margin-bottom: 8px; }
 
 .mission-item {
   display: flex;
@@ -329,7 +341,7 @@ button { cursor: pointer; }
   background: var(--panel);
   border: 1px solid var(--line);
   border-left: 6px solid var(--muted);
-  margin-bottom: 8px;
+  margin-bottom: 0;
   padding: 14px 12px;
   cursor: pointer;
   text-align: left;
@@ -388,6 +400,10 @@ button { cursor: pointer; }
   padding: 20px 16px;
   margin-top: 16px;
 }
+
+/* Cuando el panel está en línea bajo la misión seleccionada, va pegado
+   a su fila, sin hueco arriba, para que parezca desplegado de la misión. */
+.mission-panel.inline { margin-top: 0; margin-bottom: 8px; }
 
 .mission-panel h2 { font-size: 28px; margin-bottom: 8px; padding-right: 32px; }
 

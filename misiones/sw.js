@@ -5,7 +5,7 @@
 
 'use strict';
 
-var CACHE_NAME = 'misiones-v4'; /* v4 (8 dic 2026): carga robusta de GIS. */
+var CACHE_NAME = 'misiones-v5'; /* v5 (8 dic 2026): paleta rosa dominante, panel en línea, login único persistente, botón de reintento corregido. */
 var APP_SHELL = [
   './',
   './index.html',

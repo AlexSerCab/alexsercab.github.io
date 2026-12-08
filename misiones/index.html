@@ -18,7 +18,7 @@
 <link href="https://api.mapbox.com/mapbox-gl-js/v3.9.2/mapbox-gl.css" rel="stylesheet">
 <link rel="stylesheet" href="styles.css">
 <script src="https://api.mapbox.com/mapbox-gl-js/v3.9.2/mapbox-gl.js"></script>
-<script src="https://accounts.google.com/gsi/client" async defer></script>
+<script src="https://accounts.google.com/gsi/client" id="gis-script" async defer></script>
 </head>
 <body>
 <div id="app">
@@ -41,7 +41,7 @@
       <div id="hud-counts" class="hud-counts">0/0 activas · 0 completadas</div>
     </div>
     <div id="user-box" class="user-box">
-      <div id="google-btn"></div>
+      <div id="google-btn"><button id="btn-google-login" type="button" class="btn btn-primary">INICIAR SESIÓN CON GOOGLE</button></div>
       <div id="user-profile" class="user-profile" hidden>
         <img id="user-photo" alt="" referrerpolicy="no-referrer">
         <span id="user-name"></span>
@@ -143,7 +143,7 @@
 
   <!-- Lista de misiones estilo menú de pausa -->
   <main>
-    <ul id="mission-list" class="mission-list"></ul>
+    <div id="mission-list" class="mission-list"></div>
     <p id="empty-list" class="empty-list" hidden>NO HAY MISIONES AQUÍ. CREA LA PRIMERA.</p>
   </main>
 
@@ -153,19 +153,8 @@
     <h2 id="panel-title"></h2>
     <div id="panel-meta" class="panel-meta"></div>
     <p id="panel-place" class="panel-place"></p>
-    <div id="panel-loot" class="panel-loot" hidden>
-      <div class="loot-head"><span>BOTÍN</span><span id="loot-count"></span></div>
-      <div class="xp-bar loot-bar"><div id="loot-fill" class="xp-fill" style="width:0%"></div></div>
-      <ul id="loot-list"></ul>
-      <div class="loot-add">
-        <input id="loot-new" type="text" placeholder="Agregar artículo al botín" maxlength="120">
-        <button id="btn-loot-add" type="button" class="btn">AGREGAR</button>
-      </div>
-    </div>
-    <div id="panel-suggest" class="panel-suggest" hidden>
-      <h3>LUGARES SUGERIDOS</h3>
-      <ul id="suggest-list"></ul>
-    </div>
+    <!-- Los botones van ARRIBA del panel, justo debajo del lugar, para
+         que al abrir una misión se vean todos sin tener que bajar. -->
     <div class="panel-actions">
       <button id="btn-complete" type="button" class="btn btn-primary">COMPLETAR MISIÓN · +150 XP</button>
       <button id="btn-route" type="button" class="btn">CÓMO LLEGAR</button>
@@ -179,6 +168,19 @@
         <a id="link-amaps" class="btn" target="_blank" rel="noopener">APPLE MAPS</a>
         <a id="link-waze" class="btn" target="_blank" rel="noopener">WAZE</a>
       </div>
+    </div>
+    <div id="panel-loot" class="panel-loot" hidden>
+      <div class="loot-head"><span>BOTÍN</span><span id="loot-count"></span></div>
+      <div class="xp-bar loot-bar"><div id="loot-fill" class="xp-fill" style="width:0%"></div></div>
+      <ul id="loot-list"></ul>
+      <div class="loot-add">
+        <input id="loot-new" type="text" placeholder="Agregar artículo al botín" maxlength="120">
+        <button id="btn-loot-add" type="button" class="btn">AGREGAR</button>
+      </div>
+    </div>
+    <div id="panel-suggest" class="panel-suggest" hidden>
+      <h3>LUGARES SUGERIDOS</h3>
+      <ul id="suggest-list"></ul>
     </div>
   </section>
 
@@ -216,7 +218,7 @@
     </form>
   </section>
 
-  <footer class="footer">TUS DATOS VIVEN SOLO EN ESTE DISPOSITIVO. NADA SE SUBE A UN SERVIDOR.</footer>
+  <footer class="footer">TUS DATOS VIVEN SOLO EN ESTE DISPOSITIVO. NADA SE SUBE A UN SERVIDOR. · VERSIÓN 5</footer>
 </div>
 
 <script src="app.js"></script>

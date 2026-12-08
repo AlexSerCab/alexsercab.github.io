@@ -1,9 +1,9 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
   <rect width="512" height="512" fill="#000000"/>
   <!-- Rombo estilo GTA -->
-  <path d="M256 48 L464 256 L256 464 L48 256 Z" fill="none" stroke="#FFD60A" stroke-width="14"/>
+  <path d="M256 48 L464 256 L256 464 L48 256 Z" fill="none" stroke="#FF2D78" stroke-width="14"/>
   <!-- Pin de mapa amarillo -->
-  <path d="M256 130 c-62 0 -104 44 -104 102 c0 78 104 178 104 178 s104 -100 104 -178 c0 -58 -42 -102 -104 -102 z" fill="#FFD60A"/>
+  <path d="M256 130 c-62 0 -104 44 -104 102 c0 78 104 178 104 178 s104 -100 104 -178 c0 -58 -42 -102 -104 -102 z" fill="#FF2D78"/>
   <circle cx="256" cy="232" r="40" fill="#000000"/>
-  <text x="256" y="252" font-family="Arial Black, Arial, sans-serif" font-size="52" font-weight="900" fill="#FFD60A" text-anchor="middle">M</text>
+  <text x="256" y="252" font-family="Arial Black, Arial, sans-serif" font-size="52" font-weight="900" fill="#FF2D78" text-anchor="middle">M</text>
 </svg>

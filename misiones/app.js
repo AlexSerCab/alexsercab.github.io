@@ -44,8 +44,9 @@ var markers = {};
 var userLocation = null; /* [lng, lat] */
 var routeCoords = null;
 var placePick = null; /* { name, lat, lng } elegido en el formulario */
-var calTokenClient = null;
-var calAccessToken = null;
+var googleAuthClient = null; /* Cliente de token OAuth: un solo login con todos los permisos */
+var calAccessToken = null; /* Token de Google vigente en memoria (null si no hay sesión) */
+var pendingGoogleAction = null; /* 'calendar' | 'tasks' | '__silent' | null: qué hacer tras autorizar */
 
 /* ---------------- Llave de Mapbox por usuario ---------------- */
 /* Cada usuario pone su propia llave pública (pk.) en la app.
@@ -341,11 +342,17 @@ function filteredMissions() {
 
 function renderList() {
   var list = $('mission-list');
+  /* Si el panel estaba en línea dentro de la lista, sacarlo antes de
+     vaciarla para no destruirlo (luego placePanel lo vuelve a poner). */
+  var panel = $('mission-panel');
+  if (panel.parentNode === list) list.removeChild(panel);
   list.innerHTML = '';
   var shown = filteredMissions();
   $('empty-list').hidden = shown.length !== 0;
   shown.forEach(function (m) {
-    var li = document.createElement('li');
+    var row = document.createElement('div');
+    row.className = 'mission-row';
+    row.setAttribute('data-mission-id', m.id);
     var btn = document.createElement('button');
     btn.type = 'button';
     btn.className = 'mission-item tipo-' + m.type + (m.completed ? ' completed' : '') +
@@ -365,24 +372,70 @@ function renderList() {
       '</span>' +
       '<span class="mission-xp">' + (m.xp || XP_PER_MISSION) + ' XP</span>';
     btn.addEventListener('click', function () { selectMission(m.id, true, true); });
-    li.appendChild(btn);
-    list.appendChild(li);
+    row.appendChild(btn);
+    list.appendChild(row);
+  });
+  placePanel();
+}
+
+/* Coloca el panel de detalle: justo debajo de la fila de la misión
+   seleccionada (en línea, dentro de la lista) cuando la misión está
+   visible; si no (abierta desde un pin con filtro activo, o sin
+   selección), vuelve a su sitio por defecto, después de la lista. */
+function placePanel() {
+  var panel = $('mission-panel');
+  var list = $('mission-list');
+  var main = list.parentNode;
+  if (panel.hidden || !selectedId) {
+    if (panel.parentNode !== main.parentNode || panel.previousSibling !== main) {
+      main.parentNode.insertBefore(panel, main.nextSibling);
+    }
+    panel.classList.remove('inline');
+    return;
+  }
+  var row = list.querySelector('[data-mission-id="' + selectedId + '"]');
+  if (row) {
+    list.insertBefore(panel, row.nextSibling);
+    panel.classList.add('inline');
+  } else {
+    if (panel.parentNode !== main.parentNode || panel.previousSibling !== main) {
+      main.parentNode.insertBefore(panel, main.nextSibling);
+    }
+    panel.classList.remove('inline');
+  }
+}
+
+/* Lleva la vista a la fila de la misión seleccionada (o al panel si la
+   fila no está visible). Scroll instantáneo, no suave: en Safari de
+   iPhone el suave se interrumpe con los cambios de layout y la vista
+   terminaba abajo de la página. Doble requestAnimationFrame para que el
+   layout se asiente tras mover el panel. */
+function scrollSelectedRowIntoView() {
+  var row = $('mission-list').querySelector('[data-mission-id="' + selectedId + '"]');
+  var target = row || $('mission-panel');
+  requestAnimationFrame(function () {
+    requestAnimationFrame(function () {
+      var y = target.getBoundingClientRect().top + window.scrollY - 8;
+      window.scrollTo(0, y);
+    });
   });
 }
 
 /* ---------------- Render: panel ----------------
- * scrollToPanel: al abrir la misión desde la lista o desde un pin, la
- * vista baja hasta el panel (antes el panel se abría abajo de la lista
- * y la pantalla se quedaba arriba, o saltaba al fondo). Los
- * re-renderizados internos (marcar botín, completar) NO hacen scroll. */
+ * El panel ya NO es una sección fija al final de la página: placePanel
+ * lo inserta justo debajo de la fila de la misión seleccionada, así el
+ * detalle se abre ahí mismo en la misión, con todos sus botones arriba
+ * (las acciones están al inicio del panel, antes del botín y las
+ * sugerencias). El scroll es instantáneo a la fila, DESPUÉS de rellenar
+ * el contenido y re-renderizar la lista: antes se hacía scroll antes de
+ * rellenar y el layout cambiaba después, por eso la vista terminaba
+ * abajo de la página. Los re-renderizados internos (marcar botín,
+ * completar) NO hacen scroll. */
 function selectMission(id, centerMap, scrollToPanel) {
   selectedId = id;
   var m = getMission(id);
   if (!m) { $('mission-panel').hidden = true; renderList(); return; }
   $('mission-panel').hidden = false;
-  if (scrollToPanel) {
-    $('mission-panel').scrollIntoView({ behavior: 'smooth', block: 'start' });
-  }
   $('map-apps').hidden = true;
   $('panel-title').textContent = m.title;
   var meta = TYPE_LABELS[m.type] + ' · ' + (m.xp || XP_PER_MISSION) + ' XP' +
@@ -394,6 +447,7 @@ function selectMission(id, centerMap, scrollToPanel) {
   renderLoot(m);
   renderPlaceSuggestions(m);
   renderList();
+  if (scrollToPanel) scrollSelectedRowIntoView();
   if (centerMap && map && m.lat != null && m.lng != null) {
     map.flyTo({ center: [m.lng, m.lat], zoom: 14 });
   }
@@ -852,43 +906,101 @@ function onPlaceInput() {
   }, 350);
 }
 
-/* ---------------- Login Google (GIS) ---------------- */
-function decodeJwt(token) {
+/* ---------------- Login Google: UNA sola autorización, persistente ----
+ * (8 dic 2026) Antes había TRES inicios de sesión: el botón de Google
+ * (identidad), otro consentimiento para el calendario y otro para Tasks;
+ * y el token de calendario/Tasks vivía solo en memoria, así que cada
+ * vez que se reabría la app había que volver a autorizar. Ahora es UNA
+ * sola autorización con todos los permisos a la vez (openid, email,
+ * perfil, calendar.readonly, tasks.readonly) y el token se guarda con
+ * su expiración en este navegador: al recargar o reabrir, la sesión
+ * sigue; si el token caducó, se renueva en silencio sin pedir nada,
+ * salvo que Google haya revocado el permiso. El perfil se lee con el
+ * mismo token (userinfo), sin un segundo login. */
+
+var GOOGLE_SCOPES = 'openid email profile https://www.googleapis.com/auth/calendar.readonly https://www.googleapis.com/auth/tasks.readonly';
+var GOOGLE_TOKEN_STORAGE = 'misiones:gtoken';
+
+/* Guarda el token con su expiración (1 min de margen). */
+function saveGoogleToken(resp) {
+  if (!resp || !resp.access_token) return;
+  calAccessToken = resp.access_token;
+  var expiresIn = (resp.expires_in || 3600) * 1000;
   try {
-    var payload = token.split('.')[1];
-    payload = payload.replace(/-/g, '+').replace(/_/g, '/');
-    while (payload.length % 4) payload += '=';
-    return JSON.parse(atob(payload));
-  } catch (e) {
-    return null;
-  }
+    localStorage.setItem(GOOGLE_TOKEN_STORAGE, JSON.stringify({
+      access_token: resp.access_token,
+      expires_at: Date.now() + expiresIn - 60000
+    }));
+  } catch (e) { /* Token solo en memoria si no se puede guardar. */ }
 }
 
-function handleCredential(response) {
-  var data = decodeJwt(response.credential);
-  if (!data || !data.sub) {
-    showNotice('NO SE PUDO LEER TU PERFIL DE GOOGLE. INTÉNTALO DE NUEVO.');
-    return;
-  }
-  profile = {
-    sub: data.sub,
-    name: data.name || data.email || 'Usuario',
-    email: data.email || '',
-    picture: data.picture || ''
-  };
-  userId = data.sub;
+function loadGoogleToken() {
   try {
-    localStorage.setItem('misiones:profile', JSON.stringify(profile));
-  } catch (e) { /* Perfil solo en memoria si no se puede guardar. */ }
+    var raw = localStorage.getItem(GOOGLE_TOKEN_STORAGE);
+    if (!raw) return null;
+    var t = JSON.parse(raw);
+    if (!t || !t.access_token || !t.expires_at) return null;
+    return t;
+  } catch (e) { return null; }
+}
+
+/* ¿Hay token vigente? Si sí, lo deja en calAccessToken para usarlo. */
+function googleTokenValid() {
+  var t = loadGoogleToken();
+  if (!t) return false;
+  if (Date.now() >= t.expires_at) return false;
+  calAccessToken = t.access_token;
+  return true;
+}
+
+function clearGoogleToken() {
+  calAccessToken = null;
+  try { localStorage.removeItem(GOOGLE_TOKEN_STORAGE); } catch (e) { /* Ignorar. */ }
+}
+
+/* Lee el perfil con el mismo token (sin otro login). */
+function fetchGoogleProfile(done) {
+  if (!calAccessToken) { if (done) done(); return; }
+  fetch('https://www.googleapis.com/oauth2/v3/userinfo', {
+    headers: { Authorization: 'Bearer ' + calAccessToken }
+  })
+    .then(function (r) { return r.json(); })
+    .then(function (data) {
+      if (data && data.sub) {
+        profile = {
+          sub: data.sub,
+          name: data.name || data.email || 'Usuario',
+          email: data.email || '',
+          picture: data.picture || ''
+        };
+        userId = data.sub;
+        try { localStorage.setItem('misiones:profile', JSON.stringify(profile)); } catch (e) { /* Ignorar. */ }
+        loadMissions();
+        renderUserBox();
+        renderAll();
+        flash('¡HOLA, ' + profile.name.toUpperCase() + '!');
+      }
+      if (done) done();
+    })
+    .catch(function () { if (done) done(); });
+}
+
+/* Vuelve a estado sin sesión (misiones locales por usuario intactas en
+   su clave; al volver a entrar se ven otra vez). */
+function setLoggedOut(msg) {
+  profile = null;
+  userId = 'invitado';
+  try { localStorage.removeItem('misiones:profile'); } catch (e) { /* Ignorar. */ }
   loadMissions();
   renderUserBox();
   renderAll();
-  flash('¡HOLA, ' + profile.name.toUpperCase() + '!');
+  $('mission-panel').hidden = true;
+  selectedId = null;
+  if (msg) showNotice(msg);
 }
 
 function renderUserBox() {
   if (profile) {
-    $('google-btn').hidden = true;
     $('user-profile').hidden = false;
     $('user-name').textContent = profile.name;
     if (profile.picture) {
@@ -898,9 +1010,11 @@ function renderUserBox() {
       $('user-photo').hidden = true;
     }
   } else {
-    $('google-btn').hidden = false;
     $('user-profile').hidden = true;
   }
+  /* El botón de login se ve cuando NO hay token vigente: sin sesión, o
+     con la sesión caducada (para volver a autorizar sin pelear). */
+  $('google-btn').hidden = googleTokenValid();
 }
 
 /* ---------------- Login Google (GIS): carga robusta ----------------
@@ -921,11 +1035,22 @@ var gisState = 'idle'; /* idle | loading | ready | failed */
 var gisAttempts = 0;
 
 function gisReady() {
-  return (typeof google !== 'undefined' && google.accounts && google.accounts.id);
+  return (typeof google !== 'undefined' && google.accounts && google.accounts.oauth2);
 }
 
 function hideNotice() {
   $('notice').hidden = true;
+}
+
+/* Visibilidad del botón de reintento: UNA sola fuente de verdad. El
+   botón solo se ve cuando el inicio de sesión realmente falló
+   (gisState === 'failed'). En cuanto GIS carga o el usuario ya inició
+   sesión, se oculta. Antes cada función lo tocaba por su lado y el
+   botón quedaba visible sin error; además la regla .btn con
+   display:inline-block anulaba el atributo hidden (eso se arregló en
+   styles.css con [hidden] { display: none !important; }). */
+function renderGisRetry() {
+  $('btn-gis-retry').hidden = (gisState !== 'failed');
 }
 
 /* Mensaje honesto: sin internet de verdad vs. script de Google bloqueado. */
@@ -935,7 +1060,7 @@ function showGisFailed() {
   } else {
     showNotice('GOOGLE NO PUDO CARGAR EL INICIO DE SESIÓN EN ESTE NAVEGADOR. SUELE SER UN BLOQUEADOR DE CONTENIDO DE SAFARI (AJUSTES → SAFARI → EXTENSIONES) O UN DNS CON BLOQUEO DE ANUNCIOS QUE BLOQUEA ACCOUNTS.GOOGLE.COM. DESACTÍVALO PARA ESTE SITIO O TOCA REINTENTAR. EL RESTO DE LA APP SIGUE FUNCIONANDO.');
   }
-  $('btn-gis-retry').hidden = false;
+  renderGisRetry();
 }
 
 /* Inyecta el script de GIS y avisa si quedó disponible. */
@@ -964,25 +1089,18 @@ function loadGisScript(onDone) {
 function finishGisInit() {
   gisState = 'ready';
   hideNotice();
-  $('btn-gis-retry').hidden = true;
+  renderGisRetry();
   try {
-    google.accounts.id.initialize({
-      client_id: GOOGLE_CLIENT_ID,
-      callback: handleCredential
-    });
-    google.accounts.id.renderButton($('google-btn'), {
-      theme: 'filled_black',
-      size: 'large',
-      text: 'signin_with',
-      shape: 'rectangular'
-    });
+    initGoogleAuth();
   } catch (e) {
     gisState = 'failed';
     showNotice('GOOGLE RECHAZÓ EL INICIO DE SESIÓN EN ESTE NAVEGADOR (RASTREO ENTRE SITIOS BLOQUEADO). REVISA AJUSTES → SAFARI → "PREVENIR EL RASTREO ENTRE SITIOS" O EL BLOQUEADOR DE CONTENIDO. EL RESTO DE LA APP SIGUE FUNCIONANDO.');
-    $('btn-gis-retry').hidden = false;
+    renderGisRetry();
     return;
   }
-  initCalendarClient();
+  /* Si había sesión guardada con el token caducado, renovarla en
+     silencio ahora que el cliente existe. */
+  maybeRenewGoogleToken();
 }
 
 function initGoogleSignIn() {
@@ -1016,60 +1134,96 @@ function retryGoogleSignIn() {
   gisAttempts = 0;
   gisState = 'idle';
   hideNotice();
-  $('btn-gis-retry').hidden = true;
+  renderGisRetry();
   initGoogleSignIn();
 }
 
 function logout() {
-  if (typeof google !== 'undefined' && google.accounts && google.accounts.id) {
-    try { google.accounts.id.disableAutoSelect(); } catch (e) { /* No crítico. */ }
+  var token = calAccessToken;
+  clearGoogleToken();
+  if (token) {
+    /* Revocar el permiso en Google para que no quede autorizado. */
+    fetch('https://oauth2.googleapis.com/revoke?token=' + encodeURIComponent(token), { method: 'POST' }).catch(function () { /* No crítico. */ });
   }
-  profile = null;
-  calAccessToken = null;
-  userId = 'invitado';
-  try { localStorage.removeItem('misiones:profile'); } catch (e) { /* Ignorar. */ }
-  loadMissions();
-  renderUserBox();
-  renderAll();
-  $('mission-panel').hidden = true;
-  selectedId = null;
+  setLoggedOut(null);
 }
 
 function restoreSession() {
   try {
     var raw = localStorage.getItem('misiones:profile');
-    if (!raw) return;
-    var p = JSON.parse(raw);
-    if (p && p.sub) {
-      profile = p;
-      userId = p.sub;
+    if (raw) {
+      var p = JSON.parse(raw);
+      if (p && p.sub) {
+        profile = p;
+        userId = p.sub;
+      }
     }
   } catch (e) { /* Sin sesión guardada. */ }
+  /* El token guardado se usa tal cual si sigue vigente; si caducó, se
+     renueva en silencio cuando el cliente de Google esté listo. */
+  googleTokenValid();
 }
 
 /* ---------------- Calendario y Google Tasks (solo lectura) ---------------- */
-/* Un solo cliente de token OAuth con los dos scopes de lectura:
-   calendario y Tasks. Mismo client ID, sin llaves nuevas. */
-function initCalendarClient() {
+/* Un solo cliente de token OAuth con TODOS los permisos a la vez:
+   identidad (openid, email, profile) + lectura de calendario y Tasks.
+   Mismo client ID, sin llaves nuevas. Una sola autorización: el usuario
+   ve todos los permisos juntos en un solo consentimiento de Google. */
+function initGoogleAuth() {
   if (!GOOGLE_CLIENT_ID) return;
   if (typeof google === 'undefined' || !google.accounts || !google.accounts.oauth2) return;
-  calTokenClient = google.accounts.oauth2.initTokenClient({
+  if (googleAuthClient) return;
+  googleAuthClient = google.accounts.oauth2.initTokenClient({
     client_id: GOOGLE_CLIENT_ID,
-    scope: 'https://www.googleapis.com/auth/calendar.readonly https://www.googleapis.com/auth/tasks.readonly',
+    scope: GOOGLE_SCOPES,
     callback: function (resp) {
       if (resp.error) {
-        showNotice('NO SE PUDO AUTORIZAR LA LECTURA DE CALENDARIO Y TASKS.');
+        /* Autorización fallida o cancelada (también la renovación
+           silenciosa cuando Google ya no la concede): no hay token.
+           El perfil local se conserva; el botón de login vuelve a
+           aparecer (renderUserBox) para volver a autorizar. */
+        pendingGoogleAction = null;
+        clearGoogleToken();
+        renderUserBox();
+        showNotice('NO SE PUDO AUTORIZAR GOOGLE (CALENDARIO Y TASKS). TOCA "INICIAR SESIÓN CON GOOGLE" PARA VOLVER A AUTORIZAR.');
         return;
       }
-      calAccessToken = resp.access_token;
-      if (importFromTasks._pending) {
-        importFromTasks._pending = false;
-        fetchTaskLists();
+      saveGoogleToken(resp);
+      var action = pendingGoogleAction;
+      pendingGoogleAction = null;
+      if (!profile) {
+        fetchGoogleProfile(function () { runPendingGoogleAction(action); });
       } else {
-        fetchCalendarEvents();
+        runPendingGoogleAction(action);
       }
     }
   });
+}
+
+function runPendingGoogleAction(action) {
+  if (action === 'calendar') fetchCalendarEvents();
+  else if (action === 'tasks') fetchTaskLists();
+}
+
+/* Pide el token: con prompt 'consent' para el primer login (el usuario
+   ve todos los permisos juntos); con prompt '' para renovaciones en
+   silencio (sin molestar). */
+function requestGoogleAccess(opts, pendingAction) {
+  if (!googleAuthClient) {
+    showNotice('EL CLIENTE DE GOOGLE NO ESTÁ LISTO (REVISA LA CONEXIÓN).');
+    return;
+  }
+  pendingGoogleAction = pendingAction || null;
+  googleAuthClient.requestAccessToken(opts || {});
+}
+
+/* Si hay sesión guardada pero el token caducó, renovarlo en silencio. */
+function maybeRenewGoogleToken() {
+  if (!profile) return;
+  if (googleTokenValid()) return; /* Token vigente: nada que hacer. */
+  if (!googleAuthClient) return;
+  pendingGoogleAction = '__silent';
+  googleAuthClient.requestAccessToken({ prompt: '' });
 }
 
 function importFromCalendar() {
@@ -1077,11 +1231,15 @@ function importFromCalendar() {
     showNotice('INICIA SESIÓN CON GOOGLE PRIMERO PARA LEER TU CALENDARIO.');
     return;
   }
-  if (!calTokenClient) {
-    showNotice('EL CLIENTE DE CALENDARIO DE GOOGLE NO ESTÁ LISTO (REVISA LA CONEXIÓN).');
+  /* Con la sesión persistente, esto ya no pide nada: el token guardado
+     sigue vigente y se importa directo. */
+  if (googleTokenValid()) { fetchCalendarEvents(); return; }
+  if (!googleAuthClient) {
+    showNotice('EL CLIENTE DE GOOGLE NO ESTÁ LISTO (REVISA LA CONEXIÓN).');
     return;
   }
-  calTokenClient.requestAccessToken({ prompt: '' });
+  /* Token caducado: renovar en silencio y luego importar. */
+  requestGoogleAccess({ prompt: '' }, 'calendar');
 }
 
 function fetchCalendarEvents() {
@@ -1092,12 +1250,16 @@ function fetchCalendarEvents() {
     '&timeMax=' + encodeURIComponent(max.toISOString()) +
     '&maxResults=25&singleEvents=true&orderBy=startTime';
   fetch(url, { headers: { Authorization: 'Bearer ' + calAccessToken } })
-    .then(function (r) { return r.json(); })
+    .then(function (r) {
+      if (r.status === 401) { googleTokenRevoked(); throw new Error('token revoked'); }
+      return r.json();
+    })
     .then(function (data) {
       var events = data.items || [];
       renderCalendarSuggestions(events);
     })
-    .catch(function () {
+    .catch(function (e) {
+      if (e && e.message === 'token revoked') return;
       showNotice('NO SE PUDIERON LEER LOS EVENTOS DEL CALENDARIO (SIN CONEXIÓN O PERMISO DENEGADO).');
     });
 }
@@ -1160,16 +1322,25 @@ function importFromTasks() {
     showNotice('INICIA SESIÓN CON GOOGLE PRIMERO PARA LEER TUS TASKS.');
     return;
   }
-  if (!calTokenClient) {
+  if (googleTokenValid()) { fetchTaskLists(); return; }
+  if (!googleAuthClient) {
     showNotice('EL CLIENTE DE GOOGLE NO ESTÁ LISTO (REVISA LA CONEXIÓN).');
     return;
   }
-  importFromTasks._pending = true;
-  calTokenClient.requestAccessToken({ prompt: '' });
+  requestGoogleAccess({ prompt: '' }, 'tasks');
 }
 
 function tasksApiDisabledNotice() {
   showNotice('GOOGLE TASKS API NO ESTÁ HABILITADA O EL PERMISO FUE DENEGADO. PÍDELE AL DUEÑO DEL PROYECTO DE GOOGLE CLOUD: APIS Y SERVICIOS → BIBLIOTECA → BUSCAR "GOOGLE TASKS API" → HABILITAR. DESPUÉS VUELVE A INICIAR SESIÓN. EL CALENDARIO Y EL RESTO SIGUEN FUNCIONANDO.');
+}
+
+/* El token guardado fue revocado en Google (o caducó del lado del
+   servidor): borrarlo y avisar para volver a autorizar. El perfil
+   local se conserva, así que el botón de login vuelve a aparecer. */
+function googleTokenRevoked() {
+  clearGoogleToken();
+  renderUserBox();
+  showNotice('TU AUTORIZACIÓN DE GOOGLE CADUCÓ O FUE REVOCADA: TOCA "INICIAR SESIÓN CON GOOGLE" PARA VOLVER A AUTORIZAR. TUS MISIONES GUARDADAS SIGUEN EN ESTE DISPOSITIVO.');
 }
 
 function fetchTaskLists() {
@@ -1177,6 +1348,7 @@ function fetchTaskLists() {
     headers: { Authorization: 'Bearer ' + calAccessToken }
   })
     .then(function (r) {
+      if (r.status === 401) { googleTokenRevoked(); throw new Error('token revoked'); }
       if (r.status === 403) { tasksApiDisabledNotice(); throw new Error('tasks api disabled'); }
       return r.json();
     })
@@ -1209,7 +1381,7 @@ function fetchTaskLists() {
       });
     })
     .catch(function (e) {
-      if (e && e.message === 'tasks api disabled') return;
+      if (e && (e.message === 'tasks api disabled' || e.message === 'token revoked')) return;
       showNotice('NO SE PUDIERON LEER TUS LISTAS DE GOOGLE TASKS (SIN CONEXIÓN O PERMISO DENEGADO).');
     });
 }
@@ -1359,16 +1531,31 @@ function init() {
   renderAll();
   initMap();
   initGoogleSignIn();
-  initCalendarClient();
+  initGoogleAuth();
   /* GIS carga con async/defer y puede llegar después de DOMContentLoaded:
-     reintentar al terminar la carga de la ventana si el botón no se dibujó. */
+     reintentar al terminar la carga de la ventana si aún no está listo. */
   window.addEventListener('load', function () {
-    if (!profile && $('google-btn').children.length === 0) initGoogleSignIn();
-    if (!calTokenClient) initCalendarClient();
+    if (gisState !== 'ready') initGoogleSignIn();
+    if (!googleAuthClient) initGoogleAuth();
   });
 
   /* Reintento manual del login de Google (si GIS no cargó). */
   $('btn-gis-retry').addEventListener('click', retryGoogleSignIn);
+
+  /* Si el script de Google (etiqueta estática) termina de cargar tarde,
+     reintentar el login aunque ya se hubiera declarado fallido. */
+  var gisTag = document.getElementById('gis-script');
+  if (gisTag) {
+    gisTag.addEventListener('load', function () {
+      if (gisState !== 'ready') initGoogleSignIn();
+    });
+  }
+
+  /* Inicio de sesión con Google: UNA sola autorización con todos los
+     permisos a la vez (el consentimiento muestra todo junto). */
+  $('btn-google-login').addEventListener('click', function () {
+    requestGoogleAccess({ prompt: 'consent' }, null);
+  });
 
   /* Llave de Mapbox y ajustes */
   $('btn-settings').addEventListener('click', openSettings);
@@ -1440,8 +1627,21 @@ function init() {
 
   /* Service worker (PWA): solo si hay soporte y no es file:// */
   if ('serviceWorker' in navigator && window.location.protocol.indexOf('http') === 0) {
-    navigator.serviceWorker.register('sw.js').catch(function () {
+    navigator.serviceWorker.register('sw.js').then(function (reg) {
+      /* Pedir la versión nueva en cuanto exista: en iPhone el SW viejo
+         puede seguir controlando la app instalada aunque ya haya una
+         versión nueva publicada. */
+      if (reg && reg.update) reg.update();
+    }).catch(function () {
       /* Sin service worker: la app sigue funcionando online. */
+    });
+    /* Cuando el SW nuevo toma el control, recargar para usar el código
+       nuevo en vez de seguir con el viejo cacheado. */
+    var swReloaded = false;
+    navigator.serviceWorker.addEventListener('controllerchange', function () {
+      if (swReloaded) return;
+      swReloaded = true;
+      window.location.reload();
     });
   }
 }
