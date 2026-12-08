@@ -1,11 +1,11 @@
-/* Service worker de Misiones de Alex.
+/* Service worker de Misiones.
  * Cache-first del app shell. Los datos viven en localStorage del
  * dispositivo, así que sin conexión la app abre lo último guardado
  * (el mapa de Mapbox no carga sin red: eso se avisa en la página). */
 
 'use strict';
 
-var CACHE_NAME = 'misiones-alex-v2';
+var CACHE_NAME = 'misiones-v3';
 var APP_SHELL = [
   './',
   './index.html',

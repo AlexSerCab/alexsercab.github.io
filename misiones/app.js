@@ -1,4 +1,4 @@
-/* MISIONES DE ALEX — app web estática (PWA).
+/* MISIONES — app web estática (PWA).
  * Datos en localStorage, con namespace por usuario.
  * El client ID de Google de abajo es PÚBLICO por diseño.
  * La llave de Mapbox NO va en este archivo: cada usuario pone su propia
@@ -217,13 +217,13 @@ function renderHUD() {
 /* ---------------- Semillas: NO HAY ----------------
  * Decisión de privacidad (8 dic 2026): esta app es pública y su código
  * lo puede leer cualquiera, así que NO lleva misiones semilla de nadie
- * incrustadas. Antes las misiones reales de Alex estaban escritas en
+ * incrustadas. Antes las misiones reales de una persona estaban escritas en
  * este archivo y cualquiera podía leer sus pendientes en el código.
  * Ahora la app arranca vacía para todo el mundo (con o sin sesión).
  * Cada usuario crea sus misiones o las importa de su calendario y de
  * Google Tasks después de iniciar sesión. Los datos viven en
  * localStorage con clave por usuario ('misiones:' + sub de Google),
- * así que la sesión de otra persona nunca ve los pendientes de Alex. */
+ * así que la sesión de otra persona nunca ve los pendientes de nadie. */
 
 /* ---------------- Mapbox: geocodificación ----------------
  * Todo lugar se restringe a Tampico / Ciudad Madero / Altamira:
