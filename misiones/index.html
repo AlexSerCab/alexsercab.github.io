@@ -54,6 +54,11 @@
   <!-- Mapa -->
   <section id="map-wrap">
     <div id="map"></div>
+    <div id="map-style" class="map-style" role="group" aria-label="Estilo del mapa">
+      <button type="button" class="map-style-btn active" data-style="dark">OSCURO</button>
+      <button type="button" class="map-style-btn" data-style="streets">CALLES</button>
+      <button type="button" class="map-style-btn" data-style="satellite">SATÉLITE</button>
+    </div>
     <div id="map-nokey" class="map-nokey" hidden>
       <p>PARA VER EL MAPA NECESITAS TU LLAVE GRATUITA DE MAPBOX.</p>
       <p class="hint">Cada usuario usa su propia llave. Se guarda solo en tu navegador.</p>
@@ -152,6 +157,7 @@
     <button id="btn-close-panel" type="button" class="panel-close" aria-label="Cerrar panel">✕</button>
     <h2 id="panel-title"></h2>
     <div id="panel-meta" class="panel-meta"></div>
+    <p id="panel-desc" class="panel-desc" hidden></p>
     <p id="panel-place" class="panel-place"></p>
     <!-- Los botones van ARRIBA del panel, justo debajo del lugar, para
          que al abrir una misión se vean todos sin tener que bajar. -->
@@ -206,6 +212,9 @@
       <label>FECHA LÍMITE (OPCIONAL)
         <input id="form-due" type="date">
       </label>
+      <label>DESCRIPCIÓN (OPCIONAL)
+        <textarea id="form-desc" rows="2" maxlength="280" placeholder="Detalles de la misión…"></textarea>
+      </label>
       <label>BUSCAR LUGAR
         <input id="form-place" type="text" autocomplete="off" maxlength="200" placeholder="Escribe un lugar: tienda, oficina, plaza…">
       </label>
@@ -218,7 +227,7 @@
     </form>
   </section>
 
-  <footer class="footer">TUS DATOS VIVEN SOLO EN ESTE DISPOSITIVO. NADA SE SUBE A UN SERVIDOR. · VERSIÓN 7</footer>
+  <footer class="footer">TUS DATOS VIVEN SOLO EN ESTE DISPOSITIVO. NADA SE SUBE A UN SERVIDOR. · VERSIÓN 8</footer>
 </div>
 
 <script src="app.js"></script>

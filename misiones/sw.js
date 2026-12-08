@@ -5,7 +5,7 @@
 
 'use strict';
 
-var CACHE_NAME = 'misiones-v7'; /* v7 (8 dic 2026): búsquedas de lugares en radio de 30 km desde la ubicación del usuario (respaldo Tampico/Madero), en vez del bbox fijo. */
+var CACHE_NAME = 'misiones-v8'; /* v8 (8 dic 2026): selector de estilo de mapa (oscuro/calles/satélite) y ficha de misión al tocar un pin. */
 var APP_SHELL = [
   './',
   './index.html',

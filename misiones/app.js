@@ -32,6 +32,19 @@ var MAP_CENTER = [-97.85, 22.22]; /* Tampico / Madero: centro de respaldo cuando
 var SEARCH_RADIUS_KM = 30;
 var SUPER_TITLE = 'Hacer el súper';
 
+/* Estilos de mapa (8 dic 2026, pedido de Alex): el usuario elige cómo se
+   ve el mapa (oscuro, calles claras o satélite). Se guarda en su navegador
+   y se recuerda al reabrir. */
+var MAP_STYLES = [
+  { id: 'dark', label: 'OSCURO', url: 'mapbox://styles/mapbox/dark-v11' },
+  { id: 'streets', label: 'CALLES', url: 'mapbox://styles/mapbox/streets-v12' },
+  { id: 'satellite', label: 'SATÉLITE', url: 'mapbox://styles/mapbox/satellite-streets-v12' }
+];
+var MAP_STYLE_STORAGE = 'misiones:mapStyle';
+var currentRouteGeometry = null; /* Geometría de la ruta dibujada: al cambiar de estilo Mapbox borra las capas propias y hay que re-dibujarla. */
+var currentPopup = null; /* Ficha de misión abierta sobre el mapa (solo una a la vez). */
+var geocodingNow = {}; /* id de misión -> true mientras su geocodificación está en curso (evita duplicados). */
+
 /* ---------------- Estado ---------------- */
 var userId = 'invitado';
 var profile = null; /* { name, email, picture, sub } */
@@ -357,9 +370,15 @@ function retrievePlace(mapboxId, callback) {
   }).catch(function () { callback(null); });
 }
 
-/* Geocodifica el lugar de una misión y guarda sus coordenadas reales. */
+/* Geocodifica el lugar de una misión y guarda sus coordenadas reales.
+   Con guardia anti-duplicados: sin ella, cada renderAll volvería a pedir
+   la misma geocodificación para una misión sin coordenadas. */
 function geocodeAndAttach(mission) {
+  if (!mission || !mission.place) return;
+  if (geocodingNow[mission.id]) return;
+  geocodingNow[mission.id] = true;
   geocode(mission.place, function (results) {
+    delete geocodingNow[mission.id];
     if (!results.length) return; /* Sin resultado real: no inventar coordenadas. */
     mission.lat = results[0].lat;
     mission.lng = results[0].lng;
@@ -489,6 +508,8 @@ function selectMission(id, centerMap, scrollToPanel) {
   var meta = TYPE_LABELS[m.type] + ' · ' + (m.xp || XP_PER_MISSION) + ' XP' +
     (m.due ? ' · LÍMITE ' + m.due : '') + (m.completed ? ' · COMPLETADA' : '');
   $('panel-meta').textContent = meta;
+  var pd = $('panel-desc');
+  if (m.desc) { pd.textContent = m.desc; pd.hidden = false; } else { pd.hidden = true; }
   $('panel-place').textContent = m.place ? ('📍 ' + m.place) : 'Sin lugar asignado.';
   $('btn-complete').disabled = !!m.completed;
   $('btn-complete').textContent = m.completed ? 'MISIÓN COMPLETADA' : 'COMPLETAR MISIÓN · +' + (m.xp || XP_PER_MISSION) + ' XP';
@@ -655,6 +676,38 @@ function deleteMission(m) {
   renderAll();
 }
 
+/* ---------------- Estilo del mapa ----------------
+ * Selector oscuro / calles / satélite (8 dic 2026, pedido de Alex).
+ * El estilo elegido se guarda en el navegador y se recuerda al reabrir;
+ * si aún no hay mapa (sin llave), se aplica al crearlo. */
+function getMapStyle() {
+  var id = '';
+  try { id = localStorage.getItem(MAP_STYLE_STORAGE) || ''; } catch (e) { id = ''; }
+  for (var i = 0; i < MAP_STYLES.length; i++) {
+    if (MAP_STYLES[i].id === id) return MAP_STYLES[i];
+  }
+  return MAP_STYLES[0]; /* Oscuro por defecto. */
+}
+
+function renderMapStyleButtons() {
+  var current = getMapStyle().id;
+  var btns = document.querySelectorAll('#map-style .map-style-btn');
+  for (var i = 0; i < btns.length; i++) {
+    btns[i].classList.toggle('active', btns[i].getAttribute('data-style') === current);
+  }
+}
+
+function setMapStyle(id) {
+  var style = null;
+  for (var i = 0; i < MAP_STYLES.length; i++) {
+    if (MAP_STYLES[i].id === id) style = MAP_STYLES[i];
+  }
+  if (!style) return;
+  try { localStorage.setItem(MAP_STYLE_STORAGE, style.id); } catch (e) { /* Ignorar. */ }
+  renderMapStyleButtons();
+  if (map) map.setStyle(style.url); /* El 'style.load' repone pins y ruta. */
+}
+
 /* ---------------- Mapa Mapbox ---------------- */
 function initMap() {
   if (!getMapboxKey()) {
@@ -670,7 +723,7 @@ function initMap() {
   mapboxgl.accessToken = getMapboxKey();
   map = new mapboxgl.Map({
     container: 'map',
-    style: 'mapbox://styles/mapbox/dark-v11',
+    style: getMapStyle().url,
     center: MAP_CENTER,
     zoom: 12
   });
@@ -701,8 +754,22 @@ function initMap() {
   });
   map.on('load', function () {
     renderMarkers();
+    /* Misiones con lugar pero sin coordenadas (p. ej. la geocodificación
+       falló cuando se guardaron): intentar ubicarlas ahora que hay mapa
+       y llave, para que también tengan su pin. */
+    missions.forEach(function (m) {
+      if (m.place && m.lat == null && m.lng == null) geocodeAndAttach(m);
+    });
     /* Intentar ubicación en vivo al cargar (pide permiso al usuario). */
     try { geo.trigger(); } catch (e) { /* Sin permiso: se sigue sin ubicación. */ }
+  });
+  map.on('style.load', function () {
+    /* Cambiar de estilo borra las capas y fuentes propias (la ruta
+       dibujada) y puede dejar los marcadores desincronizados: reponer
+       todo. Los controles (navegación, GPS) y los popups sobreviven
+       porque son DOM, no capas del estilo. */
+    renderMarkers();
+    if (currentRouteGeometry) drawRoute(currentRouteGeometry);
   });
   map.on('error', function () {
     showNotice('EL MAPA DE MAPBOX DIO UN ERROR. SI TU LLAVE ES NUEVA O LA CAMBIASTE, REVÍSALA EN AJUSTES.');
@@ -721,7 +788,7 @@ function renderMarkers() {
     el.className = 'map-pin' + (m.completed ? ' done' : '');
     el.style.background = TYPE_COLORS[m.type] || '#ffffff';
     el.title = m.title;
-    el.addEventListener('click', function () { selectMission(m.id, false, true); });
+    el.addEventListener('click', function () { openMissionPopup(m); });
     var marker = new mapboxgl.Marker({ element: el })
       .setLngLat([m.lng, m.lat])
       .addTo(map);
@@ -729,8 +796,89 @@ function renderMarkers() {
   });
 }
 
+/* Ficha de misión estilo GTA al tocar un pin (8 dic 2026, pedido de Alex):
+   título, descripción, XP, tipo y botones (Completar, Cómo llegar, Editar),
+   como los marcadores de misión del videojuego. La ficha es un Popup de
+   Mapbox con contenido propio; solo hay una abierta a la vez. */
+function closeMissionPopup() {
+  if (currentPopup) { currentPopup.remove(); currentPopup = null; }
+}
+
+function openMissionPopup(m) {
+  if (!map || m.lat == null || m.lng == null) return;
+  closeMissionPopup();
+  var box = document.createElement('div');
+  box.className = 'mission-popup';
+  var head = document.createElement('div');
+  head.className = 'mission-popup-head';
+  var chip = document.createElement('span');
+  chip.className = 'mission-popup-type';
+  chip.style.background = TYPE_COLORS[m.type] || '#ffffff';
+  chip.textContent = TYPE_LABELS[m.type] || (m.type || '').toUpperCase();
+  var xp = document.createElement('span');
+  xp.className = 'mission-popup-xp';
+  xp.textContent = (m.xp || XP_PER_MISSION) + ' XP';
+  head.appendChild(chip);
+  head.appendChild(xp);
+  var title = document.createElement('h3');
+  title.textContent = m.title;
+  var desc = document.createElement('p');
+  desc.className = 'mission-popup-desc';
+  desc.textContent = m.desc || (m.place ? '📍 ' + m.place : 'Sin descripción.');
+  var meta = document.createElement('p');
+  meta.className = 'mission-popup-meta';
+  var metaParts = [];
+  if (m.place) metaParts.push('📍 ' + m.place);
+  if (m.due) metaParts.push('LÍMITE ' + m.due);
+  if (m.sourceCalendar) metaParts.push('📅 ' + m.sourceCalendar);
+  if (m.completed) metaParts.push('COMPLETADA');
+  meta.textContent = metaParts.join(' · ') || 'Sin lugar asignado.';
+  var actions = document.createElement('div');
+  actions.className = 'mission-popup-actions';
+  var btnComplete = document.createElement('button');
+  btnComplete.type = 'button';
+  btnComplete.className = 'btn btn-primary';
+  btnComplete.textContent = m.completed ? 'MISIÓN COMPLETADA' : 'COMPLETAR · +' + (m.xp || XP_PER_MISSION) + ' XP';
+  btnComplete.disabled = !!m.completed;
+  btnComplete.addEventListener('click', function () {
+    closeMissionPopup();
+    completeMission(m);
+  });
+  var btnRoute = document.createElement('button');
+  btnRoute.type = 'button';
+  btnRoute.className = 'btn';
+  btnRoute.textContent = 'CÓMO LLEGAR';
+  btnRoute.addEventListener('click', function () {
+    closeMissionPopup();
+    selectMission(m.id, true, true);
+    requestRoute(m);
+  });
+  var btnEdit = document.createElement('button');
+  btnEdit.type = 'button';
+  btnEdit.className = 'btn';
+  btnEdit.textContent = 'EDITAR';
+  btnEdit.addEventListener('click', function () {
+    closeMissionPopup();
+    openForm(m);
+  });
+  actions.appendChild(btnComplete);
+  actions.appendChild(btnRoute);
+  actions.appendChild(btnEdit);
+  box.appendChild(head);
+  box.appendChild(title);
+  box.appendChild(desc);
+  box.appendChild(meta);
+  box.appendChild(actions);
+  currentPopup = new mapboxgl.Popup({ offset: 15, maxWidth: '300px', closeButton: true })
+    .setLngLat([m.lng, m.lat])
+    .setDOMContent(box)
+    .addTo(map);
+  currentPopup.on('close', function () { currentPopup = null; });
+}
+
 function drawRoute(geometry) {
   if (!map) return;
+  currentRouteGeometry = geometry; /* Guardarla: al cambiar de estilo hay que re-dibujarla. */
   if (map.getSource('route')) {
     map.getSource('route').setData({ type: 'Feature', geometry: geometry, properties: {} });
     return;
@@ -830,6 +978,7 @@ function openForm(m) {
     $('form-type').value = m.type;
     $('form-xp').value = String(m.xp || XP_PER_MISSION);
     $('form-due').value = m.due || '';
+    $('form-desc').value = m.desc || '';
     $('form-place').value = m.place || '';
     if (m.lat != null && m.lng != null) {
       placePick = { name: m.place || '', lat: m.lat, lng: m.lng };
@@ -841,6 +990,7 @@ function openForm(m) {
     $('form-type').value = 'trabajo';
     $('form-xp').value = String(XP_PER_MISSION);
     $('form-due').value = '';
+    $('form-desc').value = '';
     $('form-place').value = '';
   }
   $('mission-form-wrap').hidden = false;
@@ -860,17 +1010,18 @@ function saveForm(e) {
   var xp = parseInt($('form-xp').value, 10);
   if (!xp || xp < 10) xp = XP_PER_MISSION;
   var due = $('form-due').value || '';
+  var desc = $('form-desc').value.trim();
   var placeName = $('form-place').value.trim();
   var m = id ? getMission(id) : null;
 
   var finish = function (lat, lng) {
     if (m) {
-      m.title = title; m.type = type; m.xp = xp; m.due = due;
+      m.title = title; m.type = type; m.xp = xp; m.due = due; m.desc = desc;
       m.place = placeName; m.lat = lat; m.lng = lng;
     } else {
       m = {
         id: uid(), title: title, type: type, xp: xp, place: placeName,
-        lat: lat, lng: lng, due: due, completed: false,
+        lat: lat, lng: lng, due: due, desc: desc, completed: false,
         items: title.toLowerCase() === SUPER_TITLE.toLowerCase() ? [] : null
       };
       missions.push(m);
@@ -1401,6 +1552,7 @@ function addMissionFromEvent(ev) {
     lat: null,
     lng: null,
     due: start ? start.slice(0, 10) : '',
+    desc: ev.description || '',
     completed: false,
     items: null,
     sourceCalendar: ev.calendarName || ''
@@ -1531,6 +1683,7 @@ function addTaskAsMission(task, listTitle) {
     lat: null,
     lng: null,
     due: task.due ? task.due.slice(0, 10) : '',
+    desc: task.notes || '',
     completed: false,
     items: null
   };
@@ -1637,6 +1790,18 @@ function init() {
 
   /* Reintento manual del login de Google (si GIS no cargó). */
   $('btn-gis-retry').addEventListener('click', retryGoogleSignIn);
+
+  /* Selector de estilo del mapa (oscuro / calles / satélite): el estilo
+     elegido se guarda y se recuerda al reabrir. */
+  (function () {
+    var btns = document.querySelectorAll('#map-style .map-style-btn');
+    for (var i = 0; i < btns.length; i++) {
+      btns[i].addEventListener('click', function () {
+        setMapStyle(this.getAttribute('data-style'));
+      });
+    }
+    renderMapStyleButtons();
+  })();
 
   /* Si el script de Google (etiqueta estática) termina de cargar tarde,
      reintentar el login aunque ya se hubiera declarado fallido. */
