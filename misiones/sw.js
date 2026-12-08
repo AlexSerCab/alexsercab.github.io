@@ -5,7 +5,7 @@
 
 'use strict';
 
-var CACHE_NAME = 'misiones-v0.0.11'; /* 0.0.11 (8 dic 2026): título del filtro activo sobre las tareas. */
+var CACHE_NAME = 'misiones-v0.0.12'; /* 0.0.12 (8 dic 2026): POIs fusionados (categoría + respaldo) y re-geocodificado secuencial de misiones sin coordenadas. */
 var APP_SHELL = [
   './',
   './index.html',

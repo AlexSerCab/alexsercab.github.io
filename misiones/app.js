@@ -125,10 +125,9 @@ function saveKeyFrom(inputEl, errorEl) {
   renderKeyState();
   flash('LLAVE DE MAPBOX GUARDADA');
   initMap();
-  /* Geocodificar las misiones pendientes ahora que hay llave. */
-  for (var i = 0; i < missions.length; i++) {
-    if (missions[i].needsGeocode && missions[i].place) geocodeAndAttach(missions[i]);
-  }
+  /* Geocodificar las misiones pendientes ahora que hay llave (el bucle
+     viejo miraba needsGeocode, que nunca se marcaba: no hacía nada). */
+  regeocodeMissingCoords();
   renderAll();
 }
 
@@ -514,7 +513,6 @@ function fetchPoiCategory(cat) {
     '&bbox=' + searchBboxStr() + '&language=es&limit=25' +
     '&access_token=' + token;
   fetch(url).then(function (r) { return r.json(); }).then(function (data) {
-    poiLoading[cat.id] = false;
     var feats = (data.features || []).filter(function (f) {
       return f.geometry && f.geometry.coordinates &&
         inSearchZone(f.geometry.coordinates[0], f.geometry.coordinates[1]);
@@ -528,28 +526,61 @@ function fetchPoiCategory(cat) {
         lng: f.geometry.coordinates[0]
       };
     }).filter(function (p) { return p.name; });
-    if (!feats.length) { fetchPoiCategoryFallback(cat); return; }
-    poiCache[cat.id] = feats;
-    renderPoiCategory(cat, feats);
-  }).catch(function () { poiLoading[cat.id] = false; fetchPoiCategoryFallback(cat); });
+    /* La categoría y el respaldo se suman SIEMPRE: antes el respaldo
+       solo corría si la categoría venía vacía, así los lugares que
+       solo aparecían por texto desaparecían cuando la categoría
+       traía sus 25. */
+    fetchPoiCategoryFallback(cat, feats);
+  }).catch(function () { fetchPoiCategoryFallback(cat, []); });
 }
 
-/* Respaldo si el endpoint de categoría falla o no devuelve nada:
-   búsqueda de texto con la palabra en español + retrieve de
-   coordenadas (máx. 5 por categoría). */
-function fetchPoiCategoryFallback(cat) {
+/* Respaldo de texto con la palabra en español + retrieve de coordenadas
+   (máx. 10 por categoría): ya no es "o categoría o texto", se fusiona
+   con lo de categoría para no perder los lugares que solo salen por
+   texto. */
+function fetchPoiCategoryFallback(cat, base) {
   searchPlaces(cat.query, function (places) {
-    if (!places.length) return;
+    if (!places.length) { finishPoiMerge(cat, base, []); return; }
     var pending = 0, out = [];
     places.slice(0, 10).forEach(function (pl) {
       pending++;
       retrievePlace(pl.mapbox_id, function (r) {
         pending--;
         if (r) out.push({ id: pl.mapbox_id, name: r.name || pl.name, address: r.address || pl.address, lat: r.lat, lng: r.lng });
-        if (pending === 0 && out.length) { poiCache[cat.id] = out; renderPoiCategory(cat, out); }
+        if (pending === 0) finishPoiMerge(cat, base, out);
       });
     });
   }, 10);
+}
+
+/* Fusiona los POIs de categoría con los del respaldo, sin duplicados:
+   misma id/mapbox_id, o mismo nombre con coordenadas redondeadas
+   (4 decimales, ~11 m). Todo filtrado a los 30 km. */
+function mergePoiResults(base, extra) {
+  var byId = {}, byNameCoord = {}, merged = [];
+  function add(p) {
+    if (!p || !p.name || p.lat == null || p.lng == null) return;
+    if (!inSearchZone(p.lng, p.lat)) return;
+    var idKey = p.id ? 'id:' + p.id : null;
+    var ncKey = 'nc:' + p.name.trim().toLowerCase() + '@' +
+      Math.round(p.lat * 10000) + ',' + Math.round(p.lng * 10000);
+    if (idKey && byId[idKey]) return;
+    if (byNameCoord[ncKey]) return;
+    if (idKey) byId[idKey] = true;
+    byNameCoord[ncKey] = true;
+    merged.push(p);
+  }
+  (base || []).forEach(add);
+  (extra || []).forEach(add);
+  return merged;
+}
+
+function finishPoiMerge(cat, base, extra) {
+  poiLoading[cat.id] = false;
+  var merged = mergePoiResults(base, extra);
+  if (!merged.length) return; /* Nada en ninguna fuente: se reintentará luego. */
+  poiCache[cat.id] = merged;
+  renderPoiCategory(cat, merged);
 }
 
 function renderPoiCategory(cat, pois) {
@@ -669,6 +700,27 @@ function geocodeAndAttach(mission) {
     saveMissions();
     renderAll();
   });
+}
+
+/* Re-geocodifica en secuencia, con pausa breve entre llamadas para no
+   saturar la API, las misiones con lugar pero sin coordenadas, para que
+   también tengan pin y tarjeta en el mapa. Solo usa las coordenadas que
+   devuelve la API; sin resultado no se inventa nada. Si ya hay un pase
+   en curso, no se arranca otro. */
+var regeocodeTimer = null;
+function regeocodeMissingCoords() {
+  if (regeocodeTimer) return;
+  var pending = missions.filter(function (m) {
+    return m.place && m.lat == null && m.lng == null;
+  });
+  var i = 0;
+  function next() {
+    if (i >= pending.length) { regeocodeTimer = null; return; }
+    var m = pending[i++];
+    if (m.place && m.lat == null && m.lng == null) geocodeAndAttach(m);
+    regeocodeTimer = setTimeout(next, 350);
+  }
+  next();
 }
 
 /* ---------------- Render: lista ---------------- */
@@ -1080,10 +1132,9 @@ function initMap() {
     map.on('moveend', function () { fetchPois(false); });
     /* Misiones con lugar pero sin coordenadas (p. ej. la geocodificación
        falló cuando se guardaron): intentar ubicarlas ahora que hay mapa
-       y llave, para que también tengan su pin. */
-    missions.forEach(function (m) {
-      if (m.place && m.lat == null && m.lng == null) geocodeAndAttach(m);
-    });
+       y llave, en secuencia para no saturar la API, para que también
+       tengan su pin y su tarjeta. */
+    regeocodeMissingCoords();
     /* Intentar ubicación en vivo al cargar (pide permiso al usuario). */
     try { geo.trigger(); } catch (e) { /* Sin permiso: se sigue sin ubicación. */ }
   });
@@ -2212,6 +2263,10 @@ function init() {
 
   restoreSession();
   loadMissions();
+  /* Misiones con lugar pero sin coordenadas (creadas antes del
+     geocodificado, o con geocodificado fallido): ubicarlas en
+     secuencia para que tengan pin y tarjeta en el mapa. */
+  regeocodeMissingCoords();
   loadPoiEnabled();
   renderPoiToggles();
   renderUserBox();
@@ -2286,8 +2341,11 @@ function init() {
   $('btn-logout').addEventListener('click', logout);
   $('btn-import-cal').addEventListener('click', importFromCalendar);
   $('btn-import-tasks').addEventListener('click', importFromTasks);
-  $('btn-close-cal').addEventListener('click', function () { $('cal-suggestions').hidden = true; });
-  $('btn-close-tasks').addEventListener('click', function () { $('tasks-suggestions').hidden = true; });
+  /* Al cerrar las sugerencias tras importar, reintentar en secuencia
+     las misiones que quedaron sin coordenadas (p. ej. por haber tocado
+     AGREGAR varias seguidas y saturar la API). */
+  $('btn-close-cal').addEventListener('click', function () { $('cal-suggestions').hidden = true; regeocodeMissingCoords(); });
+  $('btn-close-tasks').addEventListener('click', function () { $('tasks-suggestions').hidden = true; regeocodeMissingCoords(); });
   $('btn-close-panel').addEventListener('click', function () {
     $('mission-panel').hidden = true;
     selectedId = null;
