@@ -416,6 +416,9 @@ var poiEnabled = {}; /* id de categoría -> bool */
 var poiMarkers = {}; /* categoría -> [mapboxgl.Marker] */
 var poiCache = {}; /* categoría -> [poi], para no volver a pedir al reactivar */
 var poiLoading = {};
+var poiExpanded = {}; /* categoría -> true si ya se pidieron sus mosaicos */
+var poiExpanding = {}; /* categoría -> true mientras cargan los mosaicos */
+var poiMoreFound = {}; /* categoría -> true si el mosaico añadió lugares */
 var poiLastCenter = null;
 
 function findPoiCategory(id) {
@@ -468,19 +471,49 @@ function renderPoiToggles() {
 }
 
 /* Contador visible por categoría (8 dic 2026): para ver de un vistazo
-   cuántos POIs devolvió la API por categoría, sin abrir la consola. */
+   cuántos POIs devolvió la API por categoría, sin abrir la consola.
+   Con el botón CARGAR MÁS (0.0.15) junto a cada conteo: solo para las
+   categorías activadas con resultados. */
 function renderPoiHint() {
   var el = $('poi-hint');
   if (!el) return;
+  el.innerHTML = '';
   var parts = [];
   POI_CATEGORIES.forEach(function (cat) {
     if (!poiEnabled[cat.id]) return;
     var n = (poiCache[cat.id] || []).length;
     if (n) parts.push(n + ' ' + cat.label);
   });
-  el.textContent = parts.length
+  var txt = document.createElement('div');
+  txt.className = 'poi-hint-text';
+  txt.textContent = parts.length
     ? 'CERCA DE TI (30 KM): ' + parts.join(' · ') + '. TOCA UN PUNTO PARA VERLO.'
     : 'CERCA DE TI (30 KM). TOCA UN PUNTO PARA VERLO.';
+  el.appendChild(txt);
+  var row = document.createElement('div');
+  row.className = 'poi-more-row';
+  POI_CATEGORIES.forEach(function (cat) {
+    if (!poiEnabled[cat.id]) return;
+    var n = (poiCache[cat.id] || []).length;
+    if (!n) return;
+    if (poiExpanded[cat.id] && poiMoreFound[cat.id]) return; /* Ya amplió y sumó: no hay más que pedir. */
+    var b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'poi-more-btn';
+    b.setAttribute('data-poi-more', cat.id);
+    if (poiExpanding[cat.id]) {
+      b.disabled = true;
+      b.textContent = 'CARGANDO…';
+    } else if (poiExpanded[cat.id]) {
+      b.disabled = true;
+      b.textContent = 'SIN MÁS LUGARES';
+    } else {
+      b.textContent = 'CARGAR MÁS ' + cat.label;
+      b.addEventListener('click', function () { loadMorePois(cat); });
+    }
+    row.appendChild(b);
+  });
+  el.appendChild(row);
 }
 
 function togglePoiCategory(id) {
@@ -512,11 +545,13 @@ function fetchPois(force) {
   });
 }
 
-/* Mosaico de búsqueda (8 dic 2026, 0.0.14): el endpoint de categoría
+/* Mosaico de búsqueda (8 dic 2026, 0.0.15): el endpoint de categoría
    tiene un máximo documentado de limit=25 por petición, así que cada
    categoría se quedaba en 25 aunque hubiera más lugares en los 30 km.
-   El bbox se divide en 4 cuadrantes (2x2) y cada uno trae hasta 25:
-   el tope por categoría sube a 100 + respaldo. */
+   El bbox se divide en 4 cuadrantes (2x2) y cada uno trae hasta 25.
+   SOLO se piden al tocar CARGAR MÁS de esa categoría: la carga inicial
+   sigue siendo una sola llamada por categoría (lo barato en llamadas
+   de categoría; el respaldo de texto por sesión no se toca aquí). */
 function searchBboxTiles() {
   var c = searchCenter();
   var dLat = SEARCH_RADIUS_KM / 111.32;
@@ -537,45 +572,97 @@ function searchBboxTiles() {
   ];
 }
 
+/* Mapea la respuesta del endpoint de categoría a POIs de la app,
+   filtrados a los 30 km. */
+function mapCategoryFeatures(data) {
+  return (data.features || []).filter(function (f) {
+    return f.geometry && f.geometry.coordinates &&
+      inSearchZone(f.geometry.coordinates[0], f.geometry.coordinates[1]);
+  }).map(function (f) {
+    var p = f.properties || {};
+    return {
+      id: f.id || p.mapbox_id || '',
+      name: p.name || '',
+      address: p.full_address || p.address || '',
+      lat: f.geometry.coordinates[1],
+      lng: f.geometry.coordinates[0]
+    };
+  }).filter(function (p) { return p.name; });
+}
+
+/* Carga inicial de una categoría (0.0.15): UNA sola llamada de
+   categoría (limit=25) + el respaldo de texto fusionado, como en la
+   0.0.12. Los mosaicos ya no se piden aquí: solo al tocar CARGAR MÁS. */
 function fetchPoiCategory(cat) {
   if (!cat) return;
   var token = getMapboxKey();
   if (!token || poiLoading[cat.id]) return;
   poiLoading[cat.id] = true;
+  /* Nueva carga (o nueva zona): el botón CARGAR MÁS vuelve a estar
+     disponible; los mosaicos anteriores eran de otra zona. */
+  poiExpanded[cat.id] = false;
+  poiMoreFound[cat.id] = false;
+  poiExpanding[cat.id] = false;
+  var c = searchCenter();
+  var url = 'https://api.mapbox.com/search/searchbox/v1/category/' + cat.slug +
+    '?proximity=' + c[0] + ',' + c[1] +
+    '&bbox=' + searchBboxStr() + '&language=es&limit=25' +
+    '&access_token=' + token;
+  fetch(url).then(function (r) { return r.json(); }).then(function (data) {
+    /* Fusionar con el respaldo de texto, como siempre. El poiLoading
+       se libera en finishPoiMerge, al terminar también el respaldo. */
+    fetchPoiCategoryFallback(cat, mergePoiResults(mapCategoryFeatures(data), []));
+  }).catch(function () { fetchPoiCategoryFallback(cat, []); });
+}
+
+/* Un cuadrante del mosaico, con el endpoint de categoría: solo gasta
+   llamadas de categoría (25,000 gratis al mes), nunca sesiones de
+   búsqueda. Si falla, aporta [] sin tumbar los demás. */
+function fetchCategoryTile(cat, t, cb) {
+  var token = getMapboxKey();
+  if (!token) { cb([]); return; }
+  var url = 'https://api.mapbox.com/search/searchbox/v1/category/' + cat.slug +
+    '?proximity=' + t.proximity[0] + ',' + t.proximity[1] +
+    '&bbox=' + t.bbox + '&language=es&limit=25' +
+    '&access_token=' + token;
+  fetch(url).then(function (r) { return r.json(); }).then(function (data) {
+    cb(mapCategoryFeatures(data));
+  }).catch(function () { cb([]); });
+}
+
+/* CARGAR MÁS por categoría (8 dic 2026, 0.0.15, aprobado por Alex):
+   pide los 4 cuadrantes del mosaico SOLO cuando el usuario lo toca,
+   y los fusiona con el caché actual de esa categoría (sin duplicados
+   y sin correr el respaldo de texto, que es el que gasta sesiones).
+   Un segundo toque no vuelve a pedir: el botón queda deshabilitado
+   (SIN MÁS LUGARES) o desaparece si sí sumó lugares. */
+function loadMorePois(cat) {
+  if (!cat || poiExpanding[cat.id] || poiExpanded[cat.id]) return;
+  var token = getMapboxKey();
+  if (!token) return;
+  poiExpanding[cat.id] = true;
+  renderPoiHint();
   var tiles = searchBboxTiles();
   var pending = tiles.length, collected = [];
   function tileDone(feats) {
+    if (!poiExpanding[cat.id]) return; /* Una carga nueva canceló la ampliación. */
     collected = collected.concat(feats || []);
     pending--;
     if (pending === 0) {
-      /* Fusionar los 4 cuadrantes (sin duplicados) y luego el respaldo
-         de texto, como siempre. El poiLoading se libera en
-         finishPoiMerge, al terminar también el respaldo. */
-      fetchPoiCategoryFallback(cat, mergePoiResults(collected, []));
+      poiExpanding[cat.id] = false;
+      poiExpanded[cat.id] = true;
+      var before = (poiCache[cat.id] || []).length;
+      var merged = mergePoiResults(poiCache[cat.id] || [], collected);
+      poiMoreFound[cat.id] = merged.length > before;
+      if (poiMoreFound[cat.id]) {
+        poiCache[cat.id] = merged;
+        renderPoiCategory(cat, merged);
+      } else {
+        renderPoiHint();
+      }
     }
   }
-  tiles.forEach(function (t) {
-    var url = 'https://api.mapbox.com/search/searchbox/v1/category/' + cat.slug +
-      '?proximity=' + t.proximity[0] + ',' + t.proximity[1] +
-      '&bbox=' + t.bbox + '&language=es&limit=25' +
-      '&access_token=' + token;
-    fetch(url).then(function (r) { return r.json(); }).then(function (data) {
-      var feats = (data.features || []).filter(function (f) {
-        return f.geometry && f.geometry.coordinates &&
-          inSearchZone(f.geometry.coordinates[0], f.geometry.coordinates[1]);
-      }).map(function (f) {
-        var p = f.properties || {};
-        return {
-          id: f.id || p.mapbox_id || '',
-          name: p.name || '',
-          address: p.full_address || p.address || '',
-          lat: f.geometry.coordinates[1],
-          lng: f.geometry.coordinates[0]
-        };
-      }).filter(function (p) { return p.name; });
-      tileDone(feats);
-    }).catch(function () { tileDone([]); });
-  });
+  tiles.forEach(function (t) { fetchCategoryTile(cat, t, tileDone); });
 }
 
 /* Respaldo de texto con la palabra en español + retrieve de coordenadas

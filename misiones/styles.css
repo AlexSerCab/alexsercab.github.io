@@ -368,6 +368,33 @@ button { cursor: pointer; }
   display: block;
 }
 
+.poi-hint-text {
+  margin-bottom: 8px;
+}
+
+.poi-more-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.poi-more-btn {
+  background: var(--panel-2);
+  color: var(--vice-pink);
+  border: 2px solid var(--vice-pink);
+  padding: 5px 9px;
+  font-size: 10px;
+  font-weight: 900;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  cursor: pointer;
+}
+
+.poi-more-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
 .poi-marker {
   width: 26px;
   height: 26px;

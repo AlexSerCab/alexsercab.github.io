@@ -5,7 +5,7 @@
 
 'use strict';
 
-var CACHE_NAME = 'misiones-v0.0.14'; /* 0.0.14 (8 dic 2026): POIs por mosaicos 2x2, tope 100 por categoría + respaldo. */
+var CACHE_NAME = 'misiones-v0.0.15'; /* 0.0.15 (8 dic 2026): botón CARGAR MÁS por categoría de POI; los mosaicos 2x2 solo se piden al tocarlo. Reemplaza el mosaico automático de la 0.0.14. */
 var APP_SHELL = [
   './',
   './index.html',
