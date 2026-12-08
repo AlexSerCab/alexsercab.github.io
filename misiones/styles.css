@@ -353,8 +353,10 @@ button { cursor: pointer; }
   opacity: 0.45;
 }
 
-.poi-toggle-icon {
-  font-size: 14px;
+.poi-toggle-icon svg {
+  width: 14px;
+  height: 14px;
+  display: block;
 }
 
 .poi-marker {
@@ -363,12 +365,19 @@ button { cursor: pointer; }
   border-radius: 50%;
   background: rgba(11, 8, 18, 0.92);
   border: 2px solid #fff;
+  color: #fff;
   display: flex;
   align-items: center;
   justify-content: center;
   font-size: 13px;
   cursor: pointer;
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.7);
+}
+
+.poi-marker svg {
+  width: 15px;
+  height: 15px;
+  display: block;
 }
 
 /* ---------- Grupo de misiones completadas ---------- */

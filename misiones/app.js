@@ -332,14 +332,14 @@ function getSearchSession() {
 
 /* Busca negocios reales (POI) por texto. Devuelve [{name, address, mapbox_id}].
  * Descarta "category" y "brand" (no tienen dirección ni coordenadas). */
-function searchPlaces(query, callback) {
+function searchPlaces(query, callback, limit) {
   var token = getMapboxKey();
   if (!token) { callback([]); return; }
   var c = searchCenter();
   var url = 'https://api.mapbox.com/search/searchbox/v1/suggest?q=' +
     encodeURIComponent(query) +
     '&proximity=' + c[0] + ',' + c[1] +
-    '&bbox=' + searchBboxStr() + '&language=es&limit=5' +
+    '&bbox=' + searchBboxStr() + '&language=es&limit=' + (limit || 5) +
     '&session_token=' + getSearchSession() +
     '&access_token=' + token;
   fetch(url).then(function (r) { return r.json(); }).then(function (data) {
@@ -387,14 +387,20 @@ function retrievePlace(mapboxId, callback) {
  * Cada categoría se busca con el endpoint de categoría; si la API no
  * devuelve nada o el slug falla, se intenta con una búsqueda de texto
  * (suggest + retrieve) con la palabra en español de la categoría. */
+/* Iconos minimalistas estilo GTA (8 dic 2026, pedido de Alex): los emojis
+   (⛽☕🍽🌳🎬🏛🎡) se veían horribles; ahora son SVG de línea fina, mismo
+   estilo que los botones de filtro (trazo 1.8, esquinas redondas), en
+   blanco sobre el color de la categoría. Se inyectan con innerHTML. */
+var ICON_OPEN = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">';
+var ICON_CLOSE = '</svg>';
 var POI_CATEGORIES = [
-  { id: 'gasolinera', label: 'GASOLINERAS', slug: 'gas_station', query: 'gasolinera', icon: '⛽', color: '#FF9F1C' },
-  { id: 'cafe', label: 'CAFÉS', slug: 'cafe', query: 'café', icon: '☕', color: '#C68A4B' },
-  { id: 'restaurante', label: 'RESTAURANTES', slug: 'restaurant', query: 'restaurante', icon: '🍽', color: '#FF5C8A' },
-  { id: 'parque', label: 'PARQUES', slug: 'park', query: 'parque', icon: '🌳', color: '#2ECC71' },
-  { id: 'cine', label: 'CINES', slug: 'cinema', query: 'cine', icon: '🎬', color: '#4F8CFF' },
-  { id: 'monumento', label: 'MONUMENTOS', slug: 'monument', query: 'monumento', icon: '🏛', color: '#FFD60A' },
-  { id: 'recreativo', label: 'RECREATIVO', slug: 'amusement_park', query: 'parque de diversiones', icon: '🎡', color: '#8B3DFF' }
+  { id: 'gasolinera', label: 'GASOLINERAS', slug: 'gas_station', query: 'gasolinera', icon: ICON_OPEN + '<path d="M4 21V5a2 2 0 0 1 2-2h6a2 2 0 0 1 2 2v16"/><path d="M2 21h14"/><path d="M14 10h2a2 2 0 0 1 2 2v3a1.5 1.5 0 0 0 3 0V7l-2-2"/><path d="M7 7h4"/>' + ICON_CLOSE, color: '#FF9F1C' },
+  { id: 'cafe', label: 'CAFÉS', slug: 'coffee', query: 'café', icon: ICON_OPEN + '<path d="M17 8h1a4 4 0 1 1 0 8h-1"/><path d="M3 8h14v9a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4Z"/><path d="M6 2v2"/><path d="M10 2v2"/><path d="M14 2v2"/>' + ICON_CLOSE, color: '#C68A4B' },
+  { id: 'restaurante', label: 'RESTAURANTES', slug: 'restaurant', query: 'restaurante', icon: ICON_OPEN + '<path d="M3 2v7c0 1.1.9 2 2 2h4a2 2 0 0 0 2-2V2"/><path d="M7 2v20"/><path d="M21 15V2a5 5 0 0 0-5 5v6c0 1.1.9 2 2 2h3Zm0 0v7"/>' + ICON_CLOSE, color: '#FF5C8A' },
+  { id: 'parque', label: 'PARQUES', slug: 'park', query: 'parque', icon: ICON_OPEN + '<circle cx="12" cy="8" r="5"/><path d="M12 13v6"/><path d="M8 21h8"/>' + ICON_CLOSE, color: '#2ECC71' },
+  { id: 'cine', label: 'CINES', slug: 'movie_theater', query: 'cine', icon: ICON_OPEN + '<path d="M20.2 6 3 11l-.9-2.4c-.3-1.1.3-2.2 1.3-2.5l13.5-4c1.1-.3 2.2.3 2.5 1.3Z"/><path d="m6.2 5.3 3.1 3.9"/><path d="m12.4 3.4 3.1 3.9"/><path d="M3 11h18v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/>' + ICON_CLOSE, color: '#4F8CFF' },
+  { id: 'monumento', label: 'MONUMENTOS', slug: 'monument', query: 'monumento', icon: ICON_OPEN + '<path d="m12 2 8 5H4z"/><path d="M6 18v-9"/><path d="M10 18v-9"/><path d="M14 18v-9"/><path d="M18 18v-9"/><path d="M3 22h18"/>' + ICON_CLOSE, color: '#FFD60A' },
+  { id: 'recreativo', label: 'RECREATIVO', slug: 'amusement_park', query: 'parque de diversiones', icon: ICON_OPEN + '<circle cx="12" cy="9" r="7"/><circle cx="12" cy="9" r="1.2"/><path d="M12 2v14"/><path d="M5 9h14"/><path d="M7 4l10 10"/><path d="M17 4 7 14"/><path d="M9 21l3-6 3 6"/><path d="M6 21h12"/>' + ICON_CLOSE, color: '#8B3DFF' }
 ];
 var POI_STORAGE = 'misiones:poiOff'; /* ids de categorías apagadas */
 var poiEnabled = {}; /* id de categoría -> bool */
@@ -441,7 +447,7 @@ function renderPoiToggles() {
     b.setAttribute('aria-pressed', poiEnabled[cat.id] ? 'true' : 'false');
     var ic = document.createElement('span');
     ic.className = 'poi-toggle-icon';
-    ic.textContent = cat.icon;
+    ic.innerHTML = cat.icon;
     var lb = document.createElement('span');
     lb.textContent = cat.label;
     b.appendChild(ic);
@@ -449,7 +455,23 @@ function renderPoiToggles() {
     b.addEventListener('click', function () { togglePoiCategory(cat.id); });
     box.appendChild(b);
   });
-  $('poi-hint').textContent = 'CERCA DE TI (30 KM). TOCA UN PUNTO PARA VERLO.';
+  renderPoiHint();
+}
+
+/* Contador visible por categoría (8 dic 2026): para ver de un vistazo
+   cuántos POIs devolvió la API por categoría, sin abrir la consola. */
+function renderPoiHint() {
+  var el = $('poi-hint');
+  if (!el) return;
+  var parts = [];
+  POI_CATEGORIES.forEach(function (cat) {
+    if (!poiEnabled[cat.id]) return;
+    var n = (poiCache[cat.id] || []).length;
+    if (n) parts.push(n + ' ' + cat.label);
+  });
+  el.textContent = parts.length
+    ? 'CERCA DE TI (30 KM): ' + parts.join(' · ') + '. TOCA UN PUNTO PARA VERLO.'
+    : 'CERCA DE TI (30 KM). TOCA UN PUNTO PARA VERLO.';
 }
 
 function togglePoiCategory(id) {
@@ -489,9 +511,8 @@ function fetchPoiCategory(cat) {
   var c = searchCenter();
   var url = 'https://api.mapbox.com/search/searchbox/v1/category/' + cat.slug +
     '?proximity=' + c[0] + ',' + c[1] +
-    '&bbox=' + searchBboxStr() + '&language=es&limit=15' +
-    '&session_token=<redacted>' +
-    '&access_token=<redacted>';
+    '&bbox=' + searchBboxStr() + '&language=es&limit=25' +
+    '&access_token=' + token;
   fetch(url).then(function (r) { return r.json(); }).then(function (data) {
     poiLoading[cat.id] = false;
     var feats = (data.features || []).filter(function (f) {
@@ -520,7 +541,7 @@ function fetchPoiCategoryFallback(cat) {
   searchPlaces(cat.query, function (places) {
     if (!places.length) return;
     var pending = 0, out = [];
-    places.slice(0, 5).forEach(function (pl) {
+    places.slice(0, 10).forEach(function (pl) {
       pending++;
       retrievePlace(pl.mapbox_id, function (r) {
         pending--;
@@ -528,7 +549,7 @@ function fetchPoiCategoryFallback(cat) {
         if (pending === 0 && out.length) { poiCache[cat.id] = out; renderPoiCategory(cat, out); }
       });
     });
-  });
+  }, 10);
 }
 
 function renderPoiCategory(cat, pois) {
@@ -538,7 +559,7 @@ function renderPoiCategory(cat, pois) {
     var el = document.createElement('div');
     el.className = 'poi-marker';
     el.style.borderColor = cat.color;
-    el.textContent = cat.icon;
+    el.innerHTML = cat.icon;
     el.title = p.name;
     el.addEventListener('click', function () { openPoiPopup(p, cat); });
     var marker = new mapboxgl.Marker({ element: el })
@@ -546,6 +567,7 @@ function renderPoiCategory(cat, pois) {
       .addTo(map);
     return marker;
   });
+  renderPoiHint();
 }
 
 /* Ficha de un POI al tocarlo: nombre, categoría, ruta hacia él o
@@ -589,7 +611,17 @@ function openPoiPopup(p, cat) {
     $('form-place').value = placeText;
     placePick = { name: placeText, lat: p.lat, lng: p.lng };
   });
+  /* Si la ruta dentro de la app falla (Directions API), este botón
+     siempre funciona: abre Google Maps con la ruta al punto, sin llave. */
+  var btnMaps = document.createElement('button');
+  btnMaps.type = 'button';
+  btnMaps.className = 'btn';
+  btnMaps.textContent = 'ABRIR EN MAPS';
+  btnMaps.addEventListener('click', function () {
+    window.open('https://www.google.com/maps/dir/?api=1&destination=' + p.lat + ',' + p.lng, '_blank');
+  });
   actions.appendChild(btnRoute);
+  actions.appendChild(btnMaps);
   actions.appendChild(btnUse);
   box.appendChild(head);
   box.appendChild(title);
