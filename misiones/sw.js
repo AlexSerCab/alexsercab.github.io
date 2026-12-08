@@ -5,7 +5,7 @@
 
 'use strict';
 
-var CACHE_NAME = 'misiones-v0.0.12'; /* 0.0.12 (8 dic 2026): POIs fusionados (categoría + respaldo) y re-geocodificado secuencial de misiones sin coordenadas. */
+var CACHE_NAME = 'misiones-v0.0.13'; /* 0.0.13 (8 dic 2026): pines de misión con el icono del tipo, ya no gotas. */
 var APP_SHELL = [
   './',
   './index.html',

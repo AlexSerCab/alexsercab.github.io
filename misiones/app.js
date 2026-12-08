@@ -392,6 +392,16 @@ function retrievePlace(mapboxId, callback) {
    blanco sobre el color de la categoría. Se inyectan con innerHTML. */
 var ICON_OPEN = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">';
 var ICON_CLOSE = '</svg>';
+/* Iconos de tipo de misión (8 dic 2026, pedido de Alex): los pines del
+   mapa ya no son gotas; llevan el icono del tipo de misión, el mismo
+   SVG de línea fina de los botones de filtro. */
+var TYPE_ICONS = {
+  todas: ICON_OPEN + '<circle cx="12" cy="12" r="9"/><path d="M3 12h18"/><path d="M12 3c2.5 2.6 3.8 5.7 3.8 9S14.5 18.4 12 21c-2.5-2.6-3.8-5.7-3.8-9S9.5 5.6 12 3z"/>' + ICON_CLOSE,
+  trabajo: ICON_OPEN + '<rect x="3" y="7" width="18" height="13" rx="2"/><path d="M8 7V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><path d="M3 12h18"/>' + ICON_CLOSE,
+  tramite: ICON_OPEN + '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/><path d="M9 13h6"/><path d="M9 17h6"/>' + ICON_CLOSE,
+  compras: ICON_OPEN + '<circle cx="9" cy="20" r="1.6"/><circle cx="18" cy="20" r="1.6"/><path d="M2 3h3l2.6 12.4a1.5 1.5 0 0 0 1.5 1.1h8.6a1.5 1.5 0 0 0 1.5-1.2L21 7H6"/>' + ICON_CLOSE,
+  casa: ICON_OPEN + '<path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V21h14V9.5"/><path d="M9 21v-6h6v6"/>' + ICON_CLOSE
+};
 var POI_CATEGORIES = [
   { id: 'gasolinera', label: 'GASOLINERAS', slug: 'gas_station', query: 'gasolinera', icon: ICON_OPEN + '<path d="M4 21V5a2 2 0 0 1 2-2h6a2 2 0 0 1 2 2v16"/><path d="M2 21h14"/><path d="M14 10h2a2 2 0 0 1 2 2v3a1.5 1.5 0 0 0 3 0V7l-2-2"/><path d="M7 7h4"/>' + ICON_CLOSE, color: '#FF9F1C' },
   { id: 'cafe', label: 'CAFÉS', slug: 'coffee', query: 'café', icon: ICON_OPEN + '<path d="M17 8h1a4 4 0 1 1 0 8h-1"/><path d="M3 8h14v9a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4Z"/><path d="M6 2v2"/><path d="M10 2v2"/><path d="M14 2v2"/>' + ICON_CLOSE, color: '#C68A4B' },
@@ -1166,6 +1176,7 @@ function renderMarkers() {
     var el = document.createElement('div');
     el.className = 'map-pin' + (m.completed ? ' done' : '');
     el.style.background = TYPE_COLORS[m.type] || '#ffffff';
+    el.innerHTML = TYPE_ICONS[m.type] || TYPE_ICONS.todas;
     el.title = m.title;
     el.addEventListener('click', function () { openMissionPopup(m); });
     var marker = new mapboxgl.Marker({ element: el })

@@ -209,13 +209,22 @@ button { cursor: pointer; }
 }
 
 .map-pin {
-  width: 26px;
-  height: 26px;
-  border-radius: 50% 50% 50% 0;
-  transform: rotate(-45deg);
-  border: 3px solid #000;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  border: 2px solid rgba(0, 0, 0, 0.85);
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.7);
   cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #fff;
+}
+
+.map-pin svg {
+  width: 16px;
+  height: 16px;
+  display: block;
 }
 
 .map-pin.done { opacity: 0.35; }
