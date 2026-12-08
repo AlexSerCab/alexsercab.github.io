@@ -271,16 +271,29 @@ function renderHUD() {
    llegue el GPS (centrada en Tampico o en el centro visible), así que
    sin esto los POIs de la zona inicial se quedan pegados. */
 function onUserLocation(lng, lat, accuracy) {
+  /* Ubicación aproximada (0.0.18): Safari en iPhone con "Ubicación
+     precisa" desactivada devuelve una posición de varios kilómetros
+     centrada en la ciudad cercana (Altamira): NO es la posición del
+     usuario. Con precisión mayor a 1000 m se trata como si no hubiera
+     GPS: no se guarda como userLocation ni se usa como centro de
+     búsqueda; los POIs siguen alrededor del centro visible del mapa. */
+  if (accuracy && accuracy > 1000) {
+    if (!geoLowAccuracyNoticed) {
+      geoLowAccuracyNoticed = true;
+      var km = (accuracy / 1000).toFixed(accuracy >= 10000 ? 0 : 1);
+      showNotice('TU UBICACIÓN ES APROXIMADA (PRECISIÓN DE ~' + km + ' KM): EL NAVEGADOR NO ESTÁ DANDO TU POSICIÓN EXACTA. PARA ACTIVAR LA UBICACIÓN PRECISA EN IPHONE: AJUSTES → PRIVACIDAD Y SEGURIDAD → LOCALIZACIÓN → SAFARI → ACTIVA "UBICACIÓN PRECISA".');
+    }
+    return;
+  }
   var first = !userLocation;
   userLocation = [lng, lat];
-  if (noGpsNoticeShown) {
+  if (noGpsNoticeShown || geoLowAccuracyNoticed) {
+    /* Ya hay GPS preciso: quitar el aviso de que falta o de que era
+       aproximada. La bandera de aproximada se resetea para poder
+       avisar de nuevo si la precisión vuelve a degradarse. */
     noGpsNoticeShown = false;
-    $('notice').hidden = true; /* Ya hay GPS: quitar el aviso de que falta. */
-  }
-  if (accuracy && accuracy > 1000 && !geoLowAccuracyNoticed) {
-    geoLowAccuracyNoticed = true;
-    var km = (accuracy / 1000).toFixed(accuracy >= 10000 ? 0 : 1);
-    showNotice('TU UBICACIÓN ES APROXIMADA (PRECISIÓN DE ~' + km + ' KM): EL NAVEGADOR NO ESTÁ DANDO TU POSICIÓN EXACTA. PARA ACTIVAR LA UBICACIÓN PRECISA EN IPHONE: AJUSTES → PRIVACIDAD Y SEGURIDAD → LOCALIZACIÓN → SAFARI → ACTIVA "UBICACIÓN PRECISA".');
+    geoLowAccuracyNoticed = false;
+    $('notice').hidden = true;
   }
   /* Centrar el mapa en el usuario la primera vez, solo si aún está en
      Tampico (el centro inicial): si el usuario ya movió el mapa, no

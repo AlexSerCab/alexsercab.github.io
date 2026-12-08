@@ -5,7 +5,7 @@
 
 'use strict';
 
-var CACHE_NAME = 'misiones-v0.0.18'; /* 0.0.18 (8 dic 2026): POIs alrededor del GPS al llegar (re-petición encolada), sin GPS alrededor del centro visible del mapa con aviso. */
+var CACHE_NAME = 'misiones-v0.0.19'; /* 0.0.19 (8 dic 2026): como la 0.0.18, más ubicación aproximada (precisión > 1000 m) tratada como sin GPS. */
 var APP_SHELL = [
   './',
   './index.html',
