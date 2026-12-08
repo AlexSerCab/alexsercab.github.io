@@ -245,7 +245,7 @@ button { cursor: pointer; }
   gap: 8px;
   align-items: flex-start;
   width: 190px;
-  max-width: 62vw;
+  max-width: 62%; /* Relativo al mapa, no a la ventana (0.0.17). */
   background: rgba(11, 8, 18, 0.93);
   border: 1px solid var(--line);
   border-left: 4px solid #fff;
@@ -925,5 +925,6 @@ button { cursor: pointer; }
 @media (max-width: 480px) {
   .hud-title h1 { font-size: 34px; }
   #map { height: 260px; }
+  .map-card { width: 170px; }
   .mission-title { font-size: 17px; }
 }

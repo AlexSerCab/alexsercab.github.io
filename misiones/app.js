@@ -26,6 +26,10 @@ var XP_PER_MISSION = 150;
 var XP_PER_ITEM = 10;
 var XP_SUPER_BONUS = 100;
 var MAP_CENTER = [-97.85, 22.22]; /* Tampico / Madero: centro de respaldo cuando no hay ubicación GPS. */
+/* Zoom mínimo para mostrar las tarjetas de misión sobre el mapa
+   (8 dic 2026, pedido de Alex): al alejar más, las tarjetas se ocultan
+   porque a esa distancia ya no aportan nada. El zoom inicial es 12. */
+var MIN_CARD_ZOOM = 12;
 /* Radio de búsqueda de lugares (8 dic 2026, pedido de Alex): los lugares
    se buscan a 30 km como máximo desde donde esté el usuario, no solo en
    Tampico / Madero / Altamira. Sin ubicación, el respaldo es Tampico/Madero. */
@@ -53,6 +57,7 @@ var filter = 'todas';
 var selectedId = null;
 var map = null;
 var markers = {};
+var markersRendered = false; /* Ya se dibujaron pines y tarjetas al menos una vez (0.0.17). */
 var userLocation = null; /* [lng, lat] */
 var routeCoords = null;
 var placePick = null; /* { name, lat, lng } elegido en el formulario */
@@ -1277,10 +1282,33 @@ function initMap() {
     renderMarkers();
     if (currentRouteGeometry) drawRoute(currentRouteGeometry);
   });
-  /* Las tarjetas sobre el mapa se reposicionan al mover el mapa. */
+  /* Red de seguridad (0.0.17): si el 'load' inicial no se dispara (p. ej.
+     la carga del estilo falló con 429 y el mapa quedó sin pines ni
+     tarjetas), reponerlos cuando el mapa quede inactivo. Sin esto, las
+     tarjetas solo aparecían al cambiar de estilo. */
+  map.once('idle', function () { if (!markersRendered) renderMarkers(); });
+  /* Las tarjetas sobre el mapa se reposicionan al mover el mapa (0.0.17:
+     al terminar de mover o de cambiar el zoom se vuelven a crear, para
+     que aparezcan las que entran en vista y desaparezcan las que salen). */
   ['move', 'zoom', 'rotate', 'resize'].forEach(function (ev) {
     map.on(ev, positionMapCards);
   });
+  map.on('moveend', renderMapCards);
+  map.on('zoomend', renderMapCards);
+  /* Reposicionar al cambiar el tamaño del contenedor del mapa (0.0.17):
+     el evento 'resize' de Mapbox solo se dispara con map.resize(), que no
+     corre cuando el contenedor cambia de tamaño por el layout (p. ej. la
+     barra del navegador en el móvil). */
+  if (typeof ResizeObserver !== 'undefined') {
+    var mapEl = $('map');
+    if (mapEl) {
+      var mapSizeObserver = new ResizeObserver(function () {
+        try { map.resize(); } catch (e) { /* Sin mapa: seguir. */ }
+        positionMapCards();
+      });
+      mapSizeObserver.observe(mapEl);
+    }
+  }
   map.on('error', function (e) {
     /* Mostrar el error real, no el aviso genérico (0.0.16): el aviso viejo
        culpaba a la llave aunque funcionara (p. ej. al pasar a SATÉLITE
@@ -1292,7 +1320,13 @@ function initMap() {
     var msg = (typeof err.message === 'string' ? err.message : '').trim();
     if (msg.length > 120) msg = msg.slice(0, 120) + '…';
     var detail = msg ? ' ' + msg.toUpperCase() : '';
-    if (status === 401 || status === 403) {
+    if (status === 429) {
+      /* Límite de velocidad por minuto de Mapbox (8 dic 2026, reporte de
+         Alex; el contador se reinicia cada 60 s): no es la llave ni el
+         plan mensual. Sin reintentos automáticos: se le dice al usuario
+         que espere un minuto y recargue una vez. */
+      showNotice('ERROR DEL MAPA (429): DEMASIADAS PETICIONES POR MINUTO. ESPERA UN MINUTO Y RECARGA LA PÁGINA UNA VEZ. NO ES TU LLAVE NI TU PLAN.');
+    } else if (status === 401 || status === 403) {
       showNotice('ERROR DEL MAPA (' + status + '): MAPBOX RECHAZÓ TU LLAVE. REVÍSALA EN AJUSTES.' + detail);
     } else if (status) {
       showNotice('ERROR DEL MAPA (' + status + '): NO SE PUDO CARGAR EL ESTILO O UN MOSAICO.' + detail);
@@ -1324,6 +1358,7 @@ function renderMarkers() {
     markers[m.id] = marker;
   });
   renderMapCards();
+  markersRendered = true;
 }
 
 /* Tarjetas de misión sobre el mapa (8 dic 2026, pedido de Alex; foto de
@@ -1343,6 +1378,9 @@ function renderMapCards() {
   mapCards = {};
   var bounds = null;
   try { bounds = map.getBounds(); } catch (e) { bounds = null; }
+  var zoom = MIN_CARD_ZOOM;
+  try { zoom = map.getZoom(); } catch (e) { zoom = MIN_CARD_ZOOM; }
+  if (zoom < MIN_CARD_ZOOM) return; /* Alejado: sin tarjetas (0.0.17). */
   missions.forEach(function (m) {
     if (m.completed || m.lat == null || m.lng == null) return;
     if (bounds && !bounds.contains([m.lng, m.lat])) return;
@@ -1390,11 +1428,19 @@ function renderMapCards() {
 function positionMapCards() {
   var layer = $('map-cards');
   if (!layer || !map) return;
+  var zoom = MIN_CARD_ZOOM;
+  try { zoom = map.getZoom(); } catch (e) { zoom = MIN_CARD_ZOOM; }
+  var bounds = null;
+  try { bounds = map.getBounds(); } catch (e) { bounds = null; }
   var placed = []; /* anclas ya puestas, para no tapar una tarjeta con otra */
   Object.keys(mapCards).forEach(function (id) {
     var m = getMission(id);
     var el = mapCards[id];
     if (!m || m.completed || m.lat == null || m.lng == null) { el.style.display = 'none'; return; }
+    /* Al alejar (zoom < 12) o fuera de la zona visible, la tarjeta se
+       oculta (0.0.17): antes se quedaba puesta aunque el pin ya no se
+       viera, y al alejar mucho se seguían viendo todas. */
+    if (zoom < MIN_CARD_ZOOM || (bounds && !bounds.contains([m.lng, m.lat]))) { el.style.display = 'none'; return; }
     var p = map.project([m.lng, m.lat]);
     var x = p.x, top = p.y - 14; /* anclada encima de su pin */
     var tries = 0;

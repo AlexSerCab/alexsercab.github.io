@@ -5,7 +5,7 @@
 
 'use strict';
 
-var CACHE_NAME = 'misiones-v0.0.16'; /* 0.0.16 (8 dic 2026): el aviso de error del mapa muestra el error real (código y mensaje) en vez de culpar siempre a la llave. */
+var CACHE_NAME = 'misiones-v0.0.17'; /* 0.0.17 (8 dic 2026): tarjetas de misión desde la carga inicial, ocultas al alejar, responsivas al tamaño del mapa, y aviso específico para el error 429. */
 var APP_SHELL = [
   './',
   './index.html',
