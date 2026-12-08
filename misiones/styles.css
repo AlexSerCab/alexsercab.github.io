@@ -231,6 +231,44 @@ button { cursor: pointer; }
 .map-pin.done { opacity: 0.35; }
 
 /* ---------- Tarjetas de misión sobre el mapa (foto de Jess Yin) ---------- */
+/* Botón propio para centrar en mi ubicación (0.0.21, pedido de Alex):
+   redondo, estilo GTA, bajo los controles de Mapbox (arriba a la derecha:
+   navegación ~87px + GPS ~29px + márgenes ≈ 136px desde arriba). */
+.btn-center-gps {
+  position: absolute;
+  top: 150px;
+  right: 10px;
+  z-index: 3;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  background: rgba(11, 8, 18, 0.92);
+  border: 2px solid var(--xp);
+  color: #fff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  padding: 0;
+}
+.btn-center-gps svg { width: 20px; height: 20px; display: block; }
+.btn-center-gps:active { background: var(--xp); color: #000; }
+
+/* Diagnóstico GPS en vivo (0.0.21): estado del botón, la ubicación y el
+   mapa, legible en Ajustes sin abrir la consola. */
+.gps-diag {
+  margin-top: 16px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  background: rgba(11, 8, 18, 0.6);
+}
+.gps-diag h3 {
+  margin: 0 0 6px;
+  font-size: 15px;
+  letter-spacing: 0.04em;
+}
+.gps-diag .panel-meta { margin: 0; }
+
 .map-cards {
   position: absolute;
   inset: 0;

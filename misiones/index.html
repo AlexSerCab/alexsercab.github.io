@@ -26,6 +26,9 @@
   <!-- Aviso de errores / estado -->
   <div id="notice" class="notice" hidden></div>
   <button id="btn-gis-retry" type="button" class="btn" style="margin-top:10px" hidden>REINTENTAR INICIO DE SESIÓN</button>
+  <!-- Reintento manual del estilo del mapa (0.0.21): se muestra cuando
+       la carga del estilo falla con 429; vuelve a pedir el estilo. -->
+  <button id="btn-retry-style" type="button" class="btn" style="margin-top:10px" hidden>REINTENTAR CARGAR EL MAPA</button>
   <div id="flash" class="flash" hidden></div>
 
   <!-- HUD: nivel y XP -->
@@ -60,6 +63,13 @@
       <button type="button" class="map-style-btn" data-style="streets">CALLES</button>
       <button type="button" class="map-style-btn" data-style="satellite">SATÉLITE</button>
     </div>
+    <!-- Botón propio para centrar en mi ubicación (0.0.21, pedido de Alex):
+         el GeolocateControl de Mapbox es un interruptor de seguimiento,
+         no un botón de centrar; este botón es solo de la app y siempre
+         centra, sin depender del estado interno del control. -->
+    <button id="btn-center-gps" type="button" class="btn-center-gps" aria-label="Centrar en mi ubicación" title="Centrar en mí">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="6.5"/><circle cx="12" cy="12" r="1.6" fill="currentColor" stroke="none"/><path d="M12 2v3.5M12 18.5V22M2 12h3.5M18.5 12H22"/></svg>
+    </button>
     <div id="map-nokey" class="map-nokey" hidden>
       <p>PARA VER EL MAPA NECESITAS TU LLAVE GRATUITA DE MAPBOX.</p>
       <p class="hint">Cada usuario usa su propia llave. Se guarda solo en tu navegador.</p>
@@ -110,6 +120,13 @@
       <button id="btn-settings-close" type="button" class="btn">CERRAR</button>
     </div>
     <p class="hint">¿NO TIENES LLAVE? CRÉALA GRATIS EN <a href="https://www.mapbox.com" target="_blank" rel="noopener">MAPBOX.COM</a> → ACCOUNT → ACCESS TOKENS.</p>
+    <!-- Diagnóstico GPS en vivo (0.0.21): estado del botón GPS de Mapbox,
+         de la ubicación y del mapa, sin abrir la consola. -->
+    <div class="gps-diag">
+      <h3>DIAGNÓSTICO GPS</h3>
+      <p id="gps-diag-text" class="panel-meta">SIN DATOS AÚN.</p>
+      <p class="hint">SI EL BOTÓN GPS NO RESPONDE, LEE ESTO Y MÁNDAME CAPTURA.</p>
+    </div>
   </section>
 
   <!-- Filtros: solo iconos -->
@@ -236,7 +253,7 @@
     </form>
   </section>
 
-  <footer class="footer">TUS DATOS VIVEN SOLO EN ESTE DISPOSITIVO. NADA SE SUBE A UN SERVIDOR. · VERSIÓN 0.0.20</footer>
+  <footer class="footer">TUS DATOS VIVEN SOLO EN ESTE DISPOSITIVO. NADA SE SUBE A UN SERVIDOR. · VERSIÓN 0.0.21</footer>
 </div>
 
 <script src="app.js"></script>

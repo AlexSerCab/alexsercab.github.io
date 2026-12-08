@@ -5,7 +5,7 @@
 
 'use strict';
 
-var CACHE_NAME = 'misiones-v0.0.20'; /* 0.0.20 (8 dic 2026): botón GPS que centra siempre al tocarlo (el control es un interruptor y apagaba el seguimiento) + tarjetas del mapa por debajo de los controles para que no se traguen los toques. */
+var CACHE_NAME = 'misiones-v0.0.21'; /* 0.0.21 (8 dic 2026): botón propio para centrar (el GeolocateControl es un interruptor), diagnóstico GPS visible, toques en POIs por delegación, y reintento del estilo tras 429 de satélite. */
 var APP_SHELL = [
   './',
   './index.html',

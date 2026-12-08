@@ -67,6 +67,25 @@ var poiRefetchQueued = false; /* Re-pedir POIs al terminar la carga en curso. */
 var geoControl = null; /* Referencia al GeolocateControl para el arreglo del botón GPS (0.0.20). */
 var gpsButtonFixed = false; /* Evita enganchar dos veces nuestro listener al botón GPS. */
 var centerOnGpsArrival = false; /* El botón GPS se tocó sin ubicación: centrar cuando llegue la primera posición. */
+var gpsDiagObserver = null; /* MutationObserver que engancha el botón GPS en cuanto aparece (0.0.21). */
+var lastMapError = null; /* {status, message} del último error de Mapbox (0.0.21, para el diagnóstico). */
+var styleLoadedFlag = false; /* El estilo actual llegó a cargar (load o style.load). */
+var styleLoading = false; /* El estilo está cargando: no disparar ráfagas de API hasta que asiente (0.0.21). */
+var poiFetchPending = false; /* Un fetchPois quedó en espera por styleLoading. */
+var regeocodePending = false; /* Un regeocodeMissingCoords quedó en espera por styleLoading. */
+var poiFlushTimer = null; /* Temporizador del vaciado diferido tras cargar el estilo. */
+var lastGpsAccuracy = null; /* Precisión en metros de la última posición recibida (0.0.21, para el diagnóstico). */
+var gpsDisabledNoticed = false; /* Ya se avisó de que el botón GPS está desactivado por el permiso. */
+var styleRetryTimer = null; /* Temporizador del reintento único del estilo tras 429 (0.0.21). */
+var styleRetryDone = false; /* Ya se reintentó el estilo una vez para la selección actual. */
+var mapSizeLast = null; /* {w, h} del último tamaño del mapa (0.0.21, ResizeObserver con umbral). */
+var mapResizeTimer = null; /* Temporizador del resize con debounce. */
+var poiByKey = {}; /* Clave de POI -> {p, cat} de los POIs dibujados ahora mismo (0.0.21, delegación). */
+var poiTapDelegated = false; /* Ya se enganchó la delegación de toques en POIs al contenedor del mapa. */
+var poiTouchStart = null; /* {x, y, key} del toque que empezó sobre un marcador POI. */
+var lastPoiTouchTap = 0; /* ms del último toque POI resuelto por touchend (evita doble apertura por el click que sigue). */
+var STYLE_RETRY_DELAY_MS = 65000; /* Espera antes de reintentar el estilo tras un 429 (0.0.21; ~60 s del contador de Mapbox, con margen). */
+var POI_FLUSH_DELAY_MS = 1200; /* Espera tras cargar el estilo antes de disparar los POIs en espera (0.0.21). */
 var routeCoords = null;
 var placePick = null; /* { name, lat, lng } elegido en el formulario */
 var googleAuthClient = null; /* Cliente de token OAuth: un solo login con todos los permisos */
@@ -118,6 +137,7 @@ function openSettings() {
   $('settings-key-input').value = '';
   $('settings-key-error').hidden = true;
   $('settings-panel').hidden = false;
+  updateGpsDiag('ajustes'); /* 0.0.21: el diagnóstico se lee aquí. */
   $('settings-panel').scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
 
@@ -274,6 +294,8 @@ function renderHUD() {
    llegue el GPS (centrada en Tampico o en el centro visible), así que
    sin esto los POIs de la zona inicial se quedan pegados. */
 function onUserLocation(lng, lat, accuracy) {
+  /* Guardar la precisión para el diagnóstico aunque sea mala (0.0.21). */
+  lastGpsAccuracy = (accuracy != null ? accuracy : null);
   /* Ubicación aproximada (0.0.18): Safari en iPhone con "Ubicación
      precisa" desactivada devuelve una posición de varios kilómetros
      centrada en la ciudad cercana (Altamira): NO es la posición del
@@ -286,6 +308,7 @@ function onUserLocation(lng, lat, accuracy) {
       var km = (accuracy / 1000).toFixed(accuracy >= 10000 ? 0 : 1);
       showNotice('TU UBICACIÓN ES APROXIMADA (PRECISIÓN DE ~' + km + ' KM): EL NAVEGADOR NO ESTÁ DANDO TU POSICIÓN EXACTA. PARA ACTIVAR LA UBICACIÓN PRECISA EN IPHONE: AJUSTES → PRIVACIDAD Y SEGURIDAD → LOCALIZACIÓN → SAFARI → ACTIVA "UBICACIÓN PRECISA".');
     }
+    updateGpsDiag('gps-aproximada');
     return;
   }
   var first = !userLocation;
@@ -323,6 +346,7 @@ function onUserLocation(lng, lat, accuracy) {
      reconstruir los botones en cada actualización del GPS. */
   if ($('poi-section').hidden) renderPoiToggles();
   fetchPois(false);
+  updateGpsDiag('gps');
 }
 
 /* Pedir la ubicación GPS sin depender de que el mapa cargue (0.0.18):
@@ -357,14 +381,126 @@ function requestUserLocation() {
    depender del estado interno del control. */
 function attachGpsButtonFix() {
   if (gpsButtonFixed || !map) return;
-  var b;
-  try { b = map.getContainer().querySelector('.mapboxgl-ctrl-geolocate'); } catch (e) { return; }
-  if (!b) return; /* El botón se crea tras resolver el permiso; se reintenta en 'load' y a los 1000 ms. */
-  gpsButtonFixed = true;
-  /* El listener del control se registró primero (en su _setupUI), así
-     que este corre después: el control ya hizo su cambio de estado y
-     aquí se corrige lo que haga falta. */
-  b.addEventListener('click', onGpsButtonTap);
+  var b = null;
+  try { b = map.getContainer().querySelector('.mapboxgl-ctrl-geolocate'); } catch (e) { b = null; }
+  if (b) {
+    gpsButtonFixed = true;
+    /* El listener del control se registró primero (en su _setupUI), así
+       que este corre después: el control ya hizo su cambio de estado y
+       aquí se corrige lo que haga falta. */
+    b.addEventListener('click', onGpsButtonTap);
+    if (gpsDiagObserver) {
+      try { gpsDiagObserver.disconnect(); } catch (e) { /* Sin observador: seguir. */ }
+      gpsDiagObserver = null;
+    }
+    updateGpsDiag('boton-encontrado');
+    return;
+  }
+  /* El botón NO existe todavía cuando corre este código (0.0.21, causa
+     raíz verificada en el fuente de Mapbox GL JS v3.9.2): onAdd llama a
+     _checkGeolocationSupport y _setupUI —que crea el botón— solo corre
+     cuando resuelve navigator.permissions.query, de forma asíncrona.
+     Los 3 intentos de la 0.0.20 (al crear el mapa, en 'load' y a los
+     1000 ms) pueden fallar todos si la promesa tarda o si 'load' nunca
+     se dispara (satélite con 429). Un MutationObserver sobre el
+     contenedor del mapa engancha el botón en cuanto aparece, sin
+     depender de tiempos. */
+  if (!gpsDiagObserver && typeof MutationObserver !== 'undefined') {
+    try {
+      gpsDiagObserver = new MutationObserver(function () { attachGpsButtonFix(); });
+      gpsDiagObserver.observe(map.getContainer(), { childList: true, subtree: true });
+    } catch (e) { gpsDiagObserver = null; }
+  }
+  updateGpsDiag('buscar-boton');
+}
+
+/* Estado del botón GPS de Mapbox para el diagnóstico (0.0.21). */
+function gpsButtonInfo() {
+  var b = null;
+  try { b = map && map.getContainer() ? map.getContainer().querySelector('.mapboxgl-ctrl-geolocate') : null; } catch (e) { b = null; }
+  if (!b) return { found: false, disabled: null, classes: '' };
+  var cls = [];
+  ['active', 'waiting', 'background', 'background-error', 'active-error'].forEach(function (c) {
+    try { if (b.classList.contains('mapboxgl-ctrl-geolocate-' + c)) cls.push(c); } catch (e) { /* Sin clases: seguir. */ }
+  });
+  return { found: true, disabled: !!b.disabled, classes: cls.join(',') || 'ninguna' };
+}
+
+/* Diagnóstico GPS en vivo (0.0.21, pedido de Alex): estado del botón
+   GPS de Mapbox, de la ubicación y del mapa, visible en Ajustes sin
+   abrir la consola. Se actualiza en cada cambio de estado. */
+function updateGpsDiag(reason) {
+  var el = $('gps-diag-text');
+  if (!el) return;
+  var info = gpsButtonInfo();
+  var parts = [];
+  parts.push('BOTÓN GPS (MAPBOX): ' + (info.found ? 'ENCONTRADO' : 'NO ENCONTRADO'));
+  if (info.found) {
+    parts.push('DESACTIVADO: ' + (info.disabled ? 'SÍ' : 'NO'));
+    parts.push('CLASES: ' + info.classes);
+  }
+  parts.push('LISTENER NUESTRO: ' + (gpsButtonFixed ? 'SÍ' : 'NO'));
+  parts.push('UBICACIÓN: ' + (userLocation ? 'SÍ' + (lastGpsAccuracy != null ? ' (~' + Math.round(lastGpsAccuracy) + ' M)' : '') : 'NO'));
+  var mapState = 'SIN MAPA';
+  if (map) {
+    try { mapState = (typeof map.loaded === 'function' && map.loaded()) ? 'CARGADO' : 'CARGANDO'; } catch (e) { mapState = '¿?'; }
+  }
+  parts.push('MAPA: ' + mapState);
+  parts.push('ESTILO: ' + getMapStyle().id.toUpperCase() + (styleLoadedFlag ? ' (CARGADO)' : ' (SIN CARGAR)'));
+  parts.push('ÚLTIMO ERROR: ' + (lastMapError ? (lastMapError.status != null ? lastMapError.status + ' ' : '') + (lastMapError.message || 'SIN MENSAJE') : 'NINGUNO'));
+  el.textContent = parts.join(' · ');
+  /* Botón desactivado = el navegador tiene bloqueada la ubicación para
+     este sitio (el control lo desactiva cuando permissions.query dice
+     "denied"): decir cómo reactivarlo, una sola vez por sesión. */
+  if (info.found && info.disabled && !gpsDisabledNoticed) {
+    gpsDisabledNoticed = true;
+    showNotice('EL BOTÓN GPS ESTÁ DESACTIVADO: EL NAVEGADOR TIENE BLOQUEADA LA UBICACIÓN PARA ESTE SITIO. EN SAFARI: TOCA "AA" EN LA BARRA → "CONFIGURACIÓN DEL SITIO WEB" → UBICACIÓN → PERMITIR. EN CHROME: TOCA EL CANDADO JUNTO A LA DIRECCIÓN → "CONFIGURACIÓN DEL SITIO" → UBICACIÓN → PERMITIR. MIENTRAS, USA EL BOTÓN DE CENTRAR PROPIO (EL DE LA MIRA, ABAJO DEL GPS).');
+  }
+  try { console.log('[gps-diag]', reason || '', el.textContent); } catch (e) { /* Sin consola: seguir. */ }
+}
+
+/* Reintento del estilo tras un 429 (0.0.21): UNA sola vez por selección
+   de estilo, ~60 s después (el contador de Mapbox se reinicia cada
+   60 s). Sin reintentos en bucle: el flag se resetea solo al cambiar
+   de estilo o al cargar uno bien. */
+function scheduleStyleRetry() {
+  if (styleRetryTimer || styleRetryDone || !map) return;
+  styleRetryTimer = setTimeout(function () {
+    styleRetryTimer = null;
+    styleRetryDone = true;
+    try { map.setStyle(getMapStyle().url); } catch (e) { /* Sin mapa: seguir. */ }
+    flash('REINTENTANDO CARGAR EL ESTILO…');
+    updateGpsDiag('reintento-estilo');
+  }, STYLE_RETRY_DELAY_MS);
+}
+
+function cancelStyleRetry() {
+  if (styleRetryTimer) { clearTimeout(styleRetryTimer); styleRetryTimer = null; }
+}
+
+/* Reintento manual del estilo (botón REINTENTAR CARGAR EL MAPA): cancela
+   el automático y lo pide ahora. */
+function retryStyleNow() {
+  if (!map) return;
+  cancelStyleRetry();
+  styleRetryDone = true;
+  var b = $('btn-retry-style');
+  if (b) b.hidden = true;
+  try { map.setStyle(getMapStyle().url); } catch (e) { /* Sin mapa: seguir. */ }
+  flash('REINTENTANDO CARGAR EL ESTILO…');
+  updateGpsDiag('reintento-manual');
+}
+
+/* Vaciado diferido de lo que quedó en espera mientras cargaba el estilo
+   (0.0.21): con debounce, para que la ráfaga de API no coincida con la
+   de mosaicos del estilo. */
+function schedulePoiFlush() {
+  if (poiFlushTimer) clearTimeout(poiFlushTimer);
+  poiFlushTimer = setTimeout(function () {
+    poiFlushTimer = null;
+    if (poiFetchPending) { poiFetchPending = false; fetchPois(false); }
+    if (regeocodePending) { regeocodePending = false; regeocodeMissingCoords(); }
+  }, POI_FLUSH_DELAY_MS);
 }
 
 function onGpsButtonTap() {
@@ -380,6 +516,7 @@ function onGpsButtonTap() {
       geoControl.trigger();
     }
   } catch (e) { /* Seguir sin seguimiento. */ }
+  updateGpsDiag('tap-control');
 }
 
 function centerOnUser() {
@@ -691,6 +828,10 @@ function togglePoiCategory(id) {
 function clearPoiCategory(id) {
   (poiMarkers[id] || []).forEach(function (mk) { mk.remove(); });
   poiMarkers[id] = [];
+  /* 0.0.21: limpiar también el registro de la delegación. */
+  Object.keys(poiByKey).forEach(function (k) {
+    if (k.indexOf(id + '|') === 0) delete poiByKey[k];
+  });
 }
 
 /* Carga los POIs de las categorías activas. Se vuelve a cargar solo si
@@ -699,6 +840,11 @@ function clearPoiCategory(id) {
 function fetchPois(force) {
   var token = getMapboxKey();
   if (!token || !map) return;
+  /* 0.0.21: mientras el estilo está cargando, no sumar llamadas de API
+     a la ráfaga de mosaicos (el satélite pide foto + calles a la vez y
+     es lo que dispara el 429). Queda en espera y se vacía al cargar el
+     estilo (schedulePoiFlush). */
+  if (styleLoading) { poiFetchPending = true; return; }
   var c = searchCenter();
   if (!force && poiLastCenter &&
       distanceKm(poiLastCenter[0], poiLastCenter[1], c[0], c[1]) < 3) return;
@@ -915,13 +1061,93 @@ function renderPoiCategory(cat, pois) {
     el.style.borderColor = cat.color;
     el.innerHTML = cat.icon;
     el.title = p.name;
-    el.addEventListener('click', function () { openPoiPopup(p, cat); });
+    /* 0.0.21: sin listener propio; el toque se resuelve por delegación
+       en el contenedor del mapa (ver attachPoiTapDelegation). La clave
+       identifica al POI en el registro aunque el marcador se recree. */
+    var key = poiKey(cat.id, p);
+    el.setAttribute('data-poi-key', key);
+    poiByKey[key] = { p: p, cat: cat };
     var marker = new mapboxgl.Marker({ element: el })
       .setLngLat([p.lng, p.lat])
       .addTo(map);
     return marker;
   });
   renderPoiHint();
+}
+
+/* Clave única de un POI para el registro de la delegación (0.0.21):
+   su id de Mapbox si lo tiene; si no, nombre + coordenadas redondeadas. */
+function poiKey(catId, p) {
+  var id = p && p.id != null ? String(p.id) : '';
+  if (id) return catId + '|' + id;
+  var name = p && p.name ? p.name.trim().toLowerCase() : '';
+  var lat = p && p.lat != null ? Math.round(p.lat * 10000) : 0;
+  var lng = p && p.lng != null ? Math.round(p.lng * 10000) : 0;
+  return catId + '|nc:' + name + '@' + lat + ',' + lng;
+}
+
+/* Sube desde el punto tocado hasta encontrar un .poi-marker (0.0.21). */
+function poiMarkerFromTarget(t, container) {
+  while (t && t !== container) {
+    if (t.classList && t.classList.contains('poi-marker')) return t;
+    t = t.parentNode;
+  }
+  return null;
+}
+
+/* Abre la ficha del POI del marcador dado (0.0.21). Devuelve si se abrió. */
+function openPoiFromMarkerEl(el) {
+  if (!el) return false;
+  var hit = poiByKey[el.getAttribute('data-poi-key') || ''];
+  if (!hit || !hit.p || !hit.cat) return false;
+  openPoiPopup(hit.p, hit.cat);
+  return true;
+}
+
+/* Toques en marcadores POI por delegación (0.0.21): los marcadores se
+   destruyen y se vuelven a crear en cada recarga de POIs (moveend, GPS,
+   cambio de zona), y un toque que cae justo en una re-creación pierde
+   su listener propio y no abre la ficha. Un solo listener en el
+   contenedor del mapa sobrevive a las re-creaciones. Además un detector
+   de toque (touchstart/touchend con umbral de movimiento) cubre el caso
+   en que el navegador no sintetice el click tras el toque. */
+function attachPoiTapDelegation() {
+  if (poiTapDelegated || !map) return;
+  var container = null;
+  try { container = map.getContainer(); } catch (e) { container = null; }
+  if (!container) return;
+  poiTapDelegated = true;
+  container.addEventListener('click', function (e) {
+    if (Date.now() - lastPoiTouchTap < 800) return; /* Ya lo abrió el touchend. */
+    var el = poiMarkerFromTarget(e.target, container);
+    if (el) openPoiFromMarkerEl(el);
+  });
+  container.addEventListener('touchstart', function (e) {
+    var t = e.targetTouches && e.targetTouches[0];
+    var el = t ? poiMarkerFromTarget(t.target, container) : null;
+    poiTouchStart = el ? { x: t.clientX, y: t.clientY, key: el.getAttribute('data-poi-key') } : null;
+  }, { passive: true });
+  container.addEventListener('touchend', function (e) {
+    if (!poiTouchStart) return;
+    var t = e.changedTouches && e.changedTouches[0];
+    var start = poiTouchStart;
+    poiTouchStart = null;
+    if (!t) return;
+    var moved = Math.max(Math.abs(t.clientX - start.x), Math.abs(t.clientY - start.y));
+    if (moved > 14) return; /* Fue un arrastre, no un toque. */
+    /* El marcador pudo recrearse entre el toque y el fin: buscar el
+       elemento que está ahora mismo en ese punto. */
+    var el = null;
+    try { el = document.elementFromPoint(t.clientX, t.clientY); } catch (ex) { el = null; }
+    el = el ? poiMarkerFromTarget(el, container) : null;
+    var opened = false;
+    if (el) opened = openPoiFromMarkerEl(el);
+    if (!opened && start.key) {
+      var hit = poiByKey[start.key];
+      if (hit) { openPoiPopup(hit.p, hit.cat); opened = true; }
+    }
+    if (opened) lastPoiTouchTap = Date.now();
+  }, { passive: true });
 }
 
 /* Ficha de un POI al tocarlo: nombre, categoría, ruta hacia él o
@@ -1033,6 +1259,9 @@ function geocodeAndAttach(mission) {
 var regeocodeTimer = null;
 function regeocodeMissingCoords() {
   if (regeocodeTimer) return;
+  /* 0.0.21: no geocodificar mientras el estilo está cargando (misma
+     ráfaga que los POIs); queda en espera y se vacía al cargar. */
+  if (styleLoading) { regeocodePending = true; return; }
   var pending = missions.filter(function (m) {
     return m.place && m.lat == null && m.lng == null;
   });
@@ -1400,7 +1629,17 @@ function setMapStyle(id) {
   if (!style) return;
   try { localStorage.setItem(MAP_STYLE_STORAGE, style.id); } catch (e) { /* Ignorar. */ }
   renderMapStyleButtons();
+  /* 0.0.21: empieza una carga de estilo nueva: no disparar ráfagas de
+     API hasta que asiente, y el reintento de un 429 anterior ya no
+     aplica a esta selección. */
+  styleLoading = true;
+  styleLoadedFlag = false;
+  cancelStyleRetry();
+  styleRetryDone = false;
+  var rb = $('btn-retry-style');
+  if (rb) rb.hidden = true;
   if (map) map.setStyle(style.url); /* El 'style.load' repone pins y ruta. */
+  updateGpsDiag('cambio-estilo');
 }
 
 /* ---------------- Mapa Mapbox ---------------- */
@@ -1418,6 +1657,9 @@ function initMap() {
   mapboxgl.accessToken = getMapboxKey();
   geoControl = null; /* 0.0.20: el mapa se recrea (p. ej. al cambiar la llave): el botón GPS es nuevo. */
   gpsButtonFixed = false;
+  poiTapDelegated = false; /* 0.0.21: la delegación de toques en POIs también es nueva con el mapa. */
+  styleLoading = true; /* 0.0.21: el estilo empieza cargando; las ráfagas de API esperan. */
+  styleLoadedFlag = false;
   map = new mapboxgl.Map({
     container: 'map',
     style: getMapStyle().url,
@@ -1439,15 +1681,26 @@ function initMap() {
   map.addControl(geo);
   geoControl = geo; /* 0.0.20: referencia para re-encender el seguimiento si el toque lo apagó. */
   attachGpsButtonFix(); /* 0.0.20: el botón GPS debe centrar siempre al tocarlo (ver abajo). */
+  attachPoiTapDelegation(); /* 0.0.21: toques en marcadores POI por delegación en el contenedor. */
   geo.on('geolocate', function (e) {
     /* Misma entrada que la petición directa de init() (0.0.18): al
        llegar el GPS se vuelve a pedir los POIs alrededor del usuario. */
     if (e && e.coords) onUserLocation(e.coords.longitude, e.coords.latitude, e.coords.accuracy);
+    updateGpsDiag('geolocate');
   });
   geo.on('error', function () {
     showNoGpsNotice();
+    updateGpsDiag('geo-error');
   });
   map.on('load', function () {
+    /* 0.0.21: el estilo inicial ya cargó; las ráfagas de API pueden correr. */
+    styleLoading = false;
+    styleLoadedFlag = true;
+    poiFetchPending = false; /* La carga de abajo ya pide los POIs. */
+    cancelStyleRetry();
+    styleRetryDone = false;
+    var rb0 = $('btn-retry-style');
+    if (rb0) rb0.hidden = true;
     renderMarkers();
     renderPoiToggles();
     fetchPois(true);
@@ -1462,14 +1715,25 @@ function initMap() {
     try { geo.trigger(); } catch (e) { /* Sin permiso: se sigue sin ubicación. */ }
     attachGpsButtonFix(); /* 0.0.20: el botón ya existe tras el permiso; por si no existía al crear el mapa. */
     setTimeout(attachGpsButtonFix, 1000); /* 0.0.20: respaldo por si el permiso tardó en resolverse. */
+    updateGpsDiag('load');
   });
   map.on('style.load', function () {
     /* Cambiar de estilo borra las capas y fuentes propias (la ruta
        dibujada) y puede dejar los marcadores desincronizados: reponer
        todo. Los controles (navegación, GPS) y los popups sobreviven
        porque son DOM, no capas del estilo. */
+    /* 0.0.21: el estilo nuevo ya cargó; lo que quedó en espera mientras
+       cargaba se vacía con debounce (no junto a la ráfaga de mosaicos). */
+    styleLoading = false;
+    styleLoadedFlag = true;
+    cancelStyleRetry();
+    styleRetryDone = false;
+    var rb1 = $('btn-retry-style');
+    if (rb1) rb1.hidden = true;
     renderMarkers();
     if (currentRouteGeometry) drawRoute(currentRouteGeometry);
+    schedulePoiFlush();
+    updateGpsDiag('style-load');
   });
   /* Red de seguridad (0.0.17): si el 'load' inicial no se dispara (p. ej.
      la carga del estilo falló con 429 y el mapa quedó sin pines ni
@@ -1491,10 +1755,26 @@ function initMap() {
   if (typeof ResizeObserver !== 'undefined') {
     var mapEl = $('map');
     if (mapEl) {
+      /* 0.0.21: en el móvil la barra del navegador al aparecer/desaparecer
+         cambia el alto del contenedor y cada cambio llamaba a map.resize(),
+         que puede pedir mosaicos nuevos en bucle (sospecha del 429 de
+         satélite). Solo redimensionar si el tamaño cambió de verdad
+         (>1 px) y con debounce de 150 ms. */
       var mapSizeObserver = new ResizeObserver(function () {
-        try { map.resize(); } catch (e) { /* Sin mapa: seguir. */ }
-        positionMapCards();
+        var w = mapEl.clientWidth, h = mapEl.clientHeight;
+        if (mapSizeLast && Math.abs(w - mapSizeLast.w) <= 1 && Math.abs(h - mapSizeLast.h) <= 1) return;
+        mapSizeLast = { w: w, h: h };
+        if (mapResizeTimer) clearTimeout(mapResizeTimer);
+        mapResizeTimer = setTimeout(function () {
+          mapResizeTimer = null;
+          try { map.resize(); } catch (e) { /* Sin mapa: seguir. */ }
+          positionMapCards();
+        }, 150);
       });
+      /* El tamaño inicial es la referencia, no un cambio: sin esto, la
+         primera notificación del observador (que llega con el tamaño
+         inicial) pediría un map.resize() innecesario al arrancar. */
+      mapSizeLast = { w: mapEl.clientWidth, h: mapEl.clientHeight };
       mapSizeObserver.observe(mapEl);
     }
   }
@@ -1508,13 +1788,30 @@ function initMap() {
     if (isNaN(status)) status = null;
     var msg = (typeof err.message === 'string' ? err.message : '').trim();
     if (msg.length > 120) msg = msg.slice(0, 120) + '…';
+    /* 0.0.21: guardar el último error para el diagnóstico GPS y liberar
+       la espera de estilo (si el estilo falla, lo en espera no debe
+       quedarse atascado; se vacía con debounce). */
+    lastMapError = { status: status, message: msg };
+    styleLoading = false;
+    schedulePoiFlush();
     var detail = msg ? ' ' + msg.toUpperCase() : '';
     if (status === 429) {
       /* Límite de velocidad por minuto de Mapbox (8 dic 2026, reporte de
          Alex; el contador se reinicia cada 60 s): no es la llave ni el
-         plan mensual. Sin reintentos automáticos: se le dice al usuario
-         que espere un minuto y recargue una vez. */
-      showNotice('ERROR DEL MAPA (429): DEMASIADAS PETICIONES POR MINUTO. ESPERA UN MINUTO Y RECARGA LA PÁGINA UNA VEZ. NO ES TU LLAVE NI TU PLAN.');
+         plan mensual. El satélite lo dispara solo: su estilo pide foto
+         raster + calles vectoriales a la vez, el doble de mosaicos en
+         una ráfaga (Alex esperó un minuto, cambió a satélite una sola
+         vez y volvió a dar 429). Un solo reintento automático del estilo
+         tras ~60 s si el estilo no llegó a cargar; si solo fallan
+         mosaicos, el reintento es manual con el botón. */
+      if (getMapStyle().id === 'satellite') {
+        showNotice('ERROR DEL MAPA (429) EN SATÉLITE: EL ESTILO SATÉLITE PIDE EL DOBLE DE IMÁGENES (FOTO + CALLES) Y SE ALCANZÓ EL LÍMITE POR MINUTO. SE REINTENTARÁ SOLO EN ~60 S, O TOCA REINTENTAR. NO ES TU LLAVE NI TU PLAN.');
+      } else {
+        showNotice('ERROR DEL MAPA (429): DEMASIADAS PETICIONES POR MINUTO. SE REINTENTARÁ SOLO EN ~60 S, O TOCA REINTENTAR. NO ES TU LLAVE NI TU PLAN.');
+      }
+      var rb2 = $('btn-retry-style');
+      if (rb2) rb2.hidden = false;
+      if (!styleLoadedFlag) scheduleStyleRetry();
     } else if (status === 401 || status === 403) {
       showNotice('ERROR DEL MAPA (' + status + '): MAPBOX RECHAZÓ TU LLAVE. REVÍSALA EN AJUSTES.' + detail);
     } else if (status) {
@@ -1524,6 +1821,7 @@ function initMap() {
     } else {
       showNotice('EL MAPA DE MAPBOX DIO UN ERROR SIN DETALLE. PRUEBA RECARGAR LA PÁGINA.');
     }
+    updateGpsDiag('error-mapa');
   });
 }
 
@@ -2669,6 +2967,23 @@ function init() {
 
   /* Reintento manual del login de Google (si GIS no cargó). */
   $('btn-gis-retry').addEventListener('click', retryGoogleSignIn);
+
+  /* Botón propio para centrar en mi ubicación (0.0.21, pedido de Alex):
+     el GeolocateControl de Mapbox es un interruptor de seguimiento, no
+     un botón de centrar; este botón es solo de la app y siempre centra,
+     sin depender del estado interno del control. */
+  var centerBtn = $('btn-center-gps');
+  if (centerBtn) {
+    centerBtn.addEventListener('click', function () {
+      flash('GPS: CENTRANDO EN TU UBICACIÓN…');
+      centerOnUser();
+      updateGpsDiag('tap-propio');
+    });
+  }
+  /* Reintento manual del estilo del mapa tras un 429 (0.0.21). */
+  var retryStyleBtn = $('btn-retry-style');
+  if (retryStyleBtn) retryStyleBtn.addEventListener('click', function () { retryStyleNow(); });
+  updateGpsDiag('init');
 
   /* Selector de estilo del mapa (oscuro / calles / satélite): el estilo
      elegido se guarda y se recuerda al reabrir. */
