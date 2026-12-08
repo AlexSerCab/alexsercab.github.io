@@ -903,25 +903,121 @@ function renderUserBox() {
   }
 }
 
+/* ---------------- Login Google (GIS): carga robusta ----------------
+ * (8 dic 2026) El aviso anterior decía "(SIN CONEXIÓN)" aunque hubiera
+ * red: solo comprobaba si `google` existía en DOMContentLoaded y en
+ * window load, y nunca volvía a inyectar el script. En Safari de iPhone
+ * el script puede fallar por un bloqueador de contenido (AdGuard,
+ * 1Blocker) o un DNS con bloqueo de anuncios que bloquea
+ * accounts.google.com, o por un fallo transitorio de red. Por eso ahora:
+ * se reinyecta el script hasta 3 veces con espera creciente, se
+ * distingue "sin internet" de "Google bloqueado", y hay botón de
+ * reintento. El service worker NO intercepta peticiones cross-origin
+ * (las deja pasar a red), así que no es la causa. */
+
+var GIS_URL = 'https://accounts.google.com/gsi/client';
+var GIS_MAX_ATTEMPTS = 3;
+var gisState = 'idle'; /* idle | loading | ready | failed */
+var gisAttempts = 0;
+
+function gisReady() {
+  return (typeof google !== 'undefined' && google.accounts && google.accounts.id);
+}
+
+function hideNotice() {
+  $('notice').hidden = true;
+}
+
+/* Mensaje honesto: sin internet de verdad vs. script de Google bloqueado. */
+function showGisFailed() {
+  if (!navigator.onLine) {
+    showNotice('SIN CONEXIÓN A INTERNET: EL INICIO DE SESIÓN CON GOOGLE NECESITA RED. REVISA TU CONEXIÓN Y TOCA REINTENTAR.');
+  } else {
+    showNotice('GOOGLE NO PUDO CARGAR EL INICIO DE SESIÓN EN ESTE NAVEGADOR. SUELE SER UN BLOQUEADOR DE CONTENIDO DE SAFARI (AJUSTES → SAFARI → EXTENSIONES) O UN DNS CON BLOQUEO DE ANUNCIOS QUE BLOQUEA ACCOUNTS.GOOGLE.COM. DESACTÍVALO PARA ESTE SITIO O TOCA REINTENTAR. EL RESTO DE LA APP SIGUE FUNCIONANDO.');
+  }
+  $('btn-gis-retry').hidden = false;
+}
+
+/* Inyecta el script de GIS y avisa si quedó disponible. */
+function loadGisScript(onDone) {
+  if (gisReady()) { onDone(true); return; }
+  var s = document.createElement('script');
+  s.src = GIS_URL;
+  s.async = true;
+  var done = false;
+  function finish(ok) {
+    if (done) return;
+    done = true;
+    s.onload = s.onerror = null;
+    onDone(ok);
+  }
+  s.onload = function () {
+    /* El script cargó: esperar un instante a que defina google.accounts. */
+    setTimeout(function () { finish(gisReady()); }, 150);
+  };
+  s.onerror = function () { finish(false); };
+  document.head.appendChild(s);
+  /* Respaldo por si onload/onerror no disparan (Safari): re-checar a los 8 s. */
+  setTimeout(function () { if (!done && gisReady()) finish(true); }, 8000);
+}
+
+function finishGisInit() {
+  gisState = 'ready';
+  hideNotice();
+  $('btn-gis-retry').hidden = true;
+  try {
+    google.accounts.id.initialize({
+      client_id: GOOGLE_CLIENT_ID,
+      callback: handleCredential
+    });
+    google.accounts.id.renderButton($('google-btn'), {
+      theme: 'filled_black',
+      size: 'large',
+      text: 'signin_with',
+      shape: 'rectangular'
+    });
+  } catch (e) {
+    gisState = 'failed';
+    showNotice('GOOGLE RECHAZÓ EL INICIO DE SESIÓN EN ESTE NAVEGADOR (RASTREO ENTRE SITIOS BLOQUEADO). REVISA AJUSTES → SAFARI → "PREVENIR EL RASTREO ENTRE SITIOS" O EL BLOQUEADOR DE CONTENIDO. EL RESTO DE LA APP SIGUE FUNCIONANDO.');
+    $('btn-gis-retry').hidden = false;
+    return;
+  }
+  initCalendarClient();
+}
+
 function initGoogleSignIn() {
   if (!GOOGLE_CLIENT_ID) {
     showNotice('FALTA EL CLIENT ID DE GOOGLE: EL INICIO DE SESIÓN NO ESTÁ DISPONIBLE.');
     return;
   }
-  if (typeof google === 'undefined' || !google.accounts || !google.accounts.id) {
-    showNotice('NO SE PUDO CARGAR GOOGLE IDENTITY SERVICES (SIN CONEXIÓN). EL LOGIN NO ESTÁ DISPONIBLE AHORA.');
+  if (gisState === 'ready' || gisState === 'loading') return;
+  if (gisReady()) { finishGisInit(); return; }
+  if (gisAttempts >= GIS_MAX_ATTEMPTS) {
+    gisState = 'failed';
+    showGisFailed();
     return;
   }
-  google.accounts.id.initialize({
-    client_id: GOOGLE_CLIENT_ID,
-    callback: handleCredential
+  gisAttempts++;
+  gisState = 'loading';
+  loadGisScript(function (ok) {
+    if (ok && gisReady()) { finishGisInit(); return; }
+    gisState = 'idle';
+    if (gisAttempts < GIS_MAX_ATTEMPTS) {
+      /* Reintento con espera creciente (1.5 s, 3 s). */
+      setTimeout(initGoogleSignIn, gisAttempts * 1500);
+    } else {
+      gisState = 'failed';
+      showGisFailed();
+    }
   });
-  google.accounts.id.renderButton($('google-btn'), {
-    theme: 'filled_black',
-    size: 'large',
-    text: 'signin_with',
-    shape: 'rectangular'
-  });
+}
+
+function retryGoogleSignIn() {
+  gisAttempts = 0;
+  gisState = 'idle';
+  hideNotice();
+  $('btn-gis-retry').hidden = true;
+  initGoogleSignIn();
 }
 
 function logout() {
@@ -1253,6 +1349,8 @@ function init() {
   window.addEventListener('online', function () {
     $('map-offline').hidden = true;
     if (!map) initMap();
+    /* Si el login de Google había fallado, reintentar al volver la red. */
+    if (gisState === 'failed' && !profile) retryGoogleSignIn();
   });
 
   restoreSession();
@@ -1268,6 +1366,9 @@ function init() {
     if (!profile && $('google-btn').children.length === 0) initGoogleSignIn();
     if (!calTokenClient) initCalendarClient();
   });
+
+  /* Reintento manual del login de Google (si GIS no cargó). */
+  $('btn-gis-retry').addEventListener('click', retryGoogleSignIn);
 
   /* Llave de Mapbox y ajustes */
   $('btn-settings').addEventListener('click', openSettings);

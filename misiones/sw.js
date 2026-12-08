@@ -5,7 +5,7 @@
 
 'use strict';
 
-var CACHE_NAME = 'misiones-v3';
+var CACHE_NAME = 'misiones-v4'; /* v4 (8 dic 2026): carga robusta de GIS. */
 var APP_SHELL = [
   './',
   './index.html',
