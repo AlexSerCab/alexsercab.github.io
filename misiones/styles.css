@@ -704,6 +704,73 @@ button { cursor: pointer; }
   text-transform: uppercase;
 }
 
+/* ---------- Modo Editar en la vista MISIÓNES (0.4.0) ----------
+ * Botón EDITAR junto al título del filtro; barra de acciones pegada
+ * arriba al desplazar la lista (sticky dentro de .view-scroll). */
+.misiones-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+.misiones-head .filter-title { flex: 1; min-width: 0; margin: 0; }
+.btn-edit-mode { flex: none; }
+.edit-bar {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: var(--panel);
+  border: 2px solid var(--vice-pink);
+  padding: 8px 10px;
+  margin-bottom: 10px;
+}
+.edit-count {
+  flex: 1;
+  min-width: 0;
+  font-size: 12px;
+  font-weight: 900;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.edit-bar .btn { flex: none; padding: 8px 10px; font-size: 12px; }
+.edit-bar .btn:disabled { opacity: 0.35; }
+/* Fila en modo Editar: casilla a la izquierda del botón de misión. */
+.mission-row.edit { display: flex; align-items: stretch; gap: 8px; }
+.mission-row.edit .mission-item { flex: 1; min-width: 0; }
+.mission-check {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  margin: auto 0;
+  accent-color: var(--vice-pink);
+}
+/* Fila de misión oculta (sección OCULTAS): título + pastilla + MOSTRAR. */
+.hidden-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  opacity: 0.65;
+  padding: 8px 10px;
+}
+.hidden-title {
+  flex: 1;
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 700;
+  text-transform: uppercase;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.btn-hidden-show { flex: none; }
+
 /* ---------- Selector de estilo del mapa (0.2.0, render) ----------
  * Un solo botón de capas a la derecha, bajo el zoom; abre el menú con
  * OSCURO / CALLES / SATÉLITE. */
@@ -1508,11 +1575,21 @@ button { cursor: pointer; }
 
 .cat-list { display: flex; flex-direction: column; gap: 6px; margin: 8px 0 12px; }
 
+/* Fila de categoría (0.4.0): contenedor con el botón principal (abre
+   el selector de icono) y las flechas ↑/↓ para reordenar. */
 .cat-row {
+  display: flex;
+  align-items: stretch;
+  gap: 6px;
+  width: 100%;
+}
+
+.cat-row-main {
+  flex: 1;
+  min-width: 0;
   display: flex;
   align-items: center;
   gap: 10px;
-  width: 100%;
   background: var(--panel-2);
   border: 2px solid var(--line);
   color: var(--text);
@@ -1523,6 +1600,21 @@ button { cursor: pointer; }
   letter-spacing: 0.04em;
   text-align: left;
 }
+
+.cat-row-order { display: flex; flex-direction: column; gap: 4px; flex: none; }
+
+.cat-order-btn {
+  width: 34px;
+  flex: 1;
+  background: var(--panel-2);
+  border: 2px solid var(--line);
+  color: var(--text);
+  font-size: 14px;
+  line-height: 1;
+  padding: 2px 0;
+}
+
+.cat-order-btn:disabled { opacity: 0.3; }
 
 .cat-row-icon { display: flex; width: 24px; height: 24px; flex: none; }
 .cat-row-icon svg { width: 24px; height: 24px; }

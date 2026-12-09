@@ -5,7 +5,7 @@
 
 'use strict';
 
-var CACHE_NAME = 'misiones-v0.3.0'; /* 0.3.0 (8 dic 2026): modo navegación (NAVEGAR tras trazar ruta, seguimiento en vivo con watchPosition, barra superior con distancia/tiempo/giro, SALIR, re-ruta al desviarse). */
+var CACHE_NAME = 'misiones-v0.4.0'; /* 0.4.0 (8 dic 2026): gestión de misiones (modo Editar con selección múltiple, ocultar/mostrar, eliminar en lote con títulos descartados) y reordenar categorías. */
 var APP_SHELL = [
   './',
   './index.html',

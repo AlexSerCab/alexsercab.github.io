@@ -110,10 +110,20 @@
       <button id="btn-new-mission" type="button" class="btn-new-mission">+ NUEVA MISIÓN</button>
     </section>
 
-    <!-- Vista MISIÓNES: la lista de misiones actual. -->
+    <!-- Vista MISIÓNES: la lista de misiones actual. Modo Editar
+         (0.4.0): botón EDITAR para la selección múltiple con casillas
+         y barra de acciones (OCULTAR / ELIMINAR). -->
     <section id="view-misiones" class="view" hidden>
       <div class="view-scroll">
-        <h2 id="filter-title" class="filter-title">TODAS LAS MISIONES</h2>
+        <div class="misiones-head">
+          <h2 id="filter-title" class="filter-title">TODAS LAS MISIONES</h2>
+          <button id="btn-edit-mode" type="button" class="btn btn-edit-mode">EDITAR</button>
+        </div>
+        <div id="edit-bar" class="edit-bar" hidden>
+          <span id="edit-count" class="edit-count">0 SELECCIONADAS</span>
+          <button id="btn-edit-hide" type="button" class="btn" disabled>OCULTAR</button>
+          <button id="btn-edit-delete" type="button" class="btn btn-danger" disabled>ELIMINAR</button>
+        </div>
         <div id="mission-list" class="mission-list"></div>
         <p id="empty-list" class="empty-list" hidden>NO HAY MISIONES AQUÍ. CREA LA PRIMERA.</p>
       </div>
@@ -154,7 +164,7 @@
         <div id="user-profile" class="user-profile" hidden>
           <button id="btn-logout" type="button">SALIR</button>
         </div>
-        <p class="footer">TUS DATOS VIVEN SOLO EN ESTE DISPOSITIVO. NADA SE SUBE A UN SERVIDOR. · VERSIÓN 0.3.0</p>
+        <p class="footer">TUS DATOS VIVEN SOLO EN ESTE DISPOSITIVO. NADA SE SUBE A UN SERVIDOR. · VERSIÓN 0.4.0</p>
       </div>
     </section>
   </div>
@@ -188,7 +198,7 @@
     <div class="legend-section">
       <h3>CREAR CATEGORÍA</h3>
       <div class="cat-settings">
-        <p class="hint">TOCA UNA CATEGORÍA PARA CAMBIAR SU ICONO.</p>
+        <p class="hint">TOCA UNA CATEGORÍA PARA CAMBIAR SU ICONO. LAS FLECHAS ↑ ↓ CAMBIAN EL ORDEN.</p>
         <div id="cat-list" class="cat-list"></div>
         <div class="cat-add">
           <input id="cat-new-name" type="text" placeholder="Nombre de la categoría" maxlength="40">

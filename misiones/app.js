@@ -75,36 +75,48 @@ function loadCategories() {
     if (!Array.isArray(stored)) stored = [];
   } catch (e) { stored = []; }
   categories = [];
-  /* Base 4 primero, siempre, en este orden. Si el usuario cambió el
-     icono de una base, se respeta lo guardado. */
-  BASE_CATEGORIES.forEach(function (b) {
-    var saved = null;
-    for (var i = 0; i < stored.length; i++) {
-      if (stored[i] && stored[i].id === b.id) { saved = stored[i]; break; }
-    }
-    categories.push({
-      id: b.id,
-      name: b.name,
-      icon: (saved && saved.icon) || b.icon,
-      color: b.color,
-      base: true
-    });
-  });
-  /* Extras guardadas, en el orden en que se crearon; sin duplicar las
-     base y con valores por defecto si falta un campo. */
+  /* 0.4.0: el ORDEN GUARDADO manda (el usuario puede reordenar, bases
+     incluidas). Se recorre lo guardado en su orden: las bases con sus
+     valores base (icono guardado si se cambió) y las extras con sus
+     valores guardados. Las bases que falten (p. ej. versión nueva con
+     otra base) se añaden al final, en orden base. Antes se reconstruía
+     base-primero en orden fijo y cualquier reorden se perdía al recargar. */
   stored.forEach(function (s) {
     if (!s || !s.id || !s.name) return;
     if (categoryById(s.id)) return;
-    /* 0.1.1: el color fijo por icono (p. ej. Finanzas morado) gana
-       sobre el guardado, para migrar las creadas en la 0.1.0. */
-    var extraIcon = s.icon || iconForName(s.name);
-    categories.push({
-      id: s.id,
-      name: s.name,
-      icon: extraIcon,
-      color: CATEGORY_ICON_COLORS[extraIcon] || s.color || CATEGORY_COLOR_PALETTE[0],
-      base: false
-    });
+    var b = null;
+    BASE_CATEGORIES.forEach(function (x) { if (x.id === s.id) b = x; });
+    if (b) {
+      categories.push({
+        id: b.id,
+        name: b.name,
+        icon: s.icon || b.icon,
+        color: b.color,
+        base: true
+      });
+    } else {
+      /* 0.1.1: el color fijo por icono (p. ej. Finanzas morado) gana
+         sobre el guardado, para migrar las creadas en la 0.1.0. */
+      var extraIcon = s.icon || iconForName(s.name);
+      categories.push({
+        id: s.id,
+        name: s.name,
+        icon: extraIcon,
+        color: CATEGORY_ICON_COLORS[extraIcon] || s.color || CATEGORY_COLOR_PALETTE[0],
+        base: false
+      });
+    }
+  });
+  BASE_CATEGORIES.forEach(function (b) {
+    if (!categoryById(b.id)) {
+      categories.push({
+        id: b.id,
+        name: b.name,
+        icon: b.icon,
+        color: b.color,
+        base: true
+      });
+    }
   });
   saveCategories();
 }
@@ -388,6 +400,39 @@ function flash(msg) {
 /* ---------------- Persistencia por usuario ---------------- */
 function storeKey() { return 'misiones:' + userId; }
 
+/* ---------------- Títulos descartados (0.4.0) ----------------
+ * Al borrar una misión, su título queda descartado (por usuario, en
+ * localStorage): la importación no lo vuelve a ofrecer —ni como
+ * pendiente, ni en AGREGAR TODAS/SELECCIÓN—, hasta que el usuario lo
+ * vuelva a agregar a mano desde el panel de sugerencias. */
+var dismissedTitles = []; /* Títulos normalizados (minúsculas, sin espacios). */
+function dismissedKey() { return 'misiones:dismissed:' + userId; }
+function normTitle(t) { return (t || '').trim().toLowerCase(); }
+function loadDismissedTitles() {
+  try {
+    var raw = localStorage.getItem(dismissedKey());
+    dismissedTitles = raw ? JSON.parse(raw) : [];
+    if (!Array.isArray(dismissedTitles)) dismissedTitles = [];
+  } catch (e) { dismissedTitles = []; }
+}
+function saveDismissedTitles() {
+  try { localStorage.setItem(dismissedKey(), JSON.stringify(dismissedTitles)); } catch (e) { /* Ignorar. */ }
+}
+function isTitleDismissed(title) { return dismissedTitles.indexOf(normTitle(title)) !== -1; }
+function dismissTitle(title) {
+  var t = normTitle(title);
+  if (!t || dismissedTitles.indexOf(t) !== -1) return;
+  dismissedTitles.push(t);
+  saveDismissedTitles();
+}
+function undismissTitle(title) {
+  var t = normTitle(title);
+  var i = dismissedTitles.indexOf(t);
+  if (i === -1) return;
+  dismissedTitles.splice(i, 1);
+  saveDismissedTitles();
+}
+
 function loadMissions() {
   try {
     var raw = localStorage.getItem(storeKey());
@@ -495,6 +540,8 @@ function renderHUD() {
   var rank = rankFor(lvl);
   var active = 0, done = 0;
   for (var i = 0; i < missions.length; i++) {
+    /* 0.4.0: las ocultas no cuentan en activas/completadas. */
+    if (missions[i].hidden) continue;
     if (missions[i].completed) done++; else active++;
   }
   var pct = xp % 100;
@@ -508,7 +555,7 @@ function renderHUD() {
     if (RANKS[i].level > lvl) { next = RANKS[i]; break; }
   }
   setText('rangos-next', next ? ('TE FALTAN ' + ((next.level - 1) * 100 - xp) + ' XP PARA ' + next.name) : 'RANGO MÁXIMO ALCANZADO');
-  setText('rangos-counts', active + '/' + missions.length + ' activas · ' + done + ' completadas');
+  setText('rangos-counts', active + '/' + (active + done) + ' activas · ' + done + ' completadas');
   setText('perfil-level', String(lvl));
   setText('perfil-xp', String(xp));
   var pf = $('perfil-fill');
@@ -1621,8 +1668,19 @@ function missionDistanceText(m) {
 
 function appendMissionRow(list, m) {
   var row = document.createElement('div');
-  row.className = 'mission-row';
+  row.className = 'mission-row' + (editMode ? ' edit' : '');
   row.setAttribute('data-mission-id', m.id);
+  /* 0.4.0 (modo Editar): casilla a la izquierda de la fila; tocar la
+     fila marca/desmarca en vez de abrir el detalle. */
+  if (editMode) {
+    var cb = document.createElement('input');
+    cb.type = 'checkbox';
+    cb.className = 'mission-check';
+    cb.checked = !!editSelected[m.id];
+    cb.setAttribute('aria-label', 'Seleccionar ' + m.title);
+    cb.addEventListener('click', function (e) { e.stopPropagation(); toggleEditSelection(m.id); });
+    row.appendChild(cb);
+  }
   var btn = document.createElement('button');
   btn.type = 'button';
   btn.className = 'mission-item' + (m.completed ? ' completed' : '') +
@@ -1661,7 +1719,11 @@ function appendMissionRow(list, m) {
       '</span>' : '') +
     '</span>' +
     '<span class="mission-xp">+' + (m.xp || XP_PER_MISSION) + ' XP</span>';
-  btn.addEventListener('click', function () { selectMission(m.id, true, true); });
+  btn.addEventListener('click', function () {
+    /* 0.4.0: en modo Editar, tocar la fila marca/desmarca. */
+    if (editMode) { toggleEditSelection(m.id); return; }
+    selectMission(m.id, true, true);
+  });
   row.appendChild(btn);
   list.appendChild(row);
 }
@@ -1682,7 +1744,8 @@ function renderFilters() {
   function countActive(catId) {
     var n = 0;
     missions.forEach(function (m) {
-      if (!m.completed && (catId === 'todas' || m.type === catId)) n++;
+      /* 0.4.0: las ocultas no cuentan en la leyenda. */
+      if (!m.hidden && !m.completed && (catId === 'todas' || m.type === catId)) n++;
     });
     return n;
   }
@@ -1742,6 +1805,11 @@ function setLegendOpen(open) {
   if (!legend) return;
   legend.classList.toggle('open', !!open);
   if (scrim) scrim.hidden = !open;
+  /* 0.4.0 (bug 0.3.0: #cat-list nacía vacía porque renderCategorySettings
+     solo se llamaba desde openSettings(), que no tiene quien la llame):
+     al abrir el cajón, la lista de categorías siempre se dibuja, para
+     que esté poblada y fresca (p. ej. tras cargar listas de Tasks). */
+  if (open) renderCategorySettings();
 }
 
 /* Vistas de la pantalla principal (0.2.0, render de Alex): mapa a
@@ -1855,21 +1923,66 @@ function preloadSuggestions() {
   fetchTaskLists(true);
 }
 
-/* Lista de categorías en la sección CREAR CATEGORÍA del cajón: tocar una abre el selector de icono. */
+/* Lista de categorías en la sección CREAR CATEGORÍA del cajón (0.4.0):
+   cada fila es un contenedor con el botón principal (tocarlo abre el
+   selector de icono, con el cajón abierto) y las flechas ↑/↓ para
+   reordenar (sin arrastre: lo más robusto en móvil). Las 4 base también
+   se pueden reordenar. Se dibuja en init() y cada vez que se abre el
+   cajón (bug 0.3.0: antes solo se llamaba desde openSettings(), que no
+   tiene quien la llame, y la lista nacía vacía). */
 function renderCategorySettings() {
   var list = $('cat-list');
   if (!list) return;
   list.innerHTML = '';
-  categories.forEach(function (c) {
-    var row = document.createElement('button');
-    row.type = 'button';
+  categories.forEach(function (c, idx) {
+    var row = document.createElement('div');
     row.className = 'cat-row';
-    row.innerHTML = '<span class="cat-row-icon">' + categoryIcon(c.id) + '</span>' +
+    row.setAttribute('data-category-id', c.id);
+    var main = document.createElement('button');
+    main.type = 'button';
+    main.className = 'cat-row-main';
+    main.innerHTML = '<span class="cat-row-icon">' + categoryIcon(c.id) + '</span>' +
       '<span class="cat-row-name">' + esc(c.name) + '</span>' +
       '<span class="cat-row-color" style="background:' + esc(c.color) + '"></span>';
-    row.addEventListener('click', function () { openIconPicker(c.id); });
+    main.addEventListener('click', function () { openIconPicker(c.id); });
+    row.appendChild(main);
+    var order = document.createElement('div');
+    order.className = 'cat-row-order';
+    var up = document.createElement('button');
+    up.type = 'button';
+    up.className = 'cat-order-btn';
+    up.textContent = '↑';
+    up.setAttribute('aria-label', 'Subir ' + c.name);
+    up.disabled = idx === 0;
+    up.addEventListener('click', function () { moveCategory(c.id, -1); });
+    var down = document.createElement('button');
+    down.type = 'button';
+    down.className = 'cat-order-btn';
+    down.textContent = '↓';
+    down.setAttribute('aria-label', 'Bajar ' + c.name);
+    down.disabled = idx === categories.length - 1;
+    down.addEventListener('click', function () { moveCategory(c.id, 1); });
+    order.appendChild(up);
+    order.appendChild(down);
+    row.appendChild(order);
     list.appendChild(row);
   });
+}
+
+/* Mover una categoría un lugar arriba (dir -1) o abajo (dir +1) y
+   guardar el orden: se refleja en leyenda, filtros y formulario. */
+function moveCategory(id, dir) {
+  var i = -1;
+  for (var j = 0; j < categories.length; j++) { if (categories[j].id === id) { i = j; break; } }
+  if (i < 0) return;
+  var k = i + dir;
+  if (k < 0 || k >= categories.length) return;
+  var tmp = categories[i];
+  categories[i] = categories[k];
+  categories[k] = tmp;
+  saveCategories();
+  renderCategorySettings();
+  renderAll();
 }
 
 /* Selector de icono (rejilla de los 20) para una categoría. El cambio
@@ -1896,6 +2009,11 @@ function openIconPicker(catId) {
     grid.appendChild(b);
   });
   $('icon-picker').hidden = false;
+  /* 0.4.0 (bug 0.3.0): el selector vive dentro del cajón con scroll; si
+     está bajo el pliegue, bajar hasta él para que quede visible. El
+     cajón se queda abierto: nada aquí lo cierra. */
+  var picker = $('icon-picker');
+  if (picker && picker.scrollIntoView) picker.scrollIntoView({ block: 'nearest' });
 }
 
 function addCategoryFromInput() {
@@ -1930,10 +2048,14 @@ function renderList() {
   list.innerHTML = '';
   var shown = filteredMissions();
   $('empty-list').hidden = shown.length !== 0;
+  /* 0.4.0: las ocultas no van en activas/completadas; van en su propia
+     sección al final, con MOSTRAR para traerlas de vuelta. */
+  var visible = shown.filter(function (m) { return !m.hidden; });
+  var hiddenMs = shown.filter(function (m) { return !!m.hidden; });
   /* Activas arriba y completadas agrupadas en su propia sección, como
      en el Space personal: no desaparecen, quedan con su XP ganado. */
-  var active = shown.filter(function (m) { return !m.completed; });
-  var done = shown.filter(function (m) { return m.completed; });
+  var active = visible.filter(function (m) { return !m.completed; });
+  var done = visible.filter(function (m) { return m.completed; });
   active.forEach(function (m) { appendMissionRow(list, m); });
   if (done.length) {
     var head = document.createElement('div');
@@ -1942,7 +2064,110 @@ function renderList() {
     list.appendChild(head);
     done.forEach(function (m) { appendMissionRow(list, m); });
   }
+  if (hiddenMs.length) {
+    var hhead = document.createElement('div');
+    hhead.className = 'mission-group-head';
+    hhead.textContent = 'OCULTAS · ' + hiddenMs.length;
+    list.appendChild(hhead);
+    hiddenMs.forEach(function (m) { appendHiddenRow(list, m); });
+  }
   placePanel(panel);
+}
+
+/* ---------------- Modo Editar (0.4.0) ----------------
+ * Selección múltiple en la vista MISIÓNES para OCULTAR o ELIMINAR en
+ * lote. Entrar al modo cierra el panel de detalle y limpia la
+ * selección; salir no cambia nada. */
+var editMode = false;
+var editSelected = {}; /* id → true */
+function setEditMode(on) {
+  editMode = !!on;
+  editSelected = {};
+  var btn = $('btn-edit-mode');
+  if (btn) btn.textContent = editMode ? '✕ CANCELAR' : 'EDITAR';
+  var bar = $('edit-bar');
+  if (bar) bar.hidden = !editMode;
+  if (editMode) {
+    var panel = $('mission-panel');
+    if (panel) panel.hidden = true;
+    selectedId = null;
+  }
+  updateEditBar();
+  renderList();
+}
+function toggleEditSelection(id) {
+  if (editSelected[id]) delete editSelected[id]; else editSelected[id] = true;
+  updateEditBar();
+  renderList();
+}
+function editSelectedMissions() {
+  var out = [];
+  for (var i = 0; i < missions.length; i++) {
+    if (editSelected[missions[i].id]) out.push(missions[i]);
+  }
+  return out;
+}
+function updateEditBar() {
+  var n = editSelectedMissions().length;
+  var c = $('edit-count');
+  if (c) c.textContent = n + (n === 1 ? ' SELECCIONADA' : ' SELECCIONADAS');
+  var hb = $('btn-edit-hide');
+  if (hb) hb.disabled = n === 0;
+  var db = $('btn-edit-delete');
+  if (db) db.disabled = n === 0;
+}
+function hideSelectedMissions() {
+  var sel = editSelectedMissions();
+  if (!sel.length) return;
+  sel.forEach(function (m) { m.hidden = true; });
+  saveMissions();
+  setEditMode(false);
+  renderAll();
+  flash(sel.length === 1 ? 'MISIÓN OCULTA. LA VERÁS EN OCULTAS.' : sel.length + ' MISIONES OCULTAS. LAS VERÁS EN OCULTAS.');
+}
+function deleteSelectedMissions() {
+  var sel = editSelectedMissions();
+  if (!sel.length) return;
+  if (!window.confirm('¿Eliminar ' + sel.length + (sel.length === 1 ? ' misión?' : ' misiones?') + ' No se podrán recuperar desde la app.')) return;
+  /* 0.4.0: los títulos quedan descartados para que la importación no
+     los vuelva a ofrecer. */
+  sel.forEach(function (m) { dismissTitle(m.title); });
+  missions = missions.filter(function (m) { return !editSelected[m.id]; });
+  saveMissions();
+  var panel = $('mission-panel');
+  if (panel) panel.hidden = true;
+  selectedId = null;
+  setEditMode(false);
+  renderAll();
+  flash(sel.length === 1 ? 'MISIÓN ELIMINADA.' : sel.length + ' MISIONES ELIMINADAS.');
+}
+
+/* Fila de misión oculta (sección OCULTAS): título + pastilla del tipo
+   + botón MOSTRAR para traerla de vuelta. */
+function appendHiddenRow(list, m) {
+  var row = document.createElement('div');
+  row.className = 'mission-row hidden-row';
+  row.setAttribute('data-mission-id', m.id);
+  var item = document.createElement('div');
+  item.className = 'hidden-item';
+  item.innerHTML =
+    '<span class="mission-cover" style="background:' + categoryColor(m.type) + '">' + categoryIcon(m.type) + '</span>' +
+    '<span class="hidden-title">' + esc(m.title) + '</span>' +
+    '<span class="mission-type-chip" style="color:' + categoryColor(m.type) + '">' + esc(categoryLabel(m.type)) + '</span>';
+  var show = document.createElement('button');
+  show.type = 'button';
+  show.className = 'btn btn-hidden-show';
+  show.textContent = 'MOSTRAR';
+  show.addEventListener('click', function () { unhideMission(m); });
+  item.appendChild(show);
+  row.appendChild(item);
+  list.appendChild(row);
+}
+function unhideMission(m) {
+  m.hidden = false;
+  saveMissions();
+  renderAll();
+  flash('MISIÓN VISIBLE OTRA VEZ: ' + m.title.toUpperCase());
 }
 
 /* Coloca el panel de detalle (0.2.0): el panel ya no se mueve dentro
@@ -2154,6 +2379,9 @@ function completeMission(m) {
 
 function deleteMission(m) {
   if (!window.confirm('¿Borrar la misión "' + m.title + '"?')) return;
+  /* 0.4.0: el título queda descartado para que la importación no lo
+     vuelva a ofrecer. */
+  dismissTitle(m.title);
   missions = missions.filter(function (x) { return x.id !== m.id; });
   saveMissions();
   selectedId = null;
@@ -2397,6 +2625,8 @@ function renderMarkers() {
   });
   markers = {};
   missions.forEach(function (m) {
+    /* 0.4.0: las ocultas no tienen pin. */
+    if (m.hidden) return;
     if (m.lat == null || m.lng == null) return;
     /* 0.1.1: la leyenda filtra también el mapa: con una categoría
        seleccionada, solo sus misiones tienen pin (y tarjeta). */
@@ -2437,7 +2667,8 @@ function renderMapCards() {
   try { zoom = map.getZoom(); } catch (e) { zoom = MIN_CARD_ZOOM; }
   if (zoom < MIN_CARD_ZOOM) return; /* Alejado: sin tarjetas (0.0.17). */
   missions.forEach(function (m) {
-    if (m.completed || m.lat == null || m.lng == null) return;
+    /* 0.4.0: las ocultas no tienen tarjeta. */
+    if (m.hidden || m.completed || m.lat == null || m.lng == null) return;
     /* 0.1.1: la leyenda filtra también el mapa (igual que los pines). */
     if (filter !== 'todas' && m.type !== filter) return;
     if (bounds && !bounds.contains([m.lng, m.lat])) return;
@@ -2505,7 +2736,7 @@ function positionMapCards() {
   Object.keys(mapCards).forEach(function (id) {
     var m = getMission(id);
     var el = mapCards[id];
-    if (!m || m.completed || m.lat == null || m.lng == null) { el.style.display = 'none'; return; }
+    if (!m || m.hidden || m.completed || m.lat == null || m.lng == null) { el.style.display = 'none'; return; }
     /* Al alejar (zoom < 12) o fuera de la zona visible, la tarjeta se
        oculta (0.0.17): antes se quedaba puesta aunque el pin ya no se
        viera, y al alejar mucho se seguían viendo todas. */
@@ -3137,6 +3368,7 @@ function saveForm(e) {
       m = {
         id: uid(), title: title, type: type, xp: xp, place: placeName,
         lat: lat, lng: lng, due: due, desc: desc, completed: false,
+        hidden: false, /* 0.4.0: las nuevas nacen visibles. */
         createdAt: Date.now(),
         items: title.toLowerCase() === SUPER_TITLE.toLowerCase() ? [] : null
       };
@@ -3310,6 +3542,7 @@ function fetchGoogleProfile(done) {
         userId = data.sub;
         try { localStorage.setItem('misiones:profile', JSON.stringify(profile)); } catch (e) { /* Ignorar. */ }
         loadMissions();
+        loadDismissedTitles(); /* 0.4.0: descartados del usuario que entra. */
         renderUserBox();
         renderAll();
         preloadSuggestions(); /* 0.2.0: insignias de importar con el conteo real. */
@@ -3327,6 +3560,7 @@ function setLoggedOut(msg) {
   userId = 'invitado';
   try { localStorage.removeItem('misiones:profile'); } catch (e) { /* Ignorar. */ }
   loadMissions();
+  loadDismissedTitles(); /* 0.4.0: descartados del invitado. */
   renderUserBox();
   renderAll();
   $('mission-panel').hidden = true;
@@ -3684,19 +3918,25 @@ function renderCalendarSuggestions(events, failedCalendars, silent) {
       (ev.location ? ' · ' + ev.location : '') +
       (ev.calendarName ? ' · ' + ev.calendarName : '');
     /* 0.1.1: casilla para AGREGAR SELECCIÓN (desmarcada por defecto;
-       desactivada si el evento ya es misión, que no se puede duplicar). */
-    var already = missionWithTitleExists(ev.summary || 'Evento sin título');
+       desactivada si el evento ya es misión, que no se puede duplicar).
+       0.4.0: un título descartado al borrar se muestra como
+       "VOLVER A AGREGAR" (botón activo): tocarlo lo quita de
+       descartados y lo importa de nuevo. */
+    var calTitle = ev.summary || 'Evento sin título';
+    var already = missionTitleActive(calTitle);
+    var dismissed = !already && isTitleDismissed(calTitle);
     var cb = document.createElement('input');
     cb.type = 'checkbox';
     cb.className = 'sug-check';
     cb.setAttribute('data-idx', String(i));
-    cb.disabled = already;
+    cb.disabled = already || dismissed;
     var btn = document.createElement('button');
     btn.type = 'button';
     btn.className = 'btn';
-    btn.textContent = already ? 'YA ESTÁ' : 'AGREGAR';
+    btn.textContent = already ? 'YA ESTÁ' : (dismissed ? 'VOLVER A AGREGAR' : 'AGREGAR');
     btn.disabled = already;
     btn.addEventListener('click', function () {
+      if (dismissed) undismissTitle(calTitle);
       addMissionFromEvent(ev);
       btn.disabled = true;
       btn.textContent = 'AGREGADA';
@@ -3737,6 +3977,7 @@ function addMissionFromEvent(ev) {
     due: start ? start.slice(0, 10) : '',
     desc: ev.description || '',
     completed: false,
+    hidden: false, /* 0.4.0: las importadas nacen visibles. */
     createdAt: Date.now(),
     items: null,
     sourceCalendar: ev.calendarName || ''
@@ -3830,12 +4071,23 @@ function isShoppingList(title) {
   return /compr|s[uú]per|mercado/i.test(title || '');
 }
 
-function missionWithTitleExists(title) {
-  var t = (title || '').trim().toLowerCase();
+/* ¿El título ya es una misión activa? (sin contar completadas: una
+   completada no bloquea re-importar su título, como antes). */
+function missionTitleActive(title) {
+  var t = normTitle(title);
+  if (!t) return false;
   for (var i = 0; i < missions.length; i++) {
     if (missions[i].title.trim().toLowerCase() === t && !missions[i].completed) return true;
   }
   return false;
+}
+
+function missionWithTitleExists(title) {
+  /* 0.4.0: también cuenta los títulos descartados al borrar y las
+     misiones ocultas (no están completadas, así que ya contaban): la
+     importación no re-ofrece ni unas ni otros. */
+  if (isTitleDismissed(title)) return true;
+  return missionTitleActive(title);
 }
 
 function getOrCreateSuperMission() {
@@ -3844,7 +4096,7 @@ function getOrCreateSuperMission() {
   }
   var m = {
     id: uid(), title: SUPER_TITLE, type: 'lista-de-compras', xp: XP_PER_MISSION,
-    place: '', lat: null, lng: null, due: '', completed: false, items: [],
+    place: '', lat: null, lng: null, due: '', completed: false, hidden: false, items: [],
     createdAt: Date.now()
   };
   missions.push(m);
@@ -3882,6 +4134,7 @@ function addTaskAsMission(task, listTitle) {
     due: task.due ? task.due.slice(0, 10) : '',
     desc: task.notes || '',
     completed: false,
+    hidden: false, /* 0.4.0: las importadas nacen visibles. */
     createdAt: Date.now(),
     items: null
   };
@@ -3915,6 +4168,10 @@ function renderTasksSuggestions(listsWithTasks, silent) {
       btn.type = 'button';
       btn.className = 'btn';
       var shopping = isShoppingList(listTitle);
+      /* 0.4.0: un título descartado al borrar se muestra como
+         "VOLVER A AGREGAR" (botón activo): tocarlo lo quita de
+         descartados y lo importa de nuevo. */
+      var taskDismissed = false;
       if (shopping) {
         /* Solo consulta: no crear la misión del súper solo por mostrar la lista. */
         var sup = null;
@@ -3925,10 +4182,13 @@ function renderTasksSuggestions(listsWithTasks, silent) {
         btn.textContent = inLoot ? 'YA ESTÁ EN EL SÚPER' : 'AGREGAR AL SÚPER';
         btn.disabled = inLoot;
       } else {
-        btn.textContent = missionWithTitleExists(title) ? 'YA ESTÁ' : 'AGREGAR';
-        btn.disabled = missionWithTitleExists(title);
+        var taskActive = missionTitleActive(title);
+        taskDismissed = !taskActive && isTitleDismissed(title);
+        btn.textContent = taskActive ? 'YA ESTÁ' : (taskDismissed ? 'VOLVER A AGREGAR' : 'AGREGAR');
+        btn.disabled = taskActive;
       }
       btn.addEventListener('click', function () {
+        if (!shopping && taskDismissed) undismissTitle(title);
         addTaskAsMission(task, listTitle);
         btn.disabled = true;
         btn.textContent = shopping ? 'AGREGADO AL SÚPER' : 'AGREGADA';
@@ -4068,7 +4328,9 @@ function init() {
 
   restoreSession();
   loadCategories(); /* 0.1.0: antes de las misiones, para migrar sus tipos. */
+  renderCategorySettings(); /* 0.4.0 (bug 0.3.0): la lista de categorías del cajón se dibuja desde el arranque; antes solo se llamaba desde openSettings(), sin llamadores, y nacía vacía. */
   loadMissions();
+  loadDismissedTitles(); /* 0.4.0: títulos descartados al borrar, por usuario. */
   /* Misiones con lugar pero sin coordenadas (creadas antes del
      geocodificado, o con geocodificado fallido): ubicarlas en
      secuencia para que tengan pin y tarjeta en el mapa. */
@@ -4180,6 +4442,12 @@ function init() {
     if (e.key === 'Enter') { e.preventDefault(); addCategoryFromInput(); }
   });
   $('btn-icon-close').addEventListener('click', function () { $('icon-picker').hidden = true; });
+
+  /* Modo Editar en la vista MISIÓNES (0.4.0): selección múltiple para
+     OCULTAR o ELIMINAR en lote. */
+  $('btn-edit-mode').addEventListener('click', function () { setEditMode(!editMode); });
+  $('btn-edit-hide').addEventListener('click', hideSelectedMissions);
+  $('btn-edit-delete').addEventListener('click', deleteSelectedMissions);
 
   /* Barra inferior (0.2.0, render): Mapa, MisióNES, Rangos y Perfil
      cambian de vista; el botón rosa + NUEVA MISIÓN es la vía de
