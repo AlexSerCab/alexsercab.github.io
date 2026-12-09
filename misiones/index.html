@@ -23,6 +23,12 @@
 <body>
 <div id="app" data-view="mapa">
 
+  <!-- Botón ☰ flotante (0.15.0, solo teléfono < 768 px): abre el menú;
+       sustituye al ☰ de la #topbar, que en teléfono queda oculta. -->
+  <button id="btn-menu-phone" type="button" class="menu-phone-btn" aria-label="Menú" title="Menú">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+  </button>
+
   <!-- Aviso de errores / estado -->
   <div id="notice" class="notice" hidden></div>
   <button id="btn-gis-retry" type="button" class="btn" style="margin-top:10px" hidden>REINTENTAR INICIO DE SESIÓN</button>
@@ -167,6 +173,10 @@
         <div class="misiones-head">
           <h2 id="filter-title" class="filter-title">TODAS LAS MISIONES</h2>
           <button id="btn-edit-mode" type="button" class="btn btn-edit-mode">EDITAR</button>
+          <!-- Contraer (0.15.0, solo ≥ 768 px): oculta la tarjeta flotante
+               y revela el mapa; se reabre con el botón flotante o con el
+               ítem del rail. -->
+          <button id="btn-collapse-misiones" type="button" class="view-collapse" aria-label="Contraer panel" title="Contraer panel">✕</button>
         </div>
         <div id="edit-bar" class="edit-bar" hidden>
           <span id="edit-count" class="edit-count">0 SELECCIONADAS</span>
@@ -181,7 +191,10 @@
     <!-- Vista RANGOS (0.2.0): nivel, XP y rangos con datos reales. -->
     <section id="view-rangos" class="view" hidden>
       <div class="view-scroll">
-        <h2 class="view-title">RANGOS</h2>
+        <div class="view-head">
+          <h2 class="view-title">RANGOS</h2>
+          <button id="btn-collapse-rangos" type="button" class="view-collapse" aria-label="Contraer panel" title="Contraer panel">✕</button>
+        </div>
         <div class="rango-hero">
           <div class="rango-level">NIVEL <span id="rangos-level">1</span></div>
           <div class="rango-name" id="rangos-rank">NOVATO</div>
@@ -204,7 +217,10 @@
     <!-- Vista PERFIL (0.2.0): usuario, nivel, XP y estadísticas reales. -->
     <section id="view-perfil" class="view" hidden>
       <div class="view-scroll">
-        <h2 class="view-title">PERFIL</h2>
+        <div class="view-head">
+          <h2 class="view-title">PERFIL</h2>
+          <button id="btn-collapse-perfil" type="button" class="view-collapse" aria-label="Contraer panel" title="Contraer panel">✕</button>
+        </div>
         <div class="perfil-card">
           <span class="perfil-avatar-wrap">
             <img id="user-photo" alt="" referrerpolicy="no-referrer" hidden>
@@ -230,15 +246,15 @@
         <div id="user-profile" class="user-profile" hidden>
           <button id="btn-logout" type="button">SALIR</button>
         </div>
-        <p class="footer">TUS DATOS VIVEN SOLO EN ESTE DISPOSITIVO. NADA SE SUBE A UN SERVIDOR. · VERSIÓN 0.14.0</p>
+        <p class="footer">TUS DATOS VIVEN SOLO EN ESTE DISPOSITIVO. NADA SE SUBE A UN SERVIDOR. · VERSIÓN 0.15.0</p>
       </div>
     </section>
   </div>
 
-  <!-- Menú hamburguesa (0.2.0, render; orden 0.2.1): cajón lateral con
-       MISIONES, LUGARES, CREAR CATEGORÍA, IMPORTAR DESDE, API KEY y
-       DIAGNÓSTICO GPS. Toda la funcionalidad actual vive aquí. -->
-  <div id="drawer-scrim" class="drawer-scrim" hidden></div>
+  <!-- Menú hamburguesa (0.15.0): tarjeta flotante sobre el mapa, SIN
+       velo oscuro (no hay drawer-scrim): el mapa del fondo sigue
+       visible. Se abre con el M rosa del rail (≥ 768 px) o con el ☰
+       flotante (teléfono) y se cierra con su ✕. -->
   <aside id="legend" class="legend" aria-label="Menú">
     <div class="legend-head">
       <span>MENÚ</span>
@@ -382,6 +398,16 @@
         <p class="hint">¿NO TIENES LLAVE? CRÉALA GRATIS EN <a href="https://www.mapbox.com" target="_blank" rel="noopener">MAPBOX.COM</a> → ACCOUNT → ACCESS TOKENS.</p>
       </section>
     </div>
+    <!-- Diagnóstico GPS en vivo (0.0.21, conservado en el menú 0.2.1):
+         estado del botón GPS de Mapbox, de la ubicación y del mapa,
+         sin abrir la consola. Queda antes de MODO DEMO (orden aprobado 9 dic 2026). -->
+    <div class="legend-section">
+      <h3>DIAGNÓSTICO GPS</h3>
+      <div class="gps-diag">
+        <p id="gps-diag-text" class="panel-meta">SIN DATOS AÚN.</p>
+        <p class="hint">SI EL BOTÓN GPS NO RESPONDE, LEE ESTO Y MÁNDAME CAPTURA.</p>
+      </div>
+    </div>
     <!-- Modo demo (0.13.0, prototipo premium local; el gating real será
          en servidor): APAGADO por defecto. Con él encendido se
          desbloquean los prototipos premium con datos de prueba. Cada
@@ -410,16 +436,6 @@
         <input id="cfg-eliteErrands" type="checkbox" checked>
         <span>ENCARGOS DE ÉLITE</span>
       </label>
-    </div>
-    <!-- Diagnóstico GPS en vivo (0.0.21, conservado en el menú 0.2.1):
-         estado del botón GPS de Mapbox, de la ubicación y del mapa,
-         sin abrir la consola. Queda después de API KEY. -->
-    <div class="legend-section">
-      <h3>DIAGNÓSTICO GPS</h3>
-      <div class="gps-diag">
-        <p id="gps-diag-text" class="panel-meta">SIN DATOS AÚN.</p>
-        <p class="hint">SI EL BOTÓN GPS NO RESPONDE, LEE ESTO Y MÁNDAME CAPTURA.</p>
-      </div>
     </div>
   </aside>
 
@@ -528,9 +544,6 @@
       </label>
       <ul id="place-suggestions" class="place-suggestions"></ul>
       <p class="hint">El lugar se geocodifica con Mapbox al guardar. Solo se usan lugares reales que devuelve la API.</p>
-      <!-- Establecer casa (0.5.0): solo visible al crear desde un punto
-           tocado en el mapa o desde la lupa; fija la casa en ese punto. -->
-      <button id="btn-set-home" type="button" class="btn" hidden>ESTABLECER CASA AQUÍ</button>
       <div class="form-actions">
         <button type="submit" class="btn btn-primary">GUARDAR MISIÓN</button>
         <button id="btn-cancel-form" type="button" class="btn">CANCELAR</button>
@@ -580,16 +593,14 @@
        botón rosa + NUEVA MISIÓN) y sin Ajustes (vive en el menú). -->
   <nav id="bottom-nav" class="bottom-nav" aria-label="Navegación principal">
     <div class="bottom-nav-inner">
-      <!-- Rail lateral (0.14.0, solo ≥ 768 px): en escritorio y iPad la
-           barra inferior pasa a ser un rail vertical a la izquierda,
-           con el botón ☰ arriba y la M rosa como logo. La M es SOLO el
-           logo: no es botón y no abre nada. En móvil este bloque está
-           oculto y la barra sigue siendo la inferior de siempre. -->
+      <!-- Rail lateral (0.15.0, solo ≥ 768 px): en escritorio y iPad la
+           barra inferior pasa a ser una píldora vertical flotante sobre
+           el borde izquierdo del mapa. La M rosa es AHORA UN BOTÓN que
+           abre el menú (antes era solo el logo y había un ☰ separado,
+           eliminado en la 0.15.0). En móvil este bloque está oculto y
+           la barra sigue siendo la inferior de siempre. -->
       <div class="rail-head">
-        <button id="btn-menu-rail" type="button" class="rail-menu-btn" aria-label="Menú" title="Menú">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
-        </button>
-        <div class="rail-logo" aria-hidden="true">M</div>
+        <button id="btn-menu-rail-m" type="button" class="rail-logo" aria-label="Menú" title="Menú">M</button>
       </div>
       <button id="btn-nav-map" type="button" class="bottom-nav-item active">
         <span class="bottom-nav-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21s-7-5.3-7-11a7 7 0 0 1 14 0c0 5.7-7 11-7 11z"/><circle cx="12" cy="10" r="2.5"/></svg></span>
@@ -609,6 +620,12 @@
       </button>
     </div>
   </nav>
+
+  <!-- Reabrir el panel derecho (0.15.0, solo ≥ 768 px y solo con el
+       panel contraído): botón `>` flotante en el borde derecho del
+       mapa, centrado verticalmente; vuelve a la misma vista que estaba
+       abierta. -->
+  <button id="btn-reopen-panel" type="button" class="panel-reopen" aria-label="Reabrir panel" title="Reabrir panel" hidden>&gt;</button>
 </div>
 
 <script src="app.js"></script>

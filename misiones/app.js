@@ -433,6 +433,11 @@ var homeMarker = null; /* Marcador del pin Casa en el mapa. */
 var placelessOpen = false; /* Listado de misiones sin lugar desplegado. */
 var longPressTimer = null; /* Temporizador del mantener-presionado para crear tocando el mapa. */
 var longPressStart = null; /* {x, y} del toque que puede ser long-press. */
+/* Tarjeta PIN COLOCADO (0.15.0): punto + tarjeta + pin temporal del long-press. */
+var pinPlacedCard = null; /* Elemento .map-card de la tarjetita, o null. */
+var pinPlacedMarker = null; /* Marcador temporal de Mapbox en el punto, o null. */
+var pinPlacedPoint = null; /* { name, lat, lng, anchor } del punto elegido, o null. */
+var pinPlacedOutsideHandler = null; /* Listener de pointerdown que descarta tocando fuera. */
 var LONG_PRESS_MS = 600; /* Mantener presionado 600 ms para crear una misión en ese punto. */
 var LONG_PRESS_MOVE_PX = 12; /* Si el dedo se mueve más, fue arrastre: no crear. */
 var placeSearchDebounce = null; /* Debounce de la búsqueda de lugar de la lupa. */
@@ -1639,6 +1644,14 @@ var PLACE_TYPES = [
   { id: 'parque', label: 'PARQUE', plural: 'PARQUES', color: '#2ECC71', encargo: 'ACTIVIDAD', icon: ICON_OPEN + '<circle cx="12" cy="8" r="5"/><path d="M12 13v6"/><path d="M8 21h8"/>' + ICON_CLOSE },
   { id: 'gimnasio', label: 'GIMNASIO', plural: 'GIMNASIOS', color: '#4F8CFF', encargo: 'RETO DEPORTIVO', icon: ICON_OPEN + '<path d="M7 7v10M17 7v10M7 12h10M4 9v6M20 9v6"/>' + ICON_CLOSE },
   { id: 'cancha', label: 'CANCHA', plural: 'CANCHAS', color: '#8B3DFF', encargo: 'RETO DEPORTIVO', icon: ICON_OPEN + '<circle cx="12" cy="12" r="9"/><path d="M12 3v18M3 12h18"/>' + ICON_CLOSE },
+  /* 0.15.0 (bug reportado por Alex 9 dic 2026 ~16:16, mismo tipo de error
+     que alberca/cancha en la 0.14.0): los estadios eran tipo 'cancha' y
+     recibían retos de basquetbol. Tipo propio con plantillas de FÚTBOL;
+     la re-siembra mapea leisure=stadium a 'estadio'. Las 7 'cancha' que
+     quedan (fútbol, béisbol, basquetbol, skate) usan plantillas NEUTRAS
+     sin deporte específico, para que ningún lugar reciba el deporte de
+     otro tipo. */
+  { id: 'estadio', label: 'ESTADIO', plural: 'ESTADIOS', color: '#E63946', encargo: 'FÚTBOL', icon: ICON_OPEN + '<path d="M3 21h18"/><path d="M5 21V9h14v12"/><path d="M5 13h14"/><path d="M9 21v-5h6v5"/>' + ICON_CLOSE },
   /* 0.14.0 (Bug extra A): las albercas eran tipo 'cancha' en la siembra
      de la 0.11.0 y recibían encargos y retos de fútbol. Tipo propio con
      plantillas de natación; la re-siembra mapea leisure=swimming_pool
@@ -1991,7 +2004,7 @@ function openPlacePopup(p) {
   desc.textContent = p.description || 'SIN DESCRIPCIÓN REGISTRADA.';
   box.appendChild(desc);
   /* 0.12.0: el aviso "LOS ENCARGOS LLEGAN EN LA 0.12.0." se sustituye
-     por el flujo real: encargo con ACEPTAR / RECHAZAR y reto bonus. */
+     por el flujo real: encargo con ACEPTAR / RECHAZAR y misión bonus. */
   box.appendChild(placeErrandBlock(p));
   box.appendChild(placeChallengeBlock(p));
   box.appendChild(placeEliteBlock(p)); /* 0.13.0: encargo de élite (nivel 8+). */
@@ -2045,13 +2058,13 @@ function openPlacePopup(p) {
   currentPopup.on('close', function () { currentPopup = null; });
 }
 
-/* ---------------- Encargos por cercanía + retos bonus (0.12.0) ----------------
+/* ---------------- Encargos por cercanía + misiones bonus (0.12.0) ----------------
  * Primer paquete por afinidad de la serie demo (decisión de Alex 9 dic
  * 2026, 13:07). Función GRATUITA (encargos) con implementación real,
- * sin backend; retos bonus como prototipo premium con XP extra.
+ * sin backend; misiones bonus como prototipo premium con XP extra.
  * La ficha del lugar sustituye el aviso "LOS ENCARGOS LLEGAN EN LA
  * 0.12.0." por el flujo real: encargo con ACEPTAR / RECHAZAR y reto
- * bonus con ACEPTAR RETO / RECHAZAR.
+ * bonus con ACEPTAR MISIÓN BONUS / RECHAZAR.
  * Modelo de datos (decidido en la 0.11.0): aceptar COPIA la misión a
  * la cuenta del usuario (localStorage) CON REFERENCIA AL ORIGINAL
  * (catalogRef: { placeId, templateId, kind }), para que las
@@ -2072,14 +2085,14 @@ var ERRAND_RADIUS_KM = 1; /* Encargos de actividad: a 1 km o menos. */
 var MONUMENT_RADIUS_KM = 0.5; /* Monumentos y estatuas: a 500 m o menos. */
 var ERRAND_VEHICLE_KMH = 25; /* Por encima, en vehículo: no se ofrece nada. */
 var ERRAND_OFFER_COOLDOWN_MS = 24 * 3600 * 1000; /* Anti-spam: 1 oferta por lugar y día. */
-var BONUS_XP_MIN = 100; /* Retos bonus: XP extra dentro del rango aprobado (100–300). */
+var BONUS_XP_MIN = 100; /* Misiones bonus: XP extra dentro del rango aprobado (100–300). */
 var BONUS_XP_MAX = 300;
 var userSpeedKmh = null; /* Última velocidad GPS conocida (km/h); null = desconocida. */
 var pillOffers = []; /* Ofertas cercanas mostradas ahora mismo en la píldora (0.14.0). */
 var errandListOpen = false; /* La lista de encargos cercanos está abierta (0.14.0). */
 var errandOfferLog = {}; /* placeId -> ms de la última oferta (anti-spam 24 h). */
 var rejectedErrands = []; /* Claves 'placeId:templateId' rechazadas, por usuario. */
-var bonusChallengesOn = true; /* Interruptor propio de los retos bonus (demo: encendido). */
+var bonusChallengesOn = true; /* Interruptor propio de las misiones bonus (demo: encendido). */
 
 /* Líneas de ANONIMO para monumentos y estatuas (rotación por lugar). */
 var ANONIMO_LINES = [
@@ -2126,6 +2139,11 @@ var ERRAND_TEMPLATES = {
     { id: 'partido', title: 'Partido en {name}', desc: 'Juega un partido en la cancha y manda el marcador.' },
     { id: 'entreno', title: 'Entrenamiento en {name}', desc: 'Entrena una hora en la cancha y reporta cómo está.' }
   ],
+  /* 0.15.0: encargos de fútbol, solo para estadios. */
+  estadio: [
+    { id: 'partido-estadio', title: 'Partido en {name}', desc: 'Juega un partido en el estadio y manda el marcador.' },
+    { id: 'entreno-estadio', title: 'Entrenamiento en {name}', desc: 'Entrena una hora en el estadio y reporta cómo está el campo.' }
+  ],
   gimnasio: [
     { id: 'sesion', title: 'Sesión en {name}', desc: 'Completa una sesión de entrenamiento en el gimnasio.' },
     { id: 'rutina', title: 'Rutina en {name}', desc: 'Haz tu rutina completa en el gimnasio y anota el equipo que usaste.' }
@@ -2137,16 +2155,28 @@ var ERRAND_TEMPLATES = {
   ]
 };
 
-/* Retos bonus por tipo de lugar (prototipo premium, XP extra 100–300;
+/* Misiones bonus por tipo de lugar (prototipo premium, XP extra 100–300;
    el reparto exacto XP/dinero se afina en la 0.13.0 con la economía).
    `bolos` y `billar` existen pero no se activan: el catálogo actual
    no tiene ningún lugar de esos tipos; se activan solos cuando el
    catálogo los gane. */
 var BONUS_CHALLENGES = {
+  /* 0.15.0 (auditoría, spec ítem 94): las 7 'cancha' que quedan mezclan
+     fútbol, béisbol, basquetbol y skate, así que sus misiones bonus son
+     NEUTRAS, sin deporte específico: ninguna nombra basquetbol, gol,
+     béisbol ni skate. El fútbol vive en 'estadio'. */
   cancha: [
-    { id: 'basquet-extrano', title: 'Juega basquetbol con un extraño', desc: 'Reta a alguien que no conozcas a un partido en la cancha.', xp: 200 },
+    { id: 'gana-partido', title: 'Gana un partido en la cancha', desc: 'Gana el partido en la cancha.', xp: 200 },
+    { id: 'partido-extrano', title: 'Juega un partido con un extraño', desc: 'Reta a alguien que no conozcas a un partido en la cancha.', xp: 200 },
+    { id: 'tres-seguidos', title: 'Gana 3 partidos seguidos', desc: 'Gana 3 partidos seguidos en la cancha.', xp: 300 }
+  ],
+  /* 0.15.0: misiones bonus de FÚTBOL, solo para estadios. 'gana-sin-gol'
+     se muda aquí desde 'cancha' (era la misión bonus que le tocó por hash al
+     Estadio Tamaulipas y el que reportó Alex). */
+  estadio: [
     { id: 'gana-sin-gol', title: 'Gana un partido sin que te metan gol', desc: 'Gana el partido y que no te metan ni un gol.', xp: 300 },
-    { id: 'diez-puntos', title: 'Anota 10 puntos seguidos', desc: 'Anota 10 puntos seguidos en la cancha.', xp: 100 }
+    { id: 'hat-trick', title: 'Marca 3 goles en un partido', desc: 'Marca 3 goles en el mismo partido en el estadio.', xp: 200 },
+    { id: 'tanda-penales', title: 'Gana una tanda de penales', desc: 'Gana la tanda de penales en el estadio.', xp: 100 }
   ],
   gimnasio: [
     { id: 'cincuenta-sentadillas', title: 'Haz 50 sentadillas seguidas', desc: '50 sentadillas seguidas, sin parar, en el gimnasio.', xp: 200 },
@@ -2268,7 +2298,7 @@ function reportPlace(p) {
   flash('LUGAR REPORTADO. GRACIAS.');
 }
 
-/* Interruptor propio de los retos bonus (0.12.0, por pieza; la 0.13.0
+/* Interruptor propio de las misiones bonus (0.12.0, por pieza; la 0.13.0
    lo conectará al modo demo con candado "Premium" cuando esté
    apagado). Por defecto ENCENDIDO en el demo, así los retos se ven.
    NO es el interruptor de Ajustes del modo demo: eso es 0.13.0. */
@@ -2488,7 +2518,7 @@ function createCatalogMission(place, template, kind, text) {
   checkNearbyErrands(); /* 0.14.0: la píldora se actualiza (el encargo aceptado ya no se ofrece). */
   renderAll();
   selectMission(m.id, false);
-  flash((kind === 'challenge' ? 'RETO ACEPTADO' : 'ENCARGO ACEPTADO') + ' · +' + m.xp + ' XP AL COMPLETARLO');
+  flash((kind === 'challenge' ? 'MISIÓN BONUS ACEPTADA' : 'ENCARGO ACEPTADO') + ' · +' + m.xp + ' XP AL COMPLETARLO');
   return m;
 }
 function acceptErrand(offer) {
@@ -2587,9 +2617,9 @@ function placeErrandBlock(p) {
   return wrap;
 }
 
-/* Bloque del reto bonus en la ficha del lugar (prototipo premium).
-   Con el modo demo APAGADO el reto aparece con candado "Premium" (sin
-   botones): nada de lo que existe se bloquea, pero el reto es premium
+/* Bloque de la misión bonus en la ficha del lugar (prototipo premium).
+   Con el modo demo APAGADO la misión bonus aparece con candado "Premium" (sin
+   botones): nada de lo que existe se bloquea, pero la misión bonus es premium
    y solo se prueba con el demo encendido. Con demo encendido y su
    interruptor propio apagado no se muestra, como en la 0.12.0. */
 function placeChallengeBlock(p) {
@@ -2598,10 +2628,10 @@ function placeChallengeBlock(p) {
   if (typeof demoModeOn === 'undefined' || !demoModeOn) {
     var lockTitle = document.createElement('p');
     lockTitle.className = 'place-popup-offer-title';
-    lockTitle.textContent = 'RETO BONUS · PREMIUM';
+    lockTitle.textContent = 'MISIÓN BONUS · PREMIUM';
     var lockDesc = document.createElement('p');
     lockDesc.className = 'mission-popup-desc';
-    lockDesc.textContent = 'LOS RETOS BONUS SON PREMIUM. ACTIVA EL MODO DEMO EN EL MENÚ PARA PROBARLOS.';
+    lockDesc.textContent = 'LAS MISIONES BONUS SON PREMIUM. ACTIVA EL MODO DEMO EN EL MENÚ PARA PROBARLOS.';
     wrap.appendChild(lockTitle);
     wrap.appendChild(lockDesc);
     return wrap;
@@ -2611,7 +2641,7 @@ function placeChallengeBlock(p) {
   if (!ch) return wrap;
   var title = document.createElement('p');
   title.className = 'place-popup-offer-title';
-  title.textContent = 'RETO BONUS · +' + ch.xp + ' XP: ' + ch.title;
+  title.textContent = 'MISIÓN BONUS · +' + ch.xp + ' XP: ' + ch.title;
   var desc = document.createElement('p');
   desc.className = 'mission-popup-desc';
   desc.textContent = ch.desc;
@@ -2624,12 +2654,12 @@ function placeChallengeBlock(p) {
   if (hasErrandMission(p.id, ch.id)) {
     var done = document.createElement('p');
     done.className = 'mission-popup-meta';
-    done.textContent = 'RETO ACEPTADO: YA ESTÁ EN TUS MISIONES.';
+    done.textContent = 'MISIÓN BONUS ACEPTADA: YA ESTÁ EN TUS MISIONES.';
     wrap.appendChild(done);
   } else if (isErrandRejected(p.id, ch.id)) {
     var rej = document.createElement('p');
     rej.className = 'mission-popup-meta';
-    rej.textContent = 'RETO RECHAZADO.';
+    rej.textContent = 'MISIÓN BONUS RECHAZADA.';
     wrap.appendChild(rej);
     var again = document.createElement('button');
     again.type = 'button';
@@ -2638,7 +2668,7 @@ function placeChallengeBlock(p) {
     again.addEventListener('click', function () {
       unrejectErrandKey(p.id, ch.id);
       closeMissionPopup();
-      flash('EL RETO DE ' + p.name.toUpperCase() + ' SE VOLVERÁ A OFRECER');
+      flash('LA MISIÓN BONUS DE ' + p.name.toUpperCase() + ' SE VOLVERÁ A OFRECER');
     });
     wrap.appendChild(again);
   } else {
@@ -2647,7 +2677,7 @@ function placeChallengeBlock(p) {
     var ok = document.createElement('button');
     ok.type = 'button';
     ok.className = 'btn btn-primary';
-    ok.textContent = 'ACEPTAR RETO';
+    ok.textContent = 'ACEPTAR MISIÓN BONUS';
     ok.addEventListener('click', function () {
       acceptChallenge(p);
       closeMissionPopup();
@@ -2855,7 +2885,7 @@ function renderDemoSection() {
 /* ---------------- Dinero (0.13.0) ----------------
  * Reparto decidido en esta versión (ver spec, ítem 78): el encargo da
  * su XP de misión (150) más 50–150 de dinero (determinista por lugar y
- * plantilla); el reto bonus de X XP (100–300) da X XP y la mitad de X
+ * plantilla); la misión bonus de X XP (100–300) da X XP y la mitad de X
  * en dinero (50–150); el encargo de élite da 300 XP y 150–300 de
  * dinero; el evento descubierto da solo su XP (150), sin dinero.
  * Anti-farmer: cada misión paga UNA sola vez (economy.paid): reabrir y
@@ -2955,7 +2985,7 @@ var ACHIEVEMENTS = [
   { id: 'diez', name: '10 misiones completadas', test: function () { var n = 0; missions.forEach(function (m) { if (m.completed) n++; }); return n >= 10; } },
   { id: 'nivel5', name: 'Nivel 5', test: function () { return levelFor(totalXP()) >= 5; } },
   { id: 'primer-encargo', name: 'Primer encargo', test: function () { return missions.some(function (m) { return m.completed && m.catalogRef && m.catalogRef.kind === 'errand'; }); } },
-  { id: 'primer-reto', name: 'Primer reto', test: function () { return missions.some(function (m) { return m.completed && m.catalogRef && m.catalogRef.kind === 'challenge'; }); } },
+  { id: 'primer-reto', name: 'Primera misión bonus', test: function () { return missions.some(function (m) { return m.completed && m.catalogRef && m.catalogRef.kind === 'challenge'; }); } },
   { id: 'racha7', name: 'Racha de 7 días', test: function () { return economy && economy.streak.count >= 7; } },
   { id: 'rico', name: '$1.000 de dinero', test: function () { return economy && economy.money >= 1000; } }
 ];
@@ -3118,6 +3148,8 @@ var ELITE_ERRANDS = {
   estatua: [{ id: 'elite-pose', title: 'Serie de fotos de la estatua', desc: 'Una serie de fotos de la estatua desde todos los ángulos.', xp: 300 }],
   parque: [{ id: 'elite-amanecer', title: 'Amanecer en el parque', desc: 'Fotografía el amanecer en el parque y manda la mejor toma.', xp: 300 }],
   cancha: [{ id: 'elite-torneo', title: 'Torneo en la cancha', desc: 'Organiza un torneo relámpago en la cancha y reporta el resultado.', xp: 300 }],
+  /* 0.15.0: élite de fútbol, solo para estadios. */
+  estadio: [{ id: 'elite-final', title: 'Final en el estadio', desc: 'Organiza la final del torneo en el estadio y reporta el resultado.', xp: 300 }],
   gimnasio: [{ id: 'elite-rutina', title: 'Rutina de élite', desc: 'Completa la rutina de élite del gimnasio y anota tus marcas.', xp: 300 }],
   /* 0.14.0 (Bug extra A): élite de natación, nunca de cancha/fútbol. */
   alberca: [{ id: 'elite-natacion', title: 'Reto de natación de élite', desc: 'Nada 2 km en la alberca y reporta tu tiempo y tus parciales.', xp: 300 }]
@@ -4129,7 +4161,7 @@ function openHomePopup() {
   });
   var hint = document.createElement('p');
   hint.className = 'mission-popup-desc';
-  hint.textContent = 'PARA MOVER TU CASA: MANTÉN PRESIONADO EL MAPA EN EL NUEVO LUGAR Y TOCA ESTABLECER CASA AQUÍ.';
+  hint.textContent = 'PARA MOVER TU CASA: MANTÉN PRESIONADO EL MAPA EN EL NUEVO LUGAR Y ELIGE ESTABLECER CASA.';
   box.appendChild(head);
   box.appendChild(title);
   box.appendChild(desc);
@@ -4195,37 +4227,129 @@ function reverseGeocode(lng, lat, callback) {
 
 /* Abre el formulario con un lugar ya puesto (punto tocado en el mapa o
    resultado de la lupa): el nombre viene de la API o es la coordenada;
-   las coordenadas son las reales del punto. Muestra ESTABLECER CASA AQUÍ
-   para fijar la casa en ese punto. Con `anchor` (punto tocado, en
+   las coordenadas son las reales del punto. Con `anchor` (punto tocado, en
    coordenadas de cliente) la hoja se abre como TARJETA FLOTANTE sobre
-   ese punto (0.14.0); sin él, como hoja normal. */
+   ese punto (0.14.0); sin él, como hoja normal. 0.15.0: ya NO muestra
+   ESTABLECER CASA AQUÍ (esa acción vive en la tarjeta PIN COLOCADO). */
 function openFormWithPlace(name, lat, lng, anchor) {
   openForm(null);
   var label = name || (lat.toFixed(5) + ', ' + lng.toFixed(5));
   $('form-place').value = label;
   placePick = { name: label, lat: lat, lng: lng };
-  var b = $('btn-set-home');
-  if (b) b.hidden = false;
   if (anchor) showFormFloating(anchor);
 }
 
-/* Fija la casa en el lugar del formulario (punto tocado o resultado de
-   búsqueda) y cierra el formulario. */
+/* Fija la casa en el punto elegido con long-press (tarjeta PIN COLOCADO)
+   y cierra la tarjetita (0.15.0; antes leía el lugar del formulario). */
 function setHomeFromForm() {
-  if (!placePick || placePick.lat == null || placePick.lng == null) return;
-  homeLocation = [placePick.lng, placePick.lat];
+  if (!pinPlacedPoint || pinPlacedPoint.lat == null || pinPlacedPoint.lng == null) return;
+  homeLocation = [pinPlacedPoint.lng, pinPlacedPoint.lat];
   saveHome();
-  closeForm();
+  closePinPlacedCard();
   renderMarkers();
   renderPlacelessPanel();
   flash('CASA ESTABLECIDA AQUÍ');
 }
 
+/* Cierra la tarjetita PIN COLOCADO y elimina el pin temporal (0.15.0). */
+function closePinPlacedCard() {
+  if (pinPlacedCard && pinPlacedCard.parentNode) pinPlacedCard.parentNode.removeChild(pinPlacedCard);
+  pinPlacedCard = null;
+  if (pinPlacedMarker) { try { pinPlacedMarker.remove(); } catch (e) { /* Sin mapa: seguir. */ } pinPlacedMarker = null; }
+  if (pinPlacedOutsideHandler) {
+    try { document.removeEventListener('pointerdown', pinPlacedOutsideHandler, true); } catch (e) { /* Seguir. */ }
+    pinPlacedOutsideHandler = null;
+  }
+  pinPlacedPoint = null;
+}
+
+/* Tarjetita PIN COLOCADO (0.15.0): al mantener pulsado el mapa 600 ms se
+   coloca un pin temporal en el punto y se abre esta tarjeta con el MISMO
+   estilo visual de las fichas de misión sobre el mapa (.map-card, anclada
+   sobre el punto), sin esperar a la geocodificación inversa (el nombre se
+   resuelve en paralelo y se usa si el usuario elige Agendar Misión).
+   "Agendar Misión" abre el formulario flotante con el lugar pre-llenado;
+   "Establecer Casa" fija la casa ahí. No hay botón Cancelar: tocar fuera
+   de la tarjeta la cierra Y elimina el pin temporal. */
+function showPinPlacedCard(anchor, lat, lng) {
+  closePinPlacedCard();
+  pinPlacedPoint = { name: null, lat: lat, lng: lng, anchor: anchor };
+  var layer = $('map-cards');
+  if (!layer) return;
+  /* Pin temporal en el punto (Mapbox Marker, rosa sólido; se mueve con
+     el mapa como los demás pines). */
+  if (map) {
+    try {
+      var pinEl = document.createElement('div');
+      pinEl.className = 'map-pin pin-temp';
+      pinEl.style.background = '#FF2D78';
+      pinEl.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21s-7-5.5-7-11a7 7 0 0 1 14 0c0 5.5-7 11-7 11z"/><circle cx="12" cy="10" r="2.5"/></svg>';
+      pinEl.title = 'Pin colocado';
+      pinPlacedMarker = new mapboxgl.Marker({ element: pinEl }).setLngLat([lng, lat]).addTo(map);
+    } catch (e) { pinPlacedMarker = null; }
+  }
+  var card = document.createElement('div');
+  card.className = 'map-card pin-placed-card';
+  card.id = 'pin-placed-card';
+  var icon = document.createElement('span');
+  icon.className = 'map-card-icon';
+  icon.style.background = '#FF2D78';
+  icon.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21s-7-5.5-7-11a7 7 0 0 1 14 0c0 5.5-7 11-7 11z"/><circle cx="12" cy="10" r="2.5"/></svg>';
+  var body = document.createElement('div');
+  body.className = 'map-card-body';
+  var title = document.createElement('span');
+  title.className = 'map-card-title';
+  title.textContent = 'PIN COLOCADO';
+  var sub = document.createElement('span');
+  sub.className = 'map-card-desc';
+  sub.textContent = '¿QUÉ QUIERES HACER?';
+  var actions = document.createElement('div');
+  actions.className = 'map-card-actions';
+  var btnMission = document.createElement('button');
+  btnMission.type = 'button';
+  btnMission.className = 'btn btn-primary';
+  btnMission.textContent = 'Agendar Misión';
+  btnMission.addEventListener('click', function () {
+    var pt = pinPlacedPoint;
+    if (!pt) return;
+    closePinPlacedCard();
+    /* El formulario flotante anclado al punto toma el lugar de la tarjetita. */
+    openFormWithPlace(pt.name || null, pt.lat, pt.lng, pt.anchor);
+  });
+  var btnHome = document.createElement('button');
+  btnHome.type = 'button';
+  btnHome.className = 'btn';
+  btnHome.textContent = 'Establecer Casa';
+  btnHome.addEventListener('click', setHomeFromForm);
+  actions.appendChild(btnMission);
+  actions.appendChild(btnHome);
+  body.appendChild(title);
+  body.appendChild(sub);
+  body.appendChild(actions);
+  card.appendChild(icon);
+  card.appendChild(body);
+  layer.appendChild(card);
+  pinPlacedCard = card;
+  /* Anclada sobre el punto, como las fichas de misión (translate(-50%,-100%)
+     del .map-card): la coordenada del punto va 14 px bajo la tarjeta. */
+  var r = layer.getBoundingClientRect();
+  card.style.left = (anchor.x - r.left) + 'px';
+  card.style.top = (anchor.y - r.top - 14) + 'px';
+  /* Tocar fuera cierra la tarjeta Y elimina el pin temporal (sin botón
+     Cancelar). El listener se instala al abrir: el toque que abrió la
+     tarjeta ya ocurrió, así que no se auto-descarta. */
+  pinPlacedOutsideHandler = function (e) {
+    if (pinPlacedCard && pinPlacedCard.contains(e.target)) return;
+    closePinPlacedCard();
+  };
+  document.addEventListener('pointerdown', pinPlacedOutsideHandler, true);
+}
+
 /* Crear tocando el mapa (0.5.0): mantener presionado 600 ms un punto
-   VACÍO del mapa abre el formulario con ese lugar ya puesto. No se
-   dispara al arrastrar (movimiento > 12 px cancela), ni al tocar un
-   pin, un POI, una tarjeta o un control (el objetivo del toque lo
-   descarta), ni mientras se navega. */
+   VACÍO del mapa abre la tarjetita PIN COLOCADO (0.15.0; antes abría
+   directo el formulario). No se dispara al arrastrar (movimiento > 12 px
+   cancela), ni al tocar un pin, un POI, una tarjeta o un control (el
+   objetivo del toque lo descarta), ni mientras se navega. */
 function attachLongPressCreate() {
   if (!map) return;
   var container = null;
@@ -4258,11 +4382,12 @@ function attachLongPressCreate() {
       try { ll = map.unproject([s.x - rect.left, s.y - rect.top]); } catch (ex) { ll = null; }
       if (!ll) return;
       var lng = ll.lng, lat = ll.lat;
-      flash('CREANDO MISIÓN AQUÍ…');
+      /* 0.15.0: pin temporal + tarjetita PIN COLOCADO anclada sobre el
+         punto (s, coordenadas de cliente); el nombre se resuelve en
+         paralelo y se usa si el usuario elige Agendar Misión. */
+      showPinPlacedCard({ x: s.x, y: s.y }, lat, lng);
       reverseGeocode(lng, lat, function (name) {
-        /* 0.14.0: el formulario se abre como tarjeta flotante anclada
-           sobre el punto tocado (s, coordenadas de cliente). */
-        openFormWithPlace(name, lat, lng, { x: s.x, y: s.y });
+        if (pinPlacedPoint) pinPlacedPoint.name = name || null;
       });
     }, LONG_PRESS_MS);
   }
@@ -4540,16 +4665,13 @@ function renderFilters() {
   }
 }
 
-/* Mostrar u ocultar el cajón del menú (0.2.0): la leyenda Forma 2 ya
-   no es un panel flotante sobre el mapa, es un cajón lateral fijo que
-   se desliza desde la izquierda; el scrim oscuro cierra al tocar
-   fuera. Por defecto cerrado. */
+/* Mostrar u ocultar el menú (0.15.0): la leyenda es una tarjeta
+   flotante sobre el mapa, SIN velo oscuro (no hay drawer-scrim): el
+   mapa del fondo sigue visible. Por defecto cerrado. */
 function setLegendOpen(open) {
   var legend = $('legend');
-  var scrim = $('drawer-scrim');
   if (!legend) return;
   legend.classList.toggle('open', !!open);
-  if (scrim) scrim.hidden = !open;
   /* 0.4.0 (bug 0.3.0: #cat-list nacía vacía porque renderCategorySettings
      solo se llamaba desde openSettings(), que no tiene quien la llame):
      al abrir el cajón, la lista de categorías siempre se dibuja, para
@@ -4562,10 +4684,22 @@ function setLegendOpen(open) {
    vez; el mapa se repone al volver (resize) porque Mapbox no pinta
    bien un lienzo que estuvo oculto. */
 var currentView = 'mapa';
-/* Layout ancho (0.14.0): tablet y escritorio (≥ 768 px) usan el rail
-   lateral + mapa en el centro + panel derecho fijo, en vez de la barra
-   inferior y una sola vista. Con guarda por si el navegador no tiene
-   matchMedia (jsdom viejo): entonces siempre es móvil. */
+/* Panel derecho contraído (0.15.0, solo ≥ 768 px): la tarjeta flotante
+   se oculta y revela el mapa que ya estaba debajo; al reabrir vuelve
+   a la misma vista. En teléfono no aplica (la tarjeta inferior se
+   cierra volviendo a MAPA). */
+var panelCollapsed = false;
+function setPanelCollapsed(collapsed) {
+  panelCollapsed = !!collapsed;
+  var app = $('app');
+  if (app) app.classList.toggle('panel-collapsed', panelCollapsed);
+  setView(currentView);
+}
+/* Layout ancho (0.15.0): tablet y escritorio (≥ 768 px) usan el mapa
+   a pantalla completa como capa base + panel derecho flotante, en vez
+   de la rejilla de 3 columnas de la 0.14.0. Con guarda por si el
+   navegador no tiene matchMedia (jsdom viejo): entonces siempre es
+   móvil. */
 function isWideLayout() {
   try {
     return !!(window.matchMedia && window.matchMedia('(min-width: 768px)').matches);
@@ -4582,14 +4716,23 @@ function setView(name) {
     var el = $('view-' + v);
     if (!el) return;
     if (wide) {
-      /* 0.14.0: el mapa SIEMPRE está visible en el centro; la vista
-         elegida va al panel derecho. Con MAPA, el panel derecho muestra
-         la lista de misiones (el mockup aprobado). */
-      el.hidden = (v !== 'mapa' && v !== name && !(name === 'mapa' && v === 'misiones'));
+      /* 0.15.0: el mapa SIEMPRE está visible a pantalla completa; la
+         vista elegida flota en la tarjeta derecha (con MAPA, la lista
+         de misiones, como en el mockup aprobado). Contraída, la
+         tarjeta se oculta y queda solo el mapa. */
+      el.hidden = (v !== 'mapa' && (panelCollapsed || (v !== name && !(name === 'mapa' && v === 'misiones'))));
     } else {
-      el.hidden = (v !== name);
+      /* 0.15.0: en teléfono el mapa también queda siempre visible
+         detrás: la vista elegida es una tarjeta flotante inferior
+         sobre él, no una pantalla que lo tape. */
+      el.hidden = (v !== name && v !== 'mapa');
     }
   });
+  /* Botón flotante `>` para reabrir el panel (0.15.0): solo en ancho
+     y solo con el panel contraído; lleva el nombre de la vista que
+     estaba abierta. */
+  var reopen = $('btn-reopen-panel');
+  if (reopen) reopen.hidden = !(panelCollapsed && wide);
   var navMap = { mapa: 'btn-nav-map', misiones: 'btn-nav-missions', rangos: 'btn-nav-rangos', perfil: 'btn-nav-perfil' };
   views.forEach(function (v) {
     var b = $(navMap[v]);
@@ -6368,8 +6511,6 @@ function openForm(m) {
      desde el mapa o la lupa, con openFormWithPlace + punto). */
   clearFloatingForm();
   placePick = null;
-  var sh0 = $('btn-set-home');
-  if (sh0) sh0.hidden = true; /* 0.5.0: solo se muestra al crear desde el mapa o la lupa. */
   $('place-suggestions').innerHTML = '';
   renderFormTypeOptions();
   if (m) {
@@ -7548,11 +7689,6 @@ function init() {
     placelessOpen = !placelessOpen;
     renderPlacelessPanel();
   });
-  /* Establecer casa (0.5.0): fija la casa en el lugar del formulario
-     (punto tocado en el mapa o resultado de la lupa). */
-  var setHomeBtn = $('btn-set-home');
-  if (setHomeBtn) setHomeBtn.addEventListener('click', setHomeFromForm);
-
   /* Selector de estilo del mapa (oscuro / calles / satélite): el estilo
      elegido se guarda y se recuerda al reabrir. El botón de capas
      abre/cierra el menú; al elegir un estilo el menú se cierra. */
@@ -7668,14 +7804,33 @@ function init() {
     if (sel && sel.value) assignMissionToTeam(sel.value, teamId);
   });
 
-  /* Menú hamburguesa (0.2.0): abre/cierra el cajón; el scrim cierra
-     al tocar fuera. */
-  $('btn-menu').addEventListener('click', function () { setLegendOpen(true); });
-  /* 0.14.0: el botón ☰ del rail lateral (≥ 768 px) abre el mismo menú. */
-  var menuRail = $('btn-menu-rail');
-  if (menuRail) menuRail.addEventListener('click', function () { setLegendOpen(true); });
+  /* Menú (0.15.0): tarjeta flotante sin velo. La abre el M rosa del
+     rail (≥ 768 px) o el ☰ flotante (teléfono); la cierra su ✕. La
+     #btn-menu de la topbar queda oculta (la topbar ya no se muestra),
+     pero su listener se conserva por si vuelve a verse. */
+  var menuTop = $('btn-menu');
+  if (menuTop) menuTop.addEventListener('click', function () { setLegendOpen(true); });
+  /* 0.15.0: el botón M rosa del rail (antes solo el logo) abre el menú. */
+  var menuRailM = $('btn-menu-rail-m');
+  if (menuRailM) menuRailM.addEventListener('click', function () { setLegendOpen(true); });
+  /* 0.15.0: el ☰ flotante del teléfono abre el mismo menú. */
+  var menuPhone = $('btn-menu-phone');
+  if (menuPhone) menuPhone.addEventListener('click', function () { setLegendOpen(true); });
   $('btn-legend-close').addEventListener('click', function () { setLegendOpen(false); });
-  $('drawer-scrim').addEventListener('click', function () { setLegendOpen(false); });
+  /* Panel derecho flotante (0.15.0, ≥ 768 px): contraer y reabrir. */
+  ['misiones', 'rangos', 'perfil'].forEach(function (v) {
+    var b = $('btn-collapse-' + v);
+    if (b) b.addEventListener('click', function () { setPanelCollapsed(true); });
+  });
+  var reopenBtn = $('btn-reopen-panel');
+  if (reopenBtn) reopenBtn.addEventListener('click', function () {
+    /* 0.15.0: reabrir con el menú abierto no lo cierra (el menú va a
+       la izquierda y el `>` a la derecha: no se tapan y pueden
+       convivir; setView cierra el menú por defecto). */
+    var menuWasOpen = $('legend') && $('legend').classList.contains('open');
+    setPanelCollapsed(false);
+    if (menuWasOpen) setLegendOpen(true);
+  });
   /* Importar (0.2.0): UNA entrada por fuente, en el menú (las filas
      prominentes de arriba). La segunda copia que vivía en la sección
      de la leyenda se quitó en la 0.2.1 (reporte de Alex: "solo se
@@ -7701,9 +7856,11 @@ function init() {
      cambian de vista; el botón rosa + NUEVA MISIÓN es la vía de
      crear; el avatar abre el Perfil. */
   $('btn-nav-map').addEventListener('click', function () { setView('mapa'); });
-  $('btn-nav-missions').addEventListener('click', function () { setView('misiones'); });
-  $('btn-nav-rangos').addEventListener('click', function () { setView('rangos'); });
-  $('btn-nav-perfil').addEventListener('click', function () { setView('perfil'); });
+  /* 0.15.0: tocar MISIONES / RANGOS / PERFIL con el panel contraído lo
+     reabre en esa vista (el mapa queda detrás, como siempre). */
+  $('btn-nav-missions').addEventListener('click', function () { if (panelCollapsed) setPanelCollapsed(false); setView('misiones'); });
+  $('btn-nav-rangos').addEventListener('click', function () { if (panelCollapsed) setPanelCollapsed(false); setView('rangos'); });
+  $('btn-nav-perfil').addEventListener('click', function () { if (panelCollapsed) setPanelCollapsed(false); setView('perfil'); });
   $('btn-new-mission').addEventListener('click', function () { openForm(null); });
   $('btn-avatar').addEventListener('click', function () { setView('perfil'); });
   $('btn-cancel-form').addEventListener('click', closeForm);

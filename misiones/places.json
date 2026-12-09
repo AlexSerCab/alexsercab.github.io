@@ -1,5 +1,5 @@
 {
-  "version": "0.14.0",
+  "version": "0.15.0",
   "source": "OpenStreetMap (extracto Geofabrik México 2026-12-08T21:21:32Z, filtrado con osmium por bbox Tampico/Madero/Altamira 22.15,-98.05,22.45,-97.75)",
   "seeded": "2026-12-09",
   "places": [
@@ -92,28 +92,6 @@
       "osm": "way/1563722840"
     },
     {
-      "id": "osm-way-776641334",
-      "name": "Estadio de Altamira",
-      "type": "cancha",
-      "lat": 22.400881,
-      "lng": -97.910294,
-      "description": null,
-      "photo": null,
-      "wikidata": null,
-      "osm": "way/776641334"
-    },
-    {
-      "id": "osm-way-913742242",
-      "name": "Estadio Tamaulipas",
-      "type": "cancha",
-      "lat": 22.280289,
-      "lng": -97.850891,
-      "description": "El Estadio Tamaulipas es un estadio de fútbol ubicado entre los límites de los municipios de Tampico y Ciudad Madero en el estado de Tamaulipas en México. Fue inaugurado el 30 de abril de 1966. Ha sido sede de los clubes CD Tampico, del Orinegros de Cd. Madero y del Correcaminos UAT. Originalmente contaba con una capacidad para 30 000 espectadores. Tras la instalación de butacas en la totalidad de",
-      "photo": "https://thumb.wikimedia.org/wikipedia/commons/thumb/4/49/EstadioTamaulipasAGO2025.jpg/330px-EstadioTamaulipasAGO2025.jpg?utm_source=es.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
-      "wikidata": null,
-      "osm": "way/913742242"
-    },
-    {
       "id": "osm-way-1061995815",
       "name": "Parque Méndez",
       "type": "cancha",
@@ -134,6 +112,28 @@
       "photo": null,
       "wikidata": null,
       "osm": "way/1392755745"
+    },
+    {
+      "id": "osm-way-776641334",
+      "name": "Estadio de Altamira",
+      "type": "estadio",
+      "lat": 22.400881,
+      "lng": -97.910294,
+      "description": null,
+      "photo": null,
+      "wikidata": null,
+      "osm": "way/776641334"
+    },
+    {
+      "id": "osm-way-913742242",
+      "name": "Estadio Tamaulipas",
+      "type": "estadio",
+      "lat": 22.280289,
+      "lng": -97.850891,
+      "description": "El Estadio Tamaulipas es un estadio de fútbol ubicado entre los límites de los municipios de Tampico y Ciudad Madero en el estado de Tamaulipas en México. Fue inaugurado el 30 de abril de 1966. Ha sido sede de los clubes CD Tampico, del Orinegros de Cd. Madero y del Correcaminos UAT. Originalmente contaba con una capacidad para 30 000 espectadores. Tras la instalación de butacas en la totalidad de",
+      "photo": "https://thumb.wikimedia.org/wikipedia/commons/thumb/4/49/EstadioTamaulipasAGO2025.jpg/330px-EstadioTamaulipasAGO2025.jpg?utm_source=es.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+      "wikidata": null,
+      "osm": "way/913742242"
     },
     {
       "id": "osm-node-12892736548",

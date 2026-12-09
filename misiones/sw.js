@@ -5,7 +5,7 @@
 
 'use strict';
 
-var CACHE_NAME = 'misiones-v0.14.0'; /* 0.14.0 (9 dic 2026): landscape + formulario + paquete de correcciones (tercer y último paquete por afinidad de la serie demo). */
+var CACHE_NAME = 'misiones-v0.15.0'; /* 0.15.0 (9 dic 2026): mapa a pantalla completa con paneles flotantes (estilo Apple Maps). */
 var APP_SHELL = [
   './',
   './index.html',

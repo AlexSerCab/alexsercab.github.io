@@ -64,7 +64,7 @@ html, body {
 
 body { font-size: 16px; line-height: 1.4; }
 
-#app { max-width: 720px; margin: 0 auto; height: 100dvh; display: flex; flex-direction: column; padding: 0 0 calc(68px + env(safe-area-inset-bottom, 0px)); } /* 0.2.0: pantalla completa como el render (mapa protagonista); el hueco de abajo es para la barra inferior fija. */
+#app { height: 100dvh; display: flex; flex-direction: column; padding: 0; } /* 0.15.0: mapa a pantalla completa como capa base en todos los viewports; sin ancho máximo (720 px) ni hueco para la barra inferior: la barra es una píldora flotante sobre el mapa. */
 
 h1, h2, h3 {
   text-transform: uppercase;
@@ -259,6 +259,111 @@ button { cursor: pointer; }
 
 .topbar-avatar img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .topbar-avatar svg { width: 24px; height: 24px; display: block; }
+
+/* ---------- Modelo flotante 0.15.0 (base, todos los viewports) ----------
+ * Mapa a pantalla completa como capa base; paneles flotantes encima.
+ * La #topbar ya no se muestra en ningún viewport: sus funciones viven
+ * en el ☰ flotante (teléfono), el M rosa del rail (≥ 768 px) y el
+ * ítem PERFIL de la barra/píldora. */
+#topbar { display: none; }
+
+/* Botón ☰ flotante (0.15.0, solo teléfono): arriba a la izquierda,
+   sobre el mapa; en ≥ 768 px lo esconde el media query. */
+.menu-phone-btn {
+  position: fixed;
+  top: 12px;
+  left: 12px;
+  z-index: 60;
+  width: 44px;
+  height: 44px;
+  flex: none;
+  background: rgba(11, 8, 18, 0.88);
+  border: 2px solid var(--line);
+  border-radius: 50%;
+  color: #fff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+}
+.menu-phone-btn svg { width: 24px; height: 24px; display: block; }
+
+/* Botón de contraer del panel derecho (0.15.0): solo en ≥ 768 px. */
+.view-collapse {
+  display: none;
+  flex: none;
+  width: 36px;
+  height: 36px;
+  align-items: center;
+  justify-content: center;
+  background: transparent;
+  border: 2px solid var(--line);
+  border-radius: 50%;
+  color: var(--muted);
+  font-size: 16px;
+  line-height: 1;
+  padding: 0;
+}
+.view-collapse:active { background: rgba(255, 255, 255, 0.14); }
+
+/* Encabezado de RANGOS / PERFIL con su botón de contraer. */
+.view-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.view-head .view-title { margin-bottom: 0; }
+
+/* Botón flotante `>` para reabrir el panel derecho (0.15.0): solo en
+   ≥ 768 px y solo con el panel contraído (lo decide setView con el
+   atributo hidden). Círculo en el borde derecho del mapa, centrado
+   verticalmente; por encima del aviso (z-index 70 > 60) para que
+   nunca quede tapado por él. */
+.panel-reopen {
+  position: fixed;
+  right: 12px;
+  top: 50%;
+  transform: translateY(-50%);
+  z-index: 70;
+  display: none;
+  width: 44px;
+  height: 44px;
+  align-items: center;
+  justify-content: center;
+  background: rgba(11, 8, 18, 0.94);
+  border: 2px solid var(--line);
+  border-radius: 50%;
+  color: var(--text);
+  font-size: 22px;
+  font-weight: 900;
+  line-height: 1;
+  padding: 0;
+}
+.panel-reopen:active { background: var(--sunset); color: #000; }
+
+/* Avisos flotantes (0.15.0): el aviso y sus botones de reintento
+   flotan SOBRE el mapa en todos los viewports, en vez de empujar el
+   layout: el mapa sigue a pantalla completa aunque se muestre un
+   error (en teléfono el aviso en flujo lo encogía 220 px). Los
+   botones van ARRIBA (top: 12 px, a la derecha, sin tapar el ☰
+   flotante de la izquierda) y el aviso DEBAJO de ellos. */
+#notice {
+  position: fixed;
+  top: 68px;
+  left: 12px;
+  right: 12px;
+  z-index: 60;
+  border-radius: 12px;
+}
+#btn-gis-retry, #btn-retry-style {
+  position: fixed;
+  top: 12px;
+  left: auto;
+  right: 12px;
+  z-index: 61;
+}
 
 /* ---------- Vistas (0.2.0) ---------- */
 #views { flex: 1; min-height: 0; position: relative; }
@@ -782,6 +887,14 @@ button { cursor: pointer; }
   line-height: 1.15;
   overflow-wrap: break-word; /* 0.2.1: una sola palabra larga no se sale de la tarjeta. */
 }
+
+/* Tarjetita PIN COLOCADO (0.15.0): mismo .map-card que las fichas de
+   misión; el título va más grande que el subtítulo y las dos opciones
+   apiladas a todo lo ancho. */
+.map-card.pin-placed-card { width: 220px; } /* Más ancha que la .map-card de móvil (170 px, línea 2092): el título cabe en una línea. */
+.pin-placed-card .map-card-title { font-size: 16px; white-space: nowrap; }
+.pin-placed-card .map-card-actions { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; }
+.pin-placed-card .map-card-actions .btn { width: 100%; padding: 8px 10px; font-size: 13px; }
 
 .map-card-desc {
   font-size: 11px;
@@ -1321,36 +1434,30 @@ button { cursor: pointer; }
   margin: 4px 0 8px;
 }
 
-/* ---------- Menú hamburguesa (0.2.0, render) ----------
- * Cajón lateral fijo con la leyenda Forma 2 (categorías, LUGARES,
- * importar), Ajustes, DIAGNÓSTICO GPS y llave de Mapbox. Se abre con
- * la hamburguesa de la barra superior y se cierra con la ✕ o tocando
- * fuera (scrim). */
+/* ---------- Menú (0.15.0, tarjeta flotante sin velo) ----------
+ * Tarjeta flotante sobre el mapa a la izquierda, con bordes
+ * redondeados y márgenes; SIN velo oscuro: el mapa del fondo sigue
+ * visible y no se oscurece. Se abre con el M rosa del rail (≥ 768 px)
+ * o con el ☰ flotante (teléfono) y se cierra con su ✕. Cerrada queda
+ * fuera de pantalla (translateX con su ancho + 24 px de margen). */
 .legend {
   position: fixed;
-  top: 0;
-  bottom: 0;
-  left: 0;
+  top: 12px;
+  bottom: 12px;
+  left: 12px;
   z-index: 950;
-  width: min(320px, 86vw);
+  width: min(340px, calc(100vw - 24px));
   max-height: none;
   overflow-y: auto;
   background: rgba(11, 8, 18, 0.98);
-  border: none;
-  border-right: 2px solid var(--line);
+  border: 2px solid var(--line);
+  border-radius: 16px;
   padding: 16px 12px calc(20px + env(safe-area-inset-bottom, 0px));
-  transform: translateX(-105%);
+  transform: translateX(calc(-100% - 24px));
   transition: transform 0.25s ease;
 }
 
 .legend.open { transform: translateX(0); }
-
-.drawer-scrim {
-  position: fixed;
-  inset: 0;
-  z-index: 940;
-  background: rgba(0, 0, 0, 0.55);
-}
 
 .legend-head {
   display: flex;
@@ -2342,7 +2449,7 @@ button { cursor: pointer; }
   text-transform: uppercase;
 }
 
-/* ---------------- Encargos por cercanía + retos bonus (0.12.0) ---------------- */
+/* ---------------- Encargos por cercanía + misiones bonus (0.12.0) ---------------- */
 /* Banner de oferta por cercanía: misma barra oscura que el flash, con
    franja rosa a la izquierda, sobre la barra inferior. */
 /* Píldora única de encargos cercanos (0.14.0; sustituye al banner de la
@@ -2413,7 +2520,7 @@ button { cursor: pointer; }
   color: var(--muted);
 }
 
-/* Bloques de encargo y reto bonus dentro de la ficha del lugar. */
+/* Bloques de encargo y misión bonus dentro de la ficha del lugar. */
 .place-popup-errand,
 .place-popup-challenge {
   border-top: 1px solid var(--line);
@@ -2629,6 +2736,65 @@ button { cursor: pointer; }
  * de la misión se ancla al panel derecho en vez de ser hoja inferior.
  * Sin degradados, rosa sólido #ff2d78, mismo diseño Forma 2. */
 
+/* ---------- Modelo flotante 0.15.0: teléfono (< 768 px) ----------
+ * El mapa es la capa base a pantalla completa; la vista elegida es
+ * una tarjeta flotante inferior sobre él (no una pantalla que lo
+ * tape) y la barra inferior es una píldora flotante. */
+@media (max-width: 767px) {
+  /* Tarjeta flotante inferior con márgenes (la lista de misiones, los
+     rangos y el perfil): va POR ENCIMA de la píldora inferior (la
+     píldora ocupa ~68 px + 12 px de margen = 80 px desde abajo; la
+     tarjeta arranca a 84 px), como en el mockup de teléfono aprobado:
+     así la tarjeta no tapa la navegación ni la píldora tapa la
+     tarjeta. Desviación del literal de la tarea (bottom: 12 px):
+     con 12 px la tarjeta y la píldora se solaparían. */
+  #view-misiones, #view-rangos, #view-perfil {
+    top: auto;
+    bottom: calc(84px + env(safe-area-inset-bottom, 0px));
+    left: 12px;
+    right: 12px;
+    max-height: 55dvh;
+    border: 2px solid var(--line);
+    border-radius: 16px;
+    background: var(--bg);
+    z-index: 30;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.6);
+  }
+  /* Barra inferior como píldora flotante con márgenes. */
+  .bottom-nav {
+    left: 12px;
+    right: 12px;
+    bottom: 12px;
+    border: 2px solid var(--line);
+    border-radius: 20px;
+  }
+  /* El botón rosa + NUEVA MISIÓN flota encima de la píldora; con la
+     tarjeta abierta sube por encima de ella, como en el mockup. */
+  .btn-new-mission { bottom: calc(84px + env(safe-area-inset-bottom, 0px)); }
+  #app[data-view="misiones"] .btn-new-mission,
+  #app[data-view="rangos"] .btn-new-mission,
+  #app[data-view="perfil"] .btn-new-mission { bottom: calc(55dvh + 96px + env(safe-area-inset-bottom, 0px)); }
+  /* Las esquinas inferiores de Mapbox (brújula y atribución "i")
+     suben por encima del botón rosa (84 px de la píldora + 56 px del
+     botón + 12 px de separación). */
+  .mapboxgl-ctrl-bottom-left,
+  .mapboxgl-ctrl-bottom-right { bottom: 152px; }
+  /* El listado de misiones sin lugar y la barra de búsqueda bajan
+     debajo del ☰ flotante (top: 12 px, 44 px de alto + 12 px de
+     separación), para que no queden tapados por él. */
+  .placeless-panel { top: 68px; }
+  .place-search { top: 68px; }
+}
+
+/* ---------- Modelo flotante 0.15.0: tablet y escritorio (≥ 768 px) ----------
+ * El mapa es la capa base a pantalla completa en TODOS los viewports y
+ * NUNCA cambia de tamaño: la rejilla de 3 columnas de la 0.14.0 (rail
+ * 76 px + mapa + panel 380 px) desaparece. El panel derecho es una
+ * tarjeta flotante de 380 px sobre el mapa a la derecha, con su botón
+ * de contraer; el rail es una píldora vertical flotante sobre el borde
+ * izquierdo; el menú es una tarjeta flotante a la izquierda, sin velo.
+ * Sin degradados, rosa sólido #ff2d78, mismo diseño Forma 2. */
+
 /* Cabeza del rail: oculta en móvil, visible solo en ≥ 768 px. */
 .rail-head { display: none; }
 
@@ -2637,37 +2803,46 @@ button { cursor: pointer; }
     max-width: none;
     margin: 0;
     padding: 0;
-    display: grid;
-    grid-template-columns: 76px minmax(0, 1fr) 380px;
-    grid-template-rows: minmax(0, 1fr);
     height: 100dvh;
   }
 
-  /* La barra superior desaparece: ☰ y PERFIL viven en el rail. */
-  #topbar { display: none; }
+  /* La barra superior ya está oculta en la base (0.15.0); el ☰
+     flotante del teléfono no existe en ancho. */
+  #btn-menu-phone { display: none; }
 
-  /* Las vistas dejan de apilarse en #views y pasan a ser ítems de la
-     rejilla: el mapa en la columna central y la vista elegida en el
-     panel derecho. */
-  #views { display: contents; }
-  .view { position: relative; inset: auto; }
-  #view-mapa { grid-column: 2; grid-row: 1; min-height: 0; }
+  /* Las vistas siguen apiladas en #views (position: absolute): el
+     mapa llena toda la pantalla y la vista elegida flota encima como
+     tarjeta a la derecha. */
   #view-misiones, #view-rangos, #view-perfil {
-    grid-column: 3;
-    grid-row: 1;
-    min-height: 0;
-    border-left: 2px solid var(--line);
+    position: fixed;
+    left: auto;
+    right: 12px;
+    top: 12px;
+    bottom: 12px;
+    width: 380px;
+    max-width: calc(100vw - 112px);
+    border: 2px solid var(--line);
+    border-radius: 16px;
     background: var(--bg);
+    z-index: 30;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.6);
   }
+  .view-collapse { display: flex; }
+  .panel-reopen { display: flex; }
 
-  /* La barra inferior pasa a ser el rail lateral izquierdo vertical. */
+  /* El rail pasa a ser una píldora vertical flotante sobre el borde
+     izquierdo del mapa. */
   .bottom-nav {
-    position: static;
-    grid-column: 1;
-    grid-row: 1;
-    z-index: auto;
-    border-top: none;
-    border-right: 2px solid var(--line);
+    position: fixed;
+    left: 12px;
+    top: 12px;
+    bottom: 12px;
+    width: 76px;
+    z-index: 40;
+    border: 2px solid var(--line);
+    border-top: 2px solid var(--line);
+    border-radius: 20px;
+    background: var(--panel);
     padding: 0;
   }
   .bottom-nav-inner {
@@ -2681,8 +2856,8 @@ button { cursor: pointer; }
   }
   .bottom-nav-item { padding: 10px 2px; }
 
-  /* Cabeza del rail: ☰ arriba (abre el menú) y la M rosa como logo
-     (SOLO logo: no es botón y no abre nada). */
+  /* Cabeza del rail: solo la M rosa, que AHORA ES UN BOTÓN que abre
+     el menú (el ☰ separado #btn-menu-rail se eliminó en la 0.15.0). */
   .rail-head {
     display: flex;
     flex-direction: column;
@@ -2690,21 +2865,12 @@ button { cursor: pointer; }
     gap: 10px;
     margin-bottom: 12px;
   }
-  .rail-menu-btn {
-    width: 44px;
-    height: 44px;
-    flex: none;
-    background: var(--panel);
-    border: 2px solid var(--line);
-    border-radius: 12px;
-    color: #fff;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    padding: 0;
-  }
-  .rail-menu-btn svg { width: 24px; height: 24px; display: block; }
   .rail-logo {
+    background: transparent;
+    border: none;
+    border-radius: 8px;
+    padding: 0;
+    cursor: pointer;
     font-family: "Anton", "Arial Black", "Helvetica Neue", Arial, sans-serif;
     font-size: 34px;
     font-style: italic;
@@ -2720,15 +2886,15 @@ button { cursor: pointer; }
     background: var(--sunset);
     transform: skewX(-14deg);
   }
+  .rail-logo:active { background: rgba(255, 45, 120, 0.14); }
 
-  /* El cajón del menú se abre a la derecha del rail, no encima de él. */
-  .legend { left: 76px; width: min(340px, calc(100vw - 76px));
-    /* 0.14.0: cerrado, el cajón debe quedar FUERA de pantalla: con left: 76px
-       el translateX(-105%) base dejaba 59 px asomando por la izquierda
-       (barra de scroll y trozos del menú sobre el rail, visto en captura
-       headless 1280x800). -100% - 80px lo esconde del todo; al abrir,
-       .legend.open (más específico) sigue poniendo translateX(0). */ 
-    transform: translateX(calc(-100% - 80px)); }
+  /* El menú flotante se abre a la derecha de la píldora del rail
+     (12 px de margen + 76 px de rail + 12 px de separación = 100 px),
+     no encima de él. Cerrado queda fuera de pantalla: con left:
+     100 px, el translateX(-100% - 112 px) deja su borde derecho a
+     -12 px; al abrir, .legend.open sigue poniendo translateX(0). */
+  .legend { left: 100px; width: min(340px, calc(100vw - 124px));
+    transform: translateX(calc(-100% - 112px)); }
 
   /* Hojas: tarjetas centradas sobre el mapa y el panel (no hojas
      inferiores a todo lo ancho). El detalle de la misión se ancla al
@@ -2755,30 +2921,73 @@ button { cursor: pointer; }
     margin: 0;
   }
 
-  /* Avisos: banners fijos arriba, a la derecha del rail (ya no hay
-     barra inferior que esquivar; el flash y la oferta van abajo). */
+  /* Avisos: flotan sobre el mapa, a la derecha de la píldora del rail
+     (100 px) y a la izquierda de la columna derecha de controles del
+     mapa (448 px = 404 px del panel + 34 px del botón + 10 px de
+     separación), para no tapar el zoom/GPS/capas/centrar/lupa. Los
+     botones de reintento van ARRIBA (top: 12 px, a la derecha del mapa
+     visible) y el aviso DEBAJO de ellos (top: 68 px), para no
+     solaparse cuando el aviso es alto (en iPad portrait el botón
+     tapaba el texto). */
   #notice {
     position: fixed;
-    top: 0;
-    left: 76px;
-    right: 0;
+    top: 68px;
+    left: 100px;
+    right: 448px;
     z-index: 60;
+    border-radius: 12px;
   }
   #btn-gis-retry, #btn-retry-style {
     position: fixed;
-    top: 56px;
-    left: 88px;
-    z-index: 60;
+    top: 12px;
+    left: auto;
+    right: 448px;
+    z-index: 61;
   }
   .flash {
-    left: calc(76px + 12px);
-    right: 12px;
+    left: 100px;
+    right: 404px;
     bottom: 12px;
   }
   #app[data-view="mapa"] .flash { bottom: 12px; }
   .errand-pill {
-    left: calc(76px + 12px);
-    right: 12px;
+    left: 100px;
+    right: 404px;
     bottom: 12px;
   }
+
+  /* Columna derecha de controles del mapa (zoom/GPS de Mapbox, capas,
+     centrar, lupa) y botón rosa: se desplazan a la izquierda del
+     panel derecho para no quedar tapados por él. */
+  .mapboxgl-ctrl-top-right { right: 404px; }
+  .map-style { right: 404px; }
+  .btn-center-gps { right: 404px; }
+  .btn-search-place { right: 404px; }
+  .btn-new-mission { left: 12px; right: 404px; bottom: 12px; }
+  /* Elementos superiores del mapa: se despejan de la píldora del rail
+     (izquierda, 100 px) y del panel derecho (derecha, 404 px). Los
+     botones de ruta se centran sobre el mapa visible, no sobre toda
+     la ventana. */
+  .placeless-panel { left: 100px; }
+  .place-search { left: 100px; right: 448px; }
+  .btn-cancel-route, .btn-navigate { left: calc((100vw - 404px) / 2); }
+  .nav-bar { left: 100px; right: 404px; }
+
+  /* Panel contraído: el mapa queda libre y todo vuelve a ocupar el
+     ancho completo (los controles y avisos recuperan la derecha, sin
+     tapar la columna de controles: 56 px = 10 px de margen + 34 px
+     del botón + 12 px de separación). */
+  #app.panel-collapsed #notice { right: 56px; }
+  #app.panel-collapsed #btn-gis-retry, #app.panel-collapsed #btn-retry-style { right: 56px; }
+  #app.panel-collapsed .flash { right: 12px; }
+  #app.panel-collapsed .errand-pill { right: 12px; }
+  #app.panel-collapsed .mapboxgl-ctrl-top-right { right: 10px; }
+  #app.panel-collapsed .map-style { right: 10px; }
+  #app.panel-collapsed .btn-center-gps { right: 10px; }
+  #app.panel-collapsed .btn-search-place { right: 10px; }
+  #app.panel-collapsed .btn-new-mission { right: 12px; }
+  #app.panel-collapsed .place-search { right: 56px; }
+  #app.panel-collapsed .btn-cancel-route,
+  #app.panel-collapsed .btn-navigate { left: 50%; }
+  #app.panel-collapsed .nav-bar { right: 12px; }
 }
