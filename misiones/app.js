@@ -2986,7 +2986,7 @@ function selectMission(id, centerMap, scrollToPanel) {
   var pd = $('panel-desc');
   if (m.desc) { pd.textContent = m.desc; pd.hidden = false; } else { pd.hidden = true; }
   $('panel-place').textContent = m.place ? m.place : 'Sin lugar asignado.';
-  $('btn-complete').disabled = !!m.completed;
+  $('btn-complete').disabled = false;
   $('btn-complete').textContent = m.completed ? 'MISIÓN COMPLETADA' : 'COMPLETAR MISIÓN · +' + (m.xp || XP_PER_MISSION) + ' XP';
   renderLoot(m);
   renderPlaceSuggestions(m);
@@ -3124,7 +3124,27 @@ function addLootItem(m, name) {
   selectMission(m.id, false);
 }
 
-/* ---------------- Completar / borrar ---------------- */
+/* ---------------- Completar / reabrir / borrar ---------------- */
+/* Reabrir (0.8.0; 9 dic 2026, pedido de Alex: una completada no se
+   podía devolver a pendiente; corrección ~01:24: sin botón REABRIR
+   aparte, el propio botón rosa MISIÓN COMPLETADA del detalle es el
+   interruptor, al tocarlo reabre): la misión vuelve a activa,
+   recupera su pin y su tarjeta en el mapa, vuelve al grupo de
+   activas y los conteos se actualizan. El XP no se guarda aparte:
+   totalXP() se deriva en vivo de las completadas, así que al reabrir
+   el XP de esa misión se resta solo y no se puede farmear (al volver
+   a completar suma lo mismo una sola vez). Para el súper funciona
+   igual: sus artículos quedan como estaban y el bonus vuelve al
+   completarlo. */
+function reopenMission(m) {
+  if (!m.completed) return;
+  m.completed = false;
+  saveMissions();
+  renderAll();
+  selectMission(m.id, false);
+  flash('MISIÓN REABIERTA');
+}
+
 function completeMission(m) {
   if (m.completed) return;
   if (m.items) {
@@ -3392,15 +3412,18 @@ function renderMarkers() {
   markers = {};
   missions.forEach(function (m) {
     /* 0.4.0: las ocultas no tienen pin. 0.5.0: tampoco las de una
-       categoría oculta. */
+       categoría oculta. 0.8.0: tampoco las completadas (decisión de
+       Alex 9 dic 2026: el pin tenue confundía al usuario promedio;
+       al completar, el pin desaparece del mapa por completo). */
     if (m.hidden) return;
+    if (m.completed) return;
     if (isCategoryHidden(m.type)) return;
     if (m.lat == null || m.lng == null) return;
     /* 0.1.1: la leyenda filtra también el mapa: con una categoría
        seleccionada, solo sus misiones tienen pin (y tarjeta). */
     if (filter !== 'todas' && m.type !== filter) return;
     var el = document.createElement('div');
-    el.className = 'map-pin' + (m.completed ? ' done' : '');
+    el.className = 'map-pin';
     el.style.background = categoryColor(m.type);
     el.innerHTML = categoryIcon(m.type);
     el.title = m.title;
@@ -3572,10 +3595,9 @@ function openMissionPopup(m) {
   btnComplete.type = 'button';
   btnComplete.className = 'btn btn-primary';
   btnComplete.textContent = m.completed ? 'MISIÓN COMPLETADA' : 'COMPLETAR · +' + (m.xp || XP_PER_MISSION) + ' XP';
-  btnComplete.disabled = !!m.completed;
   btnComplete.addEventListener('click', function () {
     closeMissionPopup();
-    completeMission(m);
+    if (m.completed) reopenMission(m); else completeMission(m);
   });
   var btnRoute = document.createElement('button');
   btnRoute.type = 'button';
@@ -5315,7 +5337,8 @@ function init() {
   });
   $('btn-complete').addEventListener('click', function () {
     var m = getMission(selectedId);
-    if (m) completeMission(m);
+    if (!m) return;
+    if (m.completed) reopenMission(m); else completeMission(m);
   });
   $('btn-edit').addEventListener('click', function () {
     var m = getMission(selectedId);

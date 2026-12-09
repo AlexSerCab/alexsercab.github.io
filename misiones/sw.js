@@ -5,7 +5,7 @@
 
 'use strict';
 
-var CACHE_NAME = 'misiones-v0.7.0'; /* 0.7.0 (8 dic 2026): avisos flash descartables (fondo más transparente, botón ✕ y deslizar para descartar). */
+var CACHE_NAME = 'misiones-v0.8.0'; /* 0.8.0 (9 dic 2026): el pin desaparece al completar (decisión de Alex: el pin tenue confundía al usuario promedio). */
 var APP_SHELL = [
   './',
   './index.html',

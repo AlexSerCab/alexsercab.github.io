@@ -353,8 +353,6 @@ button { cursor: pointer; }
   display: block;
 }
 
-.map-pin.done { opacity: 0.35; }
-
 /* ---------- Tarjetas de misión sobre el mapa (foto de Jess Yin) ---------- */
 /* Botón propio para centrar en mi ubicación (0.0.21, pedido de Alex):
    redondo, estilo GTA, bajo el botón de capas (arriba a la derecha:
