@@ -451,6 +451,7 @@ button { cursor: pointer; }
   text-transform: uppercase;
   letter-spacing: 0.03em;
   line-height: 1.15;
+  overflow-wrap: break-word; /* 0.2.1: una sola palabra larga no se sale de la tarjeta. */
 }
 
 .map-card-desc {
@@ -465,6 +466,9 @@ button { cursor: pointer; }
 
 .map-card-meta {
   display: flex;
+  flex-wrap: wrap; /* 0.2.1: la fila envuelve — con NEW QUEST + distancia
+     + XP no caben en 170 px y el XP se salía 18 px por la derecha; ahora
+     el XP baja a una segunda línea dentro de la tarjeta. */
   align-items: center;
   gap: 6px;
   margin-top: 2px;
@@ -477,6 +481,7 @@ button { cursor: pointer; }
   font-weight: 900;
   letter-spacing: 0.05em;
   padding: 2px 5px;
+  white-space: nowrap; /* 0.2.1: la etiqueta no se parte en dos líneas. */
 }
 
 .map-card-dist {
