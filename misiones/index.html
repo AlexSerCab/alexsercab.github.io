@@ -201,7 +201,7 @@
         <div id="user-profile" class="user-profile" hidden>
           <button id="btn-logout" type="button">SALIR</button>
         </div>
-        <p class="footer">TUS DATOS VIVEN SOLO EN ESTE DISPOSITIVO. NADA SE SUBE A UN SERVIDOR. · VERSIÓN 0.10.0</p>
+        <p class="footer">TUS DATOS VIVEN SOLO EN ESTE DISPOSITIVO. NADA SE SUBE A UN SERVIDOR. · VERSIÓN 0.11.0</p>
       </div>
     </section>
   </div>
@@ -227,6 +227,19 @@
       <h3>LUGARES</h3>
       <div id="poi-toggles" class="poi-toggles"></div>
       <div id="poi-hint" class="hint"></div>
+      <!-- Catálogo de lugares (0.11.0): datos reales de OpenStreetMap
+           sembrados en places.json (sin llamadas en vivo). Lista dentro
+           del drawer, como sección LUGARES (corrección de Alex 9 dic
+           2026: sin botón "Lugares" en la vista del mapa ni panel
+           aparte): buscador, filtros por tipo CON CONTADOR y orden por
+           distancia. Tocar un lugar vuela el mapa a su pin. -->
+      <div id="places-catalog" class="places-catalog">
+        <h4>CATÁLOGO DE LUGARES</h4>
+        <input id="places-search" type="search" placeholder="Buscar lugar…" autocomplete="off" aria-label="Buscar lugar">
+        <div id="places-filters" class="places-filters" aria-label="Filtrar lugares por tipo"></div>
+        <div id="places-list" class="places-list"></div>
+        <p id="places-count" class="hint">CARGANDO LUGARES…</p>
+      </div>
     </div>
     <!-- CREAR CATEGORÍA (0.2.1): sección propia con el formulario para
          agregar categoría manual. La lista de categorías para cambiar

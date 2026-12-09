@@ -5,12 +5,13 @@
 
 'use strict';
 
-var CACHE_NAME = 'misiones-v0.10.0'; /* 0.10.0 (9 dic 2026): misiones programadas (primera versión de la serie demo autorizada por Alex). */
+var CACHE_NAME = 'misiones-v0.11.0'; /* 0.11.0 (9 dic 2026): catálogo de lugares (segunda versión de la serie demo autorizada por Alex). */
 var APP_SHELL = [
   './',
   './index.html',
   './styles.css',
   './app.js',
+  './places.json',
   './manifest.webmanifest',
   './icon.svg'
 ];

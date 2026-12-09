@@ -945,6 +945,7 @@ function onUserLocation(lng, lat, accuracy) {
   var lug = $('legend-lugares');
   if (lug && lug.hidden) renderPoiToggles();
   fetchPois(false);
+  renderPlacesList(); /* 0.11.0: con GPS preciso, las distancias del catálogo se reordenan. */
   updateGpsDiag('gps');
 }
 
@@ -1482,6 +1483,374 @@ function clearPoiCategory(id) {
   Object.keys(poiByKey).forEach(function (k) {
     if (k.indexOf(id + '|') === 0) delete poiByKey[k];
   });
+}
+
+/* ---------------- Catálogo de lugares (0.11.0) ----------------
+ * Segunda versión de la serie demo autorizada por Alex (9 dic 2026):
+ * lugares reales de Tampico/Madero/Altamira sembrados desde
+ * OpenStreetMap y embebidos en places.json. REGLA DE ORO: la app nunca
+ * consulta servicios de mapas ni web por usuario para el catálogo; el
+ * teléfono solo lee el JSON local (un fetch relativo, sin llave).
+ * Cada lugar lleva id estable + referencia a su origen OSM (y QID de
+ * Wikidata si existe) para que la 0.12.0 (encargos) y la 0.14.0 (retos)
+ * puedan referenciarlo: aceptar copia la misión con referencia al
+ * original; rechazar registra el rechazo.
+ * Mapa: fuente GeoJSON con clustering propio de Mapbox GL JS, solo los
+ * lugares dentro de los límites visibles (como las tarjetas de
+ * misiones). La capa de POIs en vivo (Search Box) no se toca: convive.
+ * Lista: dentro del drawer, sección LUGARES (corrección de Alex: sin
+ * botón "Lugares" en la vista del mapa ni panel aparte), con buscador,
+ * filtros por tipo CON CONTADOR y orden por distancia (GPS del usuario;
+ * sin GPS, el centro visible del mapa). */
+var PLACE_TYPES = [
+  { id: 'monumento', label: 'MONUMENTO', plural: 'MONUMENTOS', color: '#FFD60A', encargo: 'FOTO', icon: ICON_OPEN + '<path d="m12 2 8 5H4z"/><path d="M6 18v-9"/><path d="M10 18v-9"/><path d="M14 18v-9"/><path d="M18 18v-9"/><path d="M3 22h18"/>' + ICON_CLOSE },
+  { id: 'estatua', label: 'ESTATUA', plural: 'ESTATUAS', color: '#FF9F1C', encargo: 'FOTO', icon: ICON_OPEN + '<circle cx="12" cy="5" r="2.5"/><path d="M9 21v-2h6v2"/><path d="M10 19V9.5h4V19"/><path d="M7 21h10"/>' + ICON_CLOSE },
+  { id: 'parque', label: 'PARQUE', plural: 'PARQUES', color: '#2ECC71', encargo: 'ACTIVIDAD', icon: ICON_OPEN + '<circle cx="12" cy="8" r="5"/><path d="M12 13v6"/><path d="M8 21h8"/>' + ICON_CLOSE },
+  { id: 'gimnasio', label: 'GIMNASIO', plural: 'GIMNASIOS', color: '#4F8CFF', encargo: 'RETO DEPORTIVO', icon: ICON_OPEN + '<path d="M7 7v10M17 7v10M7 12h10M4 9v6M20 9v6"/>' + ICON_CLOSE },
+  { id: 'cancha', label: 'CANCHA', plural: 'CANCHAS', color: '#8B3DFF', encargo: 'RETO DEPORTIVO', icon: ICON_OPEN + '<circle cx="12" cy="12" r="9"/><path d="M12 3v18M3 12h18"/>' + ICON_CLOSE }
+];
+var places = []; /* Catálogo cargado de places.json (local). */
+var placeById = {}; /* id estable -> lugar, para referenciarlo en la 0.12.0/0.14.0. */
+var placesLoaded = false;
+var placesLoading = false;
+var placeFilter = 'todas';
+var placeSearch = '';
+
+function findPlaceType(id) {
+  for (var i = 0; i < PLACE_TYPES.length; i++) {
+    if (PLACE_TYPES[i].id === id) return PLACE_TYPES[i];
+  }
+  return null;
+}
+
+/* Centro para ordenar por distancia: el GPS del usuario; sin GPS, el
+   centro visible del mapa (igual que los POIs sin GPS, 0.0.18); sin
+   mapa, Tampico/Madero. */
+function placeSortCenter() {
+  if (userLocation) return [userLocation[0], userLocation[1]];
+  if (map) {
+    try { var c = map.getCenter(); return [c.lng, c.lat]; } catch (e) { /* Sin centro: respaldo. */ }
+  }
+  return [MAP_CENTER[0], MAP_CENTER[1]];
+}
+
+function placeDistanceKm(p) {
+  var c = placeSortCenter();
+  return distanceKm(c[0], c[1], p.lng, p.lat);
+}
+
+function placeDistanceText(p) {
+  var d = placeDistanceKm(p);
+  if (d < 1) return 'A ' + Math.round(d * 1000) + ' M';
+  return 'A ' + d.toFixed(1).replace('.', ',') + ' KM';
+}
+
+/* Lugares visibles en la lista: filtro por tipo + buscador por texto,
+   ordenados por distancia al centro de ordenación. */
+function filteredPlaces() {
+  var q = (placeSearch || '').trim().toLowerCase();
+  var list = places.filter(function (p) {
+    if (placeFilter !== 'todas' && p.type !== placeFilter) return false;
+    if (q && (p.name || '').toLowerCase().indexOf(q) === -1) return false;
+    return true;
+  });
+  list.sort(function (a, b) { return placeDistanceKm(a) - placeDistanceKm(b); });
+  return list;
+}
+
+/* Carga el catálogo local una sola vez. Sin llave de Mapbox no hace
+   falta nada: el JSON vive en el propio sitio. Si falla, la lista lo
+   dice y el mapa sigue funcionando (sin catálogo). */
+function loadPlaces() {
+  if (placesLoaded || placesLoading) return;
+  placesLoading = true;
+  fetch('places.json').then(function (r) {
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    return r.json();
+  }).then(function (data) {
+    var arr = (data && data.places) || data || [];
+    places = [];
+    placeById = {};
+    arr.forEach(function (p) {
+      if (!p || !p.id || !p.name || p.lat == null || p.lng == null) return;
+      if (!findPlaceType(p.type)) return; /* Tipo desconocido: fuera. */
+      if (placeById[p.id]) return; /* Sin duplicados por id estable. */
+      places.push(p);
+      placeById[p.id] = p;
+    });
+    placesLoaded = true;
+    placesLoading = false;
+    renderPlacesList();
+    renderPlaceLayer();
+  }).catch(function () {
+    placesLoading = false;
+    renderPlacesList();
+  });
+}
+
+/* Lista del drawer (sección LUGARES): buscador, filtros por tipo CON
+   CONTADOR (totales del catálogo por tipo) y filas con nombre, tipo y
+   distancia. Tocar una fila vuela el mapa a su pin y abre su ficha. */
+function renderPlacesList() {
+  var box = $('places-list');
+  var filtersBox = $('places-filters');
+  var countEl = $('places-count');
+  if (!box || !filtersBox) return;
+  /* Filtros con contador: TODOS + un chip por tipo con su total. */
+  filtersBox.innerHTML = '';
+  var chips = [{ id: 'todas', label: 'TODOS', n: places.length }];
+  PLACE_TYPES.forEach(function (t) {
+    var n = places.filter(function (p) { return p.type === t.id; }).length;
+    chips.push({ id: t.id, label: t.plural, n: n });
+  });
+  chips.forEach(function (c) {
+    var b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'place-filter' + (placeFilter === c.id ? ' active' : '');
+    b.setAttribute('data-place-filter', c.id);
+    b.setAttribute('aria-pressed', placeFilter === c.id ? 'true' : 'false');
+    var lb = document.createElement('span');
+    lb.textContent = c.label;
+    var n = document.createElement('span');
+    n.className = 'place-count';
+    n.textContent = String(c.n);
+    b.appendChild(lb);
+    b.appendChild(n);
+    b.addEventListener('click', function () {
+      placeFilter = c.id;
+      renderPlacesList();
+    });
+    filtersBox.appendChild(b);
+  });
+  /* Filas ordenadas por distancia. */
+  box.innerHTML = '';
+  if (!placesLoaded) {
+    if (countEl) countEl.textContent = placesLoading ? 'CARGANDO LUGARES…' : 'NO SE PUDO CARGAR EL CATÁLOGO.';
+    return;
+  }
+  var list = filteredPlaces();
+  if (countEl) {
+    countEl.textContent = list.length === places.length
+      ? places.length + ' LUGARES EN EL CATÁLOGO.'
+      : list.length + ' DE ' + places.length + ' LUGARES.';
+  }
+  if (!list.length) {
+    var empty = document.createElement('p');
+    empty.className = 'hint';
+    empty.textContent = 'SIN LUGARES QUE COINCIDAN.';
+    box.appendChild(empty);
+    return;
+  }
+  list.forEach(function (p) {
+    var t = findPlaceType(p.type);
+    var row = document.createElement('button');
+    row.type = 'button';
+    row.className = 'place-row';
+    row.setAttribute('data-place-id', p.id);
+    var dot = document.createElement('span');
+    dot.className = 'place-row-dot';
+    dot.style.background = t ? t.color : '#FF2D78';
+    var nm = document.createElement('span');
+    nm.className = 'place-row-name';
+    nm.textContent = p.name;
+    var meta = document.createElement('span');
+    meta.className = 'place-row-meta';
+    meta.textContent = (t ? t.label : p.type) + ' · ' + placeDistanceText(p);
+    row.appendChild(dot);
+    row.appendChild(nm);
+    row.appendChild(meta);
+    row.addEventListener('click', function () { focusPlace(p.id); });
+    box.appendChild(row);
+  });
+}
+
+/* Vuela el mapa al lugar y abre su ficha. Sin mapa (sin llave) no hay
+   a dónde volar: la sección LUGARES solo se muestra con llave. */
+function focusPlace(id) {
+  var p = placeById[id];
+  if (!p) return;
+  if (map) {
+    try {
+      var z = map.getZoom();
+      map.flyTo({ center: [p.lng, p.lat], zoom: Math.max(z, 15) });
+    } catch (e) { /* Sin mapa: seguir a la ficha. */ }
+  }
+  openPlacePopup(p);
+}
+
+/* GeoJSON del catálogo, solo con los lugares dentro de los límites
+   visibles del mapa (como las tarjetas de misiones, 0.0.17). */
+function placesGeoJson() {
+  var bounds = null;
+  try { bounds = map.getBounds(); } catch (e) { bounds = null; }
+  var feats = places.filter(function (p) {
+    if (!bounds) return true;
+    try { return bounds.contains([p.lng, p.lat]); } catch (e) { return true; }
+  }).map(function (p) {
+    return {
+      type: 'Feature',
+      properties: { id: p.id, name: p.name, type: p.type },
+      geometry: { type: 'Point', coordinates: [p.lng, p.lat] }
+    };
+  });
+  return { type: 'FeatureCollection', features: feats };
+}
+
+/* Capa del catálogo en el mapa: fuente GeoJSON con clustering propio de
+   Mapbox GL JS (sin librerías externas nuevas), clústeres con contador
+   y puntos con el color de su tipo. Se repone al cambiar de estilo
+   (como la ruta) y se re-filtra al mover el mapa o cambiar el zoom. */
+function renderPlaceLayer() {
+  if (!map || !placesLoaded) return;
+  try {
+    var src = map.getSource('places-catalog');
+    if (!src) {
+      map.addSource('places-catalog', {
+        type: 'geojson',
+        data: placesGeoJson(),
+        cluster: true,
+        clusterMaxZoom: 14,
+        clusterRadius: 50
+      });
+      map.addLayer({
+        id: 'places-clusters',
+        type: 'circle',
+        source: 'places-catalog',
+        filter: ['has', 'point_count'],
+        paint: {
+          'circle-color': '#FF2D78',
+          'circle-radius': ['step', ['get', 'point_count'], 18, 10, 24, 30, 32],
+          'circle-stroke-width': 2,
+          'circle-stroke-color': '#FFFFFF'
+        }
+      });
+      map.addLayer({
+        id: 'places-cluster-count',
+        type: 'symbol',
+        source: 'places-catalog',
+        filter: ['has', 'point_count'],
+        layout: {
+          'text-field': ['get', 'point_count_abbreviated'],
+          'text-size': 12
+        },
+        paint: { 'text-color': '#FFFFFF' }
+      });
+      var colorByType = ['match', ['get', 'type']];
+      PLACE_TYPES.forEach(function (t) { colorByType.push(t.id, t.color); });
+      colorByType.push('#FF2D78');
+      map.addLayer({
+        id: 'places-points',
+        type: 'circle',
+        source: 'places-catalog',
+        filter: ['!', ['has', 'point_count']],
+        paint: {
+          'circle-color': colorByType,
+          'circle-radius': 8,
+          'circle-stroke-width': 2,
+          'circle-stroke-color': '#FFFFFF'
+        }
+      });
+      map.on('click', 'places-clusters', function (e) {
+        var f = (e.features || [])[0];
+        if (!f || !map.getSource('places-catalog')) return;
+        map.getSource('places-catalog').getClusterExpansionZoom(
+          f.properties.cluster_id,
+          function (err, zoom) {
+            if (err) return;
+            map.easeTo({ center: f.geometry.coordinates, zoom: zoom });
+          });
+      });
+      map.on('click', 'places-points', function (e) {
+        var f = (e.features || [])[0];
+        if (!f || !f.properties) return;
+        openPlacePopup(placeById[f.properties.id]);
+      });
+    } else {
+      src.setData(placesGeoJson());
+    }
+  } catch (e) { /* Sin mapa o estilo sin cargar: el próximo render lo repone. */ }
+}
+
+/* Ficha de un lugar del catálogo (Popup de Mapbox, mismo estilo GTA que
+   las fichas de misión y de POI; solo una abierta a la vez). Muestra
+   qué tipo de encargo le corresponde según su tipo, como etiqueta
+   informativa: el flujo de aceptar/rechazar encargos y retos llega en
+   la 0.12.0 y la 0.14.0, NO en esta versión. */
+function openPlacePopup(p) {
+  if (!map || !p || p.lat == null || p.lng == null) return;
+  closeMissionPopup();
+  var t = findPlaceType(p.type);
+  var box = document.createElement('div');
+  box.className = 'mission-popup place-popup';
+  var head = document.createElement('div');
+  head.className = 'mission-popup-head';
+  var typeEl = document.createElement('span');
+  typeEl.className = 'mission-popup-type';
+  typeEl.textContent = t ? t.label : (p.type || '').toUpperCase();
+  /* Como la ficha de misión: la etiqueta lleva el color del tipo de
+     fondo con el texto en negro; sin fondo no se lee sobre el panel. */
+  typeEl.style.background = t ? t.color : '#FF2D78';
+  var distEl = document.createElement('span');
+  distEl.className = 'mission-popup-xp';
+  distEl.textContent = placeDistanceText(p);
+  head.appendChild(typeEl);
+  head.appendChild(distEl);
+  var title = document.createElement('h3');
+  title.textContent = p.name;
+  box.appendChild(head);
+  box.appendChild(title);
+  if (p.photo) {
+    var img = document.createElement('img');
+    img.className = 'place-popup-photo';
+    img.src = p.photo;
+    img.alt = p.name;
+    img.loading = 'lazy';
+    box.appendChild(img);
+  }
+  var desc = document.createElement('p');
+  desc.className = 'mission-popup-desc';
+  desc.textContent = p.description || 'SIN DESCRIPCIÓN REGISTRADA.';
+  box.appendChild(desc);
+  var tag = document.createElement('p');
+  tag.className = 'mission-popup-meta place-popup-tag';
+  tag.textContent = 'ENCARGO: ' + (t ? t.encargo : 'FOTO') + ' · LOS ENCARGOS LLEGAN EN LA 0.12.0.';
+  box.appendChild(tag);
+  var actions = document.createElement('div');
+  actions.className = 'mission-popup-actions';
+  var errLine = document.createElement('p');
+  errLine.className = 'mission-popup-error';
+  errLine.hidden = true;
+  var btnRoute = document.createElement('button');
+  btnRoute.type = 'button';
+  btnRoute.className = 'btn btn-primary';
+  btnRoute.textContent = 'CÓMO LLEGAR';
+  btnRoute.addEventListener('click', function () {
+    /* Como la ficha del POI (0.0.10): solo se cierra si la ruta ya se
+       dibujó; si falla, el motivo queda visible aquí mismo. */
+    errLine.hidden = true;
+    requestRoute({ title: p.name, lat: p.lat, lng: p.lng }, function () {
+      closeMissionPopup();
+    }, function (msg) {
+      errLine.textContent = msg + ' PRUEBA CON ABRIR EN MAPS.';
+      errLine.hidden = false;
+    });
+  });
+  var btnMaps = document.createElement('button');
+  btnMaps.type = 'button';
+  btnMaps.className = 'btn';
+  btnMaps.textContent = 'ABRIR EN MAPS';
+  btnMaps.addEventListener('click', function () {
+    window.open('https://www.google.com/maps/dir/?api=1&destination=' + p.lat + ',' + p.lng, '_blank');
+  });
+  actions.appendChild(btnRoute);
+  actions.appendChild(btnMaps);
+  box.appendChild(actions);
+  box.appendChild(errLine);
+  currentPopup = new mapboxgl.Popup({ offset: 15, maxWidth: '300px', closeButton: true })
+    .setLngLat([p.lng, p.lat])
+    .setDOMContent(box)
+    .addTo(map);
+  currentPopup.on('close', function () { currentPopup = null; });
 }
 
 /* Carga los POIs de las categorías activas. Se vuelve a cargar solo si
@@ -3373,8 +3742,9 @@ function initMap() {
     renderMarkers();
     renderPoiToggles();
     fetchPois(true);
+    renderPlaceLayer(); /* 0.11.0: capa del catálogo al cargar el mapa. */
     /* Al mover el mapa más de 3 km, recargar los POIs de la zona nueva. */
-    map.on('moveend', function () { fetchPois(false); });
+    map.on('moveend', function () { fetchPois(false); renderPlaceLayer(); renderPlacesList(); });
     /* Misiones con lugar pero sin coordenadas (p. ej. la geocodificación
        falló cuando se guardaron): intentar ubicarlas ahora que hay mapa
        y llave, en secuencia para no saturar la API, para que también
@@ -3401,6 +3771,7 @@ function initMap() {
     if (rb1) rb1.hidden = true;
     renderMarkers();
     if (currentRouteGeometry) drawRoute(currentRouteGeometry);
+    renderPlaceLayer(); /* 0.11.0: el cambio de estilo borra la fuente del catálogo: reponerla. */
     schedulePoiFlush();
     updateGpsDiag('style-load');
   });
@@ -3417,6 +3788,8 @@ function initMap() {
   });
   map.on('moveend', renderMapCards);
   map.on('zoomend', renderMapCards);
+  map.on('moveend', renderPlaceLayer); /* 0.11.0: al mover, solo quedan los lugares del área visible. */
+  map.on('zoomend', renderPlaceLayer);
   /* Reposicionar al cambiar el tamaño del contenedor del mapa (0.0.17):
      el evento 'resize' de Mapbox solo se dispara con map.resize(), que no
      corre cuando el contenedor cambia de tamaño por el layout (p. ej. la
@@ -5294,6 +5667,15 @@ function init() {
   regeocodeMissingCoords();
   loadPoiEnabled();
   renderPoiToggles();
+  loadPlaces(); /* 0.11.0: catálogo local, sin llave ni red externa. */
+  /* Buscador del catálogo (0.11.0): filtra la lista del drawer por texto. */
+  var placesSearchInput = $('places-search');
+  if (placesSearchInput) {
+    placesSearchInput.addEventListener('input', function () {
+      placeSearch = placesSearchInput.value || '';
+      renderPlacesList();
+    });
+  }
   renderUserBox();
   renderAll();
   initMap();
