@@ -5,7 +5,7 @@
 
 'use strict';
 
-var CACHE_NAME = 'misiones-v0.11.0'; /* 0.11.0 (9 dic 2026): catálogo de lugares (segunda versión de la serie demo autorizada por Alex). */
+var CACHE_NAME = 'misiones-v0.12.0'; /* 0.12.0 (9 dic 2026): encargos por cercanía + retos bonus (primer paquete por afinidad de la serie demo). */
 var APP_SHELL = [
   './',
   './index.html',

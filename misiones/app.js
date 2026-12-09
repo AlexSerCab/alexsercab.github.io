@@ -889,9 +889,14 @@ function missionDueLabel(m) {
    alrededor de la posición real: la primera carga corre antes de que
    llegue el GPS (centrada en Tampico o en el centro visible), así que
    sin esto los POIs de la zona inicial se quedan pegados. */
-function onUserLocation(lng, lat, accuracy) {
+function onUserLocation(lng, lat, accuracy, speedMps) {
   /* Guardar la precisión para el diagnóstico aunque sea mala (0.0.21). */
   lastGpsAccuracy = (accuracy != null ? accuracy : null);
+  /* 0.12.0: velocidad GPS para no ofrecer encargos en vehículo
+     (coords.speed en m/s). null = desconocida y NO bloquea: cada
+     posición actualiza el valor, así una lectura sin velocidad (lo
+     habitual en getCurrentPosition) limpia la anterior. */
+  userSpeedKmh = (typeof speedMps === 'number' && !isNaN(speedMps)) ? speedMps * 3.6 : null;
   /* Ubicación aproximada (0.0.18): Safari en iPhone con "Ubicación
      precisa" desactivada devuelve una posición de varios kilómetros
      centrada en la ciudad cercana (Altamira): NO es la posición del
@@ -946,6 +951,7 @@ function onUserLocation(lng, lat, accuracy) {
   if (lug && lug.hidden) renderPoiToggles();
   fetchPois(false);
   renderPlacesList(); /* 0.11.0: con GPS preciso, las distancias del catálogo se reordenan. */
+  checkNearbyErrands(); /* 0.12.0: oferta por cercanía con la posición nueva. */
   updateGpsDiag('gps');
 }
 
@@ -960,7 +966,7 @@ function requestUserLocation() {
   userLocationRequested = true;
   try {
     navigator.geolocation.getCurrentPosition(function (pos) {
-      if (pos && pos.coords) onUserLocation(pos.coords.longitude, pos.coords.latitude, pos.coords.accuracy);
+      if (pos && pos.coords) onUserLocation(pos.coords.longitude, pos.coords.latitude, pos.coords.accuracy, pos.coords.speed);
     }, function () {
       /* Sin permiso o sin señal: el control lo reintentará si el mapa
          carga; mientras, los POIs usan el centro visible del mapa. */
@@ -1582,6 +1588,7 @@ function loadPlaces() {
     placesLoading = false;
     renderPlacesList();
     renderPlaceLayer();
+    checkNearbyErrands(); /* 0.12.0: con el catálogo cargado ya se puede ofrecer. */
   }).catch(function () {
     placesLoading = false;
     renderPlacesList();
@@ -1811,10 +1818,10 @@ function openPlacePopup(p) {
   desc.className = 'mission-popup-desc';
   desc.textContent = p.description || 'SIN DESCRIPCIÓN REGISTRADA.';
   box.appendChild(desc);
-  var tag = document.createElement('p');
-  tag.className = 'mission-popup-meta place-popup-tag';
-  tag.textContent = 'ENCARGO: ' + (t ? t.encargo : 'FOTO') + ' · LOS ENCARGOS LLEGAN EN LA 0.12.0.';
-  box.appendChild(tag);
+  /* 0.12.0: el aviso "LOS ENCARGOS LLEGAN EN LA 0.12.0." se sustituye
+     por el flujo real: encargo con ACEPTAR / RECHAZAR y reto bonus. */
+  box.appendChild(placeErrandBlock(p));
+  box.appendChild(placeChallengeBlock(p));
   var actions = document.createElement('div');
   actions.className = 'mission-popup-actions';
   var errLine = document.createElement('p');
@@ -1851,6 +1858,571 @@ function openPlacePopup(p) {
     .setDOMContent(box)
     .addTo(map);
   currentPopup.on('close', function () { currentPopup = null; });
+}
+
+/* ---------------- Encargos por cercanía + retos bonus (0.12.0) ----------------
+ * Primer paquete por afinidad de la serie demo (decisión de Alex 9 dic
+ * 2026, 13:07). Función GRATUITA (encargos) con implementación real,
+ * sin backend; retos bonus como prototipo premium con XP extra.
+ * La ficha del lugar sustituye el aviso "LOS ENCARGOS LLEGAN EN LA
+ * 0.12.0." por el flujo real: encargo con ACEPTAR / RECHAZAR y reto
+ * bonus con ACEPTAR RETO / RECHAZAR.
+ * Modelo de datos (decidido en la 0.11.0): aceptar COPIA la misión a
+ * la cuenta del usuario (localStorage) CON REFERENCIA AL ORIGINAL
+ * (catalogRef: { placeId, templateId, kind }), para que las
+ * correcciones del catálogo lleguen sin borrar avance/foto/XP;
+ * rechazar REGISTRA el rechazo (mismo patrón que los títulos
+ * descartados de la 0.4.0) y no se vuelve a ofrecer ese encargo.
+ * Anti-spam (regla decidida): un mismo lugar no se vuelve a ofrecer
+ * hasta pasadas 24 h desde su última oferta; un encargo aceptado o
+ * rechazado no se vuelve a ofrecer nunca (la ficha permite VOLVER A
+ * OFRECER para deshacer el rechazo). Solo una oferta a la vez (la más
+ * cercana). Sin notificar en vehículo: velocidad GPS > 25 km/h
+ * suprime las ofertas. Todo dentro de la app con la app abierta: el
+ * push con la app cerrada necesita app nativa/Capacitor y es decisión
+ * de backend; NO se finge (pendiente documentado en la spec, ítem 71).
+ * El dinero de los encargos llega con la economía en la 0.13.0: el
+ * gancho es onErrandComplete(m), llamado desde completeMission(). */
+var ERRAND_RADIUS_KM = 1; /* Encargos de actividad: a 1 km o menos. */
+var MONUMENT_RADIUS_KM = 0.5; /* Monumentos y estatuas: a 500 m o menos. */
+var ERRAND_VEHICLE_KMH = 25; /* Por encima, en vehículo: no se ofrece nada. */
+var ERRAND_OFFER_COOLDOWN_MS = 24 * 3600 * 1000; /* Anti-spam: 1 oferta por lugar y día. */
+var BONUS_XP_MIN = 100; /* Retos bonus: XP extra dentro del rango aprobado (100–300). */
+var BONUS_XP_MAX = 300;
+var userSpeedKmh = null; /* Última velocidad GPS conocida (km/h); null = desconocida. */
+var currentOffer = null; /* Oferta mostrada ahora mismo en el banner (o null). */
+var errandOfferLog = {}; /* placeId -> ms de la última oferta (anti-spam 24 h). */
+var rejectedErrands = []; /* Claves 'placeId:templateId' rechazadas, por usuario. */
+var bonusChallengesOn = true; /* Interruptor propio de los retos bonus (demo: encendido). */
+
+/* Líneas de ANONIMO para monumentos y estatuas (rotación por lugar). */
+var ANONIMO_LINES = [
+  'ANONIMO: Nuevo encargo cerca de ti',
+  'ANONIMO: Indaga en el punto de interés cercano',
+  'ANONIMO: Sondeo de zona disponible',
+  'ANONIMO: Escaneo de estatuilla disponible'
+];
+/* Descripciones estilo encargo (rotación por lugar). La de la campana
+   de la catedral solo se usa si el lugar es una catedral. */
+var ANONIMO_DESCS = [
+  'Saca una foto de esa estatua y envíasela al contacto',
+  'Fotografía el monumento sin llamar la atención',
+  'El cliente quiere una foto de la campana de la catedral. Mándala en cuanto la tengas',
+  'El cliente necesita una foto de esa estatua ya. No hagas ruido',
+  'El contacto paga bien por una foto de esa estatuilla. Encárgate',
+  'Hay alguien pagando por una foto de esa estatua. Es trabajo fácil'
+];
+
+/* Plantillas de encargo por tipo de lugar. `{name}` se sustituye por
+   el nombre del lugar. `match` (opcional) es una plantilla especial
+   por nombre: si coincide, se usa esa antes que la rotación (p. ej.
+   el paseo en kayak solo en el Parque Fray Andres). La rotación es
+   determinista por id del lugar: cada lugar siempre ofrece el mismo
+   encargo hasta que el catálogo cambie. */
+var ERRAND_TEMPLATES = {
+  monumento: [
+    { id: 'foto', title: 'Foto de {name}', desc: 'Saca una foto de esa estatua y envíasela al contacto' },
+    { id: 'foto-discreta', title: 'Foto discreta de {name}', desc: 'Fotografía el monumento sin llamar la atención' },
+    { id: 'foto-urgente', title: 'Foto urgente de {name}', desc: 'El cliente necesita una foto de esa estatua ya. No hagas ruido' }
+  ],
+  estatua: [
+    { id: 'foto', title: 'Foto de {name}', desc: 'Saca una foto de esa estatua y envíasela al contacto' },
+    { id: 'foto-discreta', title: 'Foto discreta de {name}', desc: 'Fotografía el monumento sin llamar la atención' },
+    { id: 'foto-urgente', title: 'Foto urgente de {name}', desc: 'El contacto paga bien por una foto de esa estatuilla. Encárgate' }
+  ],
+  parque: [
+    { id: 'kayak', title: 'Paseo en Kayak en {name}', desc: 'Da un paseo en kayak y manda una foto del recorrido.', match: /fray andr/i },
+    { id: 'recorrido', title: 'Recorrido por {name}', desc: 'Recorre el parque y reporta qué hay: juegos, bancas, sombra.' },
+    { id: 'tarde', title: 'Tarde en {name}', desc: 'Pasa la tarde en el parque y manda una foto del lugar.' },
+    { id: 'caminata', title: 'Caminata en {name}', desc: 'Camina el parque de punta a punta y anota lo que veas.' }
+  ],
+  cancha: [
+    { id: 'partido', title: 'Partido en {name}', desc: 'Juega un partido en la cancha y manda el marcador.' },
+    { id: 'entreno', title: 'Entrenamiento en {name}', desc: 'Entrena una hora en la cancha y reporta cómo está.' }
+  ],
+  gimnasio: [
+    { id: 'sesion', title: 'Sesión en {name}', desc: 'Completa una sesión de entrenamiento en el gimnasio.' },
+    { id: 'rutina', title: 'Rutina en {name}', desc: 'Haz tu rutina completa en el gimnasio y anota el equipo que usaste.' }
+  ]
+};
+
+/* Retos bonus por tipo de lugar (prototipo premium, XP extra 100–300;
+   el reparto exacto XP/dinero se afina en la 0.13.0 con la economía).
+   `bolos` y `billar` existen pero no se activan: el catálogo actual
+   no tiene ningún lugar de esos tipos; se activan solos cuando el
+   catálogo los gane. */
+var BONUS_CHALLENGES = {
+  cancha: [
+    { id: 'basquet-extrano', title: 'Juega basquetbol con un extraño', desc: 'Reta a alguien que no conozcas a un partido en la cancha.', xp: 200 },
+    { id: 'gana-sin-gol', title: 'Gana un partido sin que te metan gol', desc: 'Gana el partido y que no te metan ni un gol.', xp: 300 },
+    { id: 'diez-puntos', title: 'Anota 10 puntos seguidos', desc: 'Anota 10 puntos seguidos en la cancha.', xp: 100 }
+  ],
+  gimnasio: [
+    { id: 'cincuenta-sentadillas', title: 'Haz 50 sentadillas seguidas', desc: '50 sentadillas seguidas, sin parar, en el gimnasio.', xp: 200 },
+    { id: 'peso-corporal', title: 'Levanta tu peso corporal', desc: 'Levanta tu peso corporal en peso muerto.', xp: 300 }
+  ],
+  parque: [
+    { id: 'corre-5k', title: 'Corre 5 km en el parque', desc: 'Corre 5 km dentro del parque.', xp: 200 },
+    { id: 'veinte-flexiones', title: 'Haz 20 flexiones en el parque', desc: '20 flexiones seguidas en el parque.', xp: 100 }
+  ],
+  monumento: [
+    { id: 'foto-amanecer', title: 'Fotografía el monumento al amanecer', desc: 'Saca la foto del monumento al amanecer.', xp: 200 },
+    { id: 'foto-angulo', title: 'Fotografía el monumento desde un ángulo que nadie haya visto', desc: 'Busca un ángulo nuevo del monumento y fotografíalo.', xp: 100 }
+  ],
+  estatua: [
+    { id: 'imita-pose', title: 'Saca una foto de la estatua imitando su pose', desc: 'Imita la pose de la estatua y que alguien te fotografíe.', xp: 200 },
+    { id: 'foto-sin-que-te-vean', title: 'Fotografía la estatua sin que nadie te vea hacerlo', desc: 'Fotografía la estatua sin llamar la atención.', xp: 100 }
+  ],
+  bolos: [
+    { id: 'tres-chuzas', title: 'Haz al menos 3 chuzas en bolos', desc: 'Haz al menos 3 chuzas en una partida de bolos.', xp: 200 }
+  ],
+  billar: [
+    { id: 'gana-sin-meter', title: 'Gana en el billar sin meter ni una bola de tu rival', desc: 'Gana la partida sin meter ni una bola de tu rival.', xp: 300 }
+  ]
+};
+
+function hashStr(s) {
+  var h = 0;
+  s = String(s || '');
+  for (var i = 0; i < s.length; i++) { h = ((h << 5) - h + s.charCodeAt(i)) | 0; }
+  return Math.abs(h);
+}
+
+function errandTemplateFor(place) {
+  var list = ERRAND_TEMPLATES[place.type] || [];
+  if (!list.length) return null;
+  for (var i = 0; i < list.length; i++) {
+    if (list[i].match && list[i].match.test(place.name || '')) return list[i];
+  }
+  var pool = list.filter(function (t) { return !t.match; });
+  if (!pool.length) pool = list;
+  return pool[hashStr(place.id) % pool.length];
+}
+
+function challengeFor(place) {
+  var list = BONUS_CHALLENGES[place.type] || [];
+  if (!list.length) return null;
+  return list[hashStr(place.id) % list.length];
+}
+
+/* ---------------- Estado de encargos (por usuario) ---------------- */
+function errandOfferedKey() { return 'misiones:errand-offered:' + userId; }
+function rejectedErrandsKey() { return 'misiones:rejected-errands:' + userId; }
+function loadErrandState() {
+  try {
+    var raw = localStorage.getItem(errandOfferedKey());
+    errandOfferLog = raw ? JSON.parse(raw) : {};
+    if (!errandOfferLog || typeof errandOfferLog !== 'object') errandOfferLog = {};
+  } catch (e) { errandOfferLog = {}; }
+  try {
+    var raw2 = localStorage.getItem(rejectedErrandsKey());
+    rejectedErrands = raw2 ? JSON.parse(raw2) : [];
+    if (!Array.isArray(rejectedErrands)) rejectedErrands = [];
+  } catch (e) { rejectedErrands = []; }
+  loadBonusChallenges();
+}
+function saveErrandState() {
+  try { localStorage.setItem(errandOfferedKey(), JSON.stringify(errandOfferLog)); } catch (e) { /* Ignorar. */ }
+  try { localStorage.setItem(rejectedErrandsKey(), JSON.stringify(rejectedErrands)); } catch (e) { /* Ignorar. */ }
+}
+function errandKey(placeId, templateId) { return placeId + ':' + templateId; }
+function isErrandRejected(placeId, templateId) { return rejectedErrands.indexOf(errandKey(placeId, templateId)) !== -1; }
+function rejectErrandKey(placeId, templateId) {
+  var k = errandKey(placeId, templateId);
+  if (rejectedErrands.indexOf(k) === -1) { rejectedErrands.push(k); saveErrandState(); }
+}
+function unrejectErrandKey(placeId, templateId) {
+  var k = errandKey(placeId, templateId);
+  var i = rejectedErrands.indexOf(k);
+  if (i !== -1) { rejectedErrands.splice(i, 1); saveErrandState(); }
+}
+
+/* Interruptor propio de los retos bonus (0.12.0, por pieza; la 0.13.0
+   lo conectará al modo demo con candado "Premium" cuando esté
+   apagado). Por defecto ENCENDIDO en el demo, así los retos se ven.
+   NO es el interruptor de Ajustes del modo demo: eso es 0.13.0. */
+function loadBonusChallenges() {
+  try { bonusChallengesOn = localStorage.getItem('misiones:bonus-challenges') !== '0'; } catch (e) { bonusChallengesOn = true; }
+}
+function setBonusChallenges(on) {
+  bonusChallengesOn = !!on;
+  try { localStorage.setItem('misiones:bonus-challenges', bonusChallengesOn ? '1' : '0'); } catch (e) { /* Ignorar. */ }
+}
+
+function hasErrandMission(placeId, templateId) {
+  for (var i = 0; i < missions.length; i++) {
+    var c = missions[i].catalogRef;
+    if (c && c.placeId === placeId && c.templateId === templateId) return true;
+  }
+  return false;
+}
+
+function anonimoLineFor(place) {
+  return ANONIMO_LINES[hashStr(place.id + ':line') % ANONIMO_LINES.length];
+}
+function anonimoDescFor(place) {
+  var isCathedral = /catedral/i.test(place.name || '');
+  var d = ANONIMO_DESCS[hashStr(place.id + ':desc') % ANONIMO_DESCS.length];
+  if (!isCathedral && /campana de la catedral/i.test(d)) d = ANONIMO_DESCS[0];
+  return d;
+}
+
+/* La mejor oferta por cercanía ahora mismo, o null: sin GPS no hay
+   oferta; en vehículo (> 25 km/h) tampoco; monumento/estatua a 500 m
+   o menos (ANONIMO) y el resto a 1 km o menos; sin re-ofrecer lo ya
+   aceptado, lo rechazado ni un lugar ofrecido hace menos de 24 h. */
+function findNearbyOffer() {
+  if (!userLocation || !placesLoaded || !places.length) return null;
+  if (userSpeedKmh != null && userSpeedKmh > ERRAND_VEHICLE_KMH) return null;
+  var now = Date.now();
+  var best = null, bestDist = Infinity;
+  for (var i = 0; i < places.length; i++) {
+    var p = places[i];
+    var tpl = errandTemplateFor(p);
+    if (!tpl) continue;
+    if (isErrandRejected(p.id, tpl.id)) continue;
+    if (hasErrandMission(p.id, tpl.id)) continue;
+    var last = errandOfferLog[p.id] || 0;
+    /* La oferta que se está mostrando ahora mismo no la suprime su
+       propio registro: sin esto, la siguiente actualización del GPS
+       (el watch del GeolocateControl dispara seguido) la escondería
+       sola al ver el lugar en el log de 24 h. */
+    var isCurrent = currentOffer && currentOffer.place.id === p.id && currentOffer.template.id === tpl.id;
+    if (!isCurrent && now - last < ERRAND_OFFER_COOLDOWN_MS) continue;
+    var d = distanceKm(userLocation[0], userLocation[1], p.lng, p.lat);
+    var radius = (p.type === 'monumento' || p.type === 'estatua') ? MONUMENT_RADIUS_KM : ERRAND_RADIUS_KM;
+    if (d > radius) continue;
+    if (d < bestDist) { bestDist = d; best = { place: p, template: tpl, kind: 'errand', distKm: d }; }
+  }
+  if (!best) return null;
+  if (best.place.type === 'monumento' || best.place.type === 'estatua') {
+    best.anonimo = true;
+    best.line = anonimoLineFor(best.place);
+    best.text = anonimoDescFor(best.place);
+  } else {
+    best.anonimo = false;
+    best.line = best.template.title.replace('{name}', best.place.name);
+    best.text = best.template.desc;
+  }
+  return best;
+}
+
+/* Re-evalúa la oferta con la posición actual: la muestra si hay una
+   nueva (y registra su hora para el anti-spam de 24 h), la esconde si
+   ya no hay ninguna. Se llama al llegar el GPS y al cargar el catálogo. */
+function checkNearbyErrands() {
+  var offer = findNearbyOffer();
+  if (!offer) { hideErrandOffer(); return; }
+  if (currentOffer && currentOffer.place.id === offer.place.id &&
+      currentOffer.template.id === offer.template.id) return;
+  showErrandOffer(offer);
+}
+function showErrandOffer(offer) {
+  /* La oferta que se reemplaza por otra más cercana cuenta como
+     ofrecida: su hora queda en el log anti-spam. */
+  if (currentOffer && currentOffer.place.id !== offer.place.id) {
+    errandOfferLog[currentOffer.place.id] = Date.now();
+    saveErrandState();
+  }
+  currentOffer = offer;
+  hideFlash(); /* El banner sustituye al aviso: un flash viejo (p. ej. el
+    de aceptar el encargo anterior) no debe tapar el texto del banner,
+    que vive en la misma posición sobre la barra inferior. */
+  var box = $('errand-offer');
+  if (!box) return;
+  var kindEl = $('errand-offer-kind');
+  if (kindEl) kindEl.textContent = (offer.anonimo ? 'ANONIMO · ' : 'ENCARGO CERCA · ') + placeDistanceText(offer.place);
+  var titleEl = $('errand-offer-title');
+  if (titleEl) titleEl.textContent = offer.line;
+  var textEl = $('errand-offer-text');
+  if (textEl) textEl.textContent = offer.text;
+  box.hidden = false;
+  /* Sin flash además del banner: el banner ES la notificación y el
+     flash se pondría encima de él (misma posición, encima de la barra
+     inferior) tapando su texto. */
+}
+function hideErrandOffer() {
+  /* El anti-spam se registra AL OCULTARSE la oferta (el usuario se
+     aleja, la acepta o la rechaza), no al mostrarse: así una recarga
+     de la página —p. ej. la recarga automática cuando el service
+     worker nuevo toma el control— no consume el día ni esconde una
+     oferta que el usuario aún no ha visto. */
+  if (currentOffer) {
+    errandOfferLog[currentOffer.place.id] = Date.now();
+    saveErrandState();
+  }
+  currentOffer = null;
+  var box = $('errand-offer');
+  if (box) box.hidden = true;
+}
+
+/* Aceptar copia la misión a la cuenta del usuario CON REFERENCIA AL
+   ORIGINAL (catalogRef): las correcciones del catálogo llegan sin
+   borrar avance/foto/XP. La misión de encargo cae en Misiones
+   Secundarias con el XP normal de misión (150); el reto lleva su XP
+   de 100–300. */
+function createCatalogMission(place, template, kind, text) {
+  if (!place || !template) return null;
+  if (hasErrandMission(place.id, template.id)) {
+    flash('ESTE ENCARGO YA ESTÁ EN TUS MISIONES');
+    return null;
+  }
+  var m = {
+    id: 'e' + Date.now().toString(36) + Math.floor(Math.random() * 100000).toString(36),
+    title: template.title.replace('{name}', place.name),
+    type: 'misiones-secundarias',
+    xp: template.xp || XP_PER_MISSION,
+    place: place.name,
+    lat: place.lat, lng: place.lng,
+    due: '', dueTime: '', desc: text || template.desc || '',
+    completed: false, createdAt: Date.now(), items: null,
+    catalogRef: { placeId: place.id, templateId: template.id, kind: kind }
+  };
+  missions.push(m);
+  saveMissions();
+  hideErrandOffer();
+  renderAll();
+  selectMission(m.id, false);
+  flash((kind === 'challenge' ? 'RETO ACEPTADO' : 'ENCARGO ACEPTADO') + ' · +' + m.xp + ' XP AL COMPLETARLO');
+  return m;
+}
+function acceptErrand(offer) {
+  if (!offer || !offer.place || !offer.template) return null;
+  return createCatalogMission(offer.place, offer.template, 'errand', offer.text);
+}
+function acceptChallenge(place) {
+  if (!place) return null;
+  var ch = challengeFor(place);
+  if (!ch) return null;
+  return createCatalogMission(place, ch, 'challenge');
+}
+function rejectOffer(offer) {
+  if (!offer || !offer.place || !offer.template) return;
+  rejectErrandKey(offer.place.id, offer.template.id);
+  hideErrandOffer();
+  flash('ENCARGO RECHAZADO');
+  checkNearbyErrands();
+}
+function rejectCatalogItem(place, template) {
+  if (!place || !template) return;
+  rejectErrandKey(place.id, template.id);
+  flash('RECHAZADO: NO SE VOLVERÁ A OFRECER');
+}
+
+/* Bloque del encargo en la ficha del lugar: sustituye el aviso de la
+   0.11.0 ("LOS ENCARGOS LLEGAN EN LA 0.12.0.") por el flujo real. */
+function placeErrandBlock(p) {
+  var tpl = errandTemplateFor(p);
+  var wrap = document.createElement('div');
+  wrap.className = 'place-popup-errand';
+  if (!tpl) {
+    var none = document.createElement('p');
+    none.className = 'mission-popup-meta';
+    none.textContent = 'SIN ENCARGO PARA ESTE LUGAR.';
+    wrap.appendChild(none);
+    return wrap;
+  }
+  var title = document.createElement('p');
+  title.className = 'place-popup-offer-title';
+  title.textContent = 'ENCARGO: ' + tpl.title.replace('{name}', p.name);
+  var desc = document.createElement('p');
+  desc.className = 'mission-popup-desc';
+  desc.textContent = tpl.desc;
+  wrap.appendChild(title);
+  wrap.appendChild(desc);
+  if (hasErrandMission(p.id, tpl.id)) {
+    var done = document.createElement('p');
+    done.className = 'mission-popup-meta';
+    done.textContent = 'ENCARGO ACEPTADO: YA ESTÁ EN TUS MISIONES.';
+    wrap.appendChild(done);
+  } else if (isErrandRejected(p.id, tpl.id)) {
+    var rej = document.createElement('p');
+    rej.className = 'mission-popup-meta';
+    rej.textContent = 'ENCARGO RECHAZADO.';
+    wrap.appendChild(rej);
+    var again = document.createElement('button');
+    again.type = 'button';
+    again.className = 'btn';
+    again.textContent = 'VOLVER A OFRECER';
+    again.addEventListener('click', function () {
+      unrejectErrandKey(p.id, tpl.id);
+      closeMissionPopup();
+      flash('EL ENCARGO DE ' + p.name.toUpperCase() + ' SE VOLVERÁ A OFRECER');
+    });
+    wrap.appendChild(again);
+  } else {
+    var row = document.createElement('div');
+    row.className = 'mission-popup-actions';
+    var ok = document.createElement('button');
+    ok.type = 'button';
+    ok.className = 'btn btn-primary';
+    ok.textContent = 'ACEPTAR ENCARGO';
+    ok.addEventListener('click', function () {
+      acceptErrand({ place: p, template: tpl, kind: 'errand' });
+      closeMissionPopup();
+    });
+    var no = document.createElement('button');
+    no.type = 'button';
+    no.className = 'btn';
+    no.textContent = 'RECHAZAR';
+    no.addEventListener('click', function () {
+      rejectCatalogItem(p, tpl);
+      closeMissionPopup();
+    });
+    row.appendChild(ok);
+    row.appendChild(no);
+    wrap.appendChild(row);
+  }
+  return wrap;
+}
+
+/* Bloque del reto bonus en la ficha del lugar (prototipo premium).
+   Sin interruptor encendido no se muestra; la 0.13.0 lo conectará al
+   modo demo (con candado "Premium" cuando esté apagado). */
+function placeChallengeBlock(p) {
+  var wrap = document.createElement('div');
+  wrap.className = 'place-popup-challenge';
+  if (!bonusChallengesOn) return wrap;
+  var ch = challengeFor(p);
+  if (!ch) return wrap;
+  var title = document.createElement('p');
+  title.className = 'place-popup-offer-title';
+  title.textContent = 'RETO BONUS · +' + ch.xp + ' XP: ' + ch.title;
+  var desc = document.createElement('p');
+  desc.className = 'mission-popup-desc';
+  desc.textContent = ch.desc;
+  wrap.appendChild(title);
+  wrap.appendChild(desc);
+  if (hasErrandMission(p.id, ch.id)) {
+    var done = document.createElement('p');
+    done.className = 'mission-popup-meta';
+    done.textContent = 'RETO ACEPTADO: YA ESTÁ EN TUS MISIONES.';
+    wrap.appendChild(done);
+  } else if (isErrandRejected(p.id, ch.id)) {
+    var rej = document.createElement('p');
+    rej.className = 'mission-popup-meta';
+    rej.textContent = 'RETO RECHAZADO.';
+    wrap.appendChild(rej);
+    var again = document.createElement('button');
+    again.type = 'button';
+    again.className = 'btn';
+    again.textContent = 'VOLVER A OFRECER';
+    again.addEventListener('click', function () {
+      unrejectErrandKey(p.id, ch.id);
+      closeMissionPopup();
+      flash('EL RETO DE ' + p.name.toUpperCase() + ' SE VOLVERÁ A OFRECER');
+    });
+    wrap.appendChild(again);
+  } else {
+    var row = document.createElement('div');
+    row.className = 'mission-popup-actions';
+    var ok = document.createElement('button');
+    ok.type = 'button';
+    ok.className = 'btn btn-primary';
+    ok.textContent = 'ACEPTAR RETO';
+    ok.addEventListener('click', function () {
+      acceptChallenge(p);
+      closeMissionPopup();
+    });
+    var no = document.createElement('button');
+    no.type = 'button';
+    no.className = 'btn';
+    no.textContent = 'RECHAZAR';
+    no.addEventListener('click', function () {
+      rejectCatalogItem(p, ch);
+      closeMissionPopup();
+    });
+    row.appendChild(ok);
+    row.appendChild(no);
+    wrap.appendChild(row);
+  }
+  return wrap;
+}
+
+/* ---------------- Foto de la actividad (0.12.0) ----------------
+ * Al completar una misión de encargo o reto, su detalle deja añadir
+ * una foto. La foto se comprime en el navegador (canvas, lado mayor
+ * 800 px, JPEG 0.7) y se guarda en una clave localStorage APARTE
+ * (misiones:photo:<usuario>:<idMision>), NO dentro del objeto de la
+ * misión: así una foto grande nunca rompe el guardado de las
+ * misiones. La misión solo lleva la bandera photoRef. Si la cuota no
+ * alcanza, solo se pierde la foto, con aviso. */
+function missionPhotoKey(id) { return 'misiones:photo:' + userId + ':' + id; }
+function getMissionPhoto(m) {
+  if (!m || !m.photoRef) return null;
+  try { return localStorage.getItem(missionPhotoKey(m.id)); } catch (e) { return null; }
+}
+function attachMissionPhoto(m, dataUrl) {
+  if (!m || typeof dataUrl !== 'string' || dataUrl.indexOf('data:image/') !== 0) return false;
+  try {
+    localStorage.setItem(missionPhotoKey(m.id), dataUrl);
+  } catch (e) {
+    flash('LA FOTO NO CUPO EN ESTE DISPOSITIVO (ALMACENAMIENTO LLENO). TUS MISIONES ESTÁN A SALVO.');
+    return false;
+  }
+  m.photoRef = true;
+  saveMissions();
+  return true;
+}
+function removeMissionPhoto(m) {
+  if (!m) return;
+  try { localStorage.removeItem(missionPhotoKey(m.id)); } catch (e) { /* Ignorar. */ }
+  m.photoRef = false;
+  saveMissions();
+}
+function downscalePhotoFile(file, cb) {
+  if (!file || typeof FileReader === 'undefined') { cb(null); return; }
+  var reader = new FileReader();
+  reader.onload = function () {
+    var dataUrl = reader.result;
+    if (typeof Image === 'undefined' || typeof document === 'undefined') { cb(dataUrl); return; }
+    try {
+      var img = new Image();
+      img.onload = function () {
+        try {
+          var max = 800;
+          var w = img.width || 0, h = img.height || 0;
+          if (!w || !h) { cb(dataUrl); return; }
+          var scale = Math.min(1, max / Math.max(w, h));
+          var canvas = document.createElement('canvas');
+          canvas.width = Math.round(w * scale);
+          canvas.height = Math.round(h * scale);
+          var ctx = canvas.getContext('2d');
+          if (!ctx) { cb(dataUrl); return; }
+          ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+          cb(canvas.toDataURL('image/jpeg', 0.7));
+        } catch (e) { cb(dataUrl); }
+      };
+      img.onerror = function () { cb(dataUrl); };
+      img.src = dataUrl;
+    } catch (e) { cb(dataUrl); }
+  };
+  reader.onerror = function () { cb(null); };
+  try { reader.readAsDataURL(file); } catch (e) { cb(null); }
+}
+function renderPhotoSection(m) {
+  var box = $('panel-photo');
+  if (!box) return;
+  if (!m || !m.catalogRef || !m.completed) { box.hidden = true; return; }
+  box.hidden = false;
+  var img = $('panel-photo-img');
+  var data = getMissionPhoto(m);
+  if (img) {
+    if (data) { img.src = data; img.hidden = false; }
+    else { img.removeAttribute('src'); img.hidden = true; }
+  }
+  var rm = $('btn-photo-remove');
+  if (rm) rm.hidden = !data;
+  var input = $('panel-photo-input');
+  if (input) input.value = '';
+}
+
+/* Gancho para la economía (0.13.0): los encargos dan dinero según la
+   economía aprobada, pero la economía llega en la 0.13.0. Aquí se
+   conectará el pago en dinero sin rehacer los encargos. Por ahora el
+   encargo da solo su XP (como cualquier misión). */
+function onErrandComplete(m) {
+  /* 0.12.0: sin economía todavía; la 0.13.0 implementa el pago aquí. */
 }
 
 /* Carga los POIs de las categorías activas. Se vuelve a cargar solo si
@@ -3440,6 +4012,7 @@ function selectMission(id, centerMap, scrollToPanel) {
   }
   renderLoot(m);
   renderPlaceSuggestions(m);
+  renderPhotoSection(m); /* 0.12.0: foto de la actividad en encargos/retos completados. */
   renderList();
   if (scrollToPanel) scrollSelectedRowIntoView();
   if (centerMap && map && m.lat != null && m.lng != null) {
@@ -3616,6 +4189,7 @@ function completeMission(m) {
   }
   m.completed = true;
   saveMissions();
+  if (m.catalogRef) onErrandComplete(m); /* 0.12.0: gancho de dinero para la 0.13.0. */
   renderAll();
   selectMission(m.id, false);
   flash('MISIÓN COMPLETADA +' + (m.xp || XP_PER_MISSION) + ' XP · ¡NIVEL ' + levelFor(totalXP()) + '!');
@@ -3623,6 +4197,7 @@ function completeMission(m) {
 
 function deleteMission(m) {
   if (!window.confirm('¿Borrar la misión "' + m.title + '"?')) return;
+  removeMissionPhoto(m); /* 0.12.0: la foto vive en su propia clave; se borra con la misión. */
   /* 0.4.0: el título queda descartado para que la importación no lo
      vuelva a ofrecer. */
   dismissTitle(m.title);
@@ -3723,7 +4298,7 @@ function initMap() {
   geo.on('geolocate', function (e) {
     /* Misma entrada que la petición directa de init() (0.0.18): al
        llegar el GPS se vuelve a pedir los POIs alrededor del usuario. */
-    if (e && e.coords) onUserLocation(e.coords.longitude, e.coords.latitude, e.coords.accuracy);
+    if (e && e.coords) onUserLocation(e.coords.longitude, e.coords.latitude, e.coords.accuracy, e.coords.speed);
     updateGpsDiag('geolocate');
   });
   geo.on('error', function () {
@@ -4842,6 +5417,7 @@ function fetchGoogleProfile(done) {
         try { localStorage.setItem('misiones:profile', JSON.stringify(profile)); } catch (e) { /* Ignorar. */ }
         loadMissions();
         loadDismissedTitles(); /* 0.4.0: descartados del usuario que entra. */
+        loadErrandState(); /* 0.12.0: ofertas y rechazos de encargos del usuario que entra. */
         loadHome(); /* 0.5.0: casa del usuario que entra. */
         renderUserBox();
         renderAll();
@@ -4861,6 +5437,7 @@ function setLoggedOut(msg) {
   try { localStorage.removeItem('misiones:profile'); } catch (e) { /* Ignorar. */ }
   loadMissions();
   loadDismissedTitles(); /* 0.4.0: descartados del invitado. */
+  loadErrandState(); /* 0.12.0: ofertas y rechazos de encargos del invitado. */
   loadHome(); /* 0.5.0: casa del invitado. */
   renderUserBox();
   renderAll();
@@ -5660,6 +6237,7 @@ function init() {
   attachFlashDismiss(); /* 0.7.0: botón ✕ y deslizar para descartar el aviso flash (DOM, sin mapa). */
   loadMissions();
   loadDismissedTitles(); /* 0.4.0: títulos descartados al borrar, por usuario. */
+  loadErrandState(); /* 0.12.0: ofertas y rechazos de encargos, por usuario. */
   loadHome(); /* 0.5.0: casa del usuario que entra (invitado o sesión). */
   /* Misiones con lugar pero sin coordenadas (creadas antes del
      geocodificado, o con geocodificado fallido): ubicarlas en
@@ -5894,6 +6472,39 @@ function init() {
       e.preventDefault();
       $('btn-loot-add').click();
     }
+  });
+
+  /* Encargos por cercanía (0.12.0): banner de oferta con ACEPTAR / RECHAZAR. */
+  var btnErrandAccept = $('btn-errand-accept');
+  if (btnErrandAccept) btnErrandAccept.addEventListener('click', function () {
+    if (currentOffer) acceptErrand(currentOffer);
+  });
+  var btnErrandReject = $('btn-errand-reject');
+  if (btnErrandReject) btnErrandReject.addEventListener('click', function () {
+    if (currentOffer) rejectOffer(currentOffer);
+  });
+  /* Foto de la actividad (0.12.0): input con captura de cámara en el
+     detalle de la misión de encargo/reto completada. */
+  var photoInput = $('panel-photo-input');
+  if (photoInput) photoInput.addEventListener('change', function () {
+    var m = getMission(selectedId);
+    var file = photoInput.files && photoInput.files[0];
+    if (!m || !file) return;
+    downscalePhotoFile(file, function (dataUrl) {
+      if (!dataUrl) { flash('NO SE PUDO LEER ESA FOTO.'); return; }
+      if (attachMissionPhoto(m, dataUrl)) {
+        renderPhotoSection(m);
+        flash('FOTO GUARDADA EN LA MISIÓN');
+      }
+    });
+  });
+  var photoRemove = $('btn-photo-remove');
+  if (photoRemove) photoRemove.addEventListener('click', function () {
+    var m = getMission(selectedId);
+    if (!m) return;
+    removeMissionPhoto(m);
+    renderPhotoSection(m);
+    flash('FOTO QUITADA');
   });
 
   /* Service worker (PWA): solo si hay soporte y no es file:// */

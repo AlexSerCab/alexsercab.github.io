@@ -56,6 +56,19 @@
       <div id="map-wrap">
         <div id="map"></div>
         <div id="map-cards" class="map-cards"></div>
+        <!-- Oferta de encargo por cercanía (0.12.0): aviso dentro de la
+             app cuando el usuario está a 1 km de un lugar (o a 500 m de
+             un monumento/estatua, con línea de ANONIMO). Solo con la app
+             abierta: el push con la app cerrada es decisión de backend. -->
+        <div id="errand-offer" class="errand-offer" hidden>
+          <div class="errand-offer-head"><span id="errand-offer-kind">ENCARGO CERCA</span><span id="errand-offer-dist"></span></div>
+          <div id="errand-offer-title" class="errand-offer-title"></div>
+          <p id="errand-offer-text" class="errand-offer-text"></p>
+          <div class="errand-offer-actions">
+            <button id="btn-errand-accept" type="button" class="btn btn-primary">ACEPTAR</button>
+            <button id="btn-errand-reject" type="button" class="btn">RECHAZAR</button>
+          </div>
+        </div>
         <!-- Selector de estilo (0.2.0, render): un solo botón de capas
              que abre el menú con OSCURO / CALLES / SATÉLITE. -->
         <div id="map-style" class="map-style" role="group" aria-label="Estilo del mapa">
@@ -201,7 +214,7 @@
         <div id="user-profile" class="user-profile" hidden>
           <button id="btn-logout" type="button">SALIR</button>
         </div>
-        <p class="footer">TUS DATOS VIVEN SOLO EN ESTE DISPOSITIVO. NADA SE SUBE A UN SERVIDOR. · VERSIÓN 0.11.0</p>
+        <p class="footer">TUS DATOS VIVEN SOLO EN ESTE DISPOSITIVO. NADA SE SUBE A UN SERVIDOR. · VERSIÓN 0.12.0</p>
       </div>
     </section>
   </div>
@@ -390,6 +403,19 @@
       <div class="loot-add">
         <input id="loot-new" type="text" placeholder="Agregar artículo al botín" maxlength="120">
         <button id="btn-loot-add" type="button" class="btn">AGREGAR</button>
+      </div>
+    </div>
+    <!-- Foto de la actividad (0.12.0): solo en misiones de encargo o
+         reto ya completadas. La foto se comprime y se guarda en una
+         clave aparte, solo en este dispositivo. -->
+    <div id="panel-photo" class="panel-photo" hidden>
+      <h3>FOTO DE LA ACTIVIDAD</h3>
+      <p class="hint">Añade una foto de la actividad al terminar el encargo. Se guarda solo en este dispositivo, comprimida.</p>
+      <img id="panel-photo-img" class="panel-photo-img" hidden alt="Foto de la actividad">
+      <div class="panel-photo-actions">
+        <label class="btn" for="panel-photo-input">AÑADIR FOTO</label>
+        <input id="panel-photo-input" type="file" accept="image/*" capture="environment" hidden>
+        <button id="btn-photo-remove" type="button" class="btn btn-danger" hidden>QUITAR FOTO</button>
       </div>
     </div>
     <div id="panel-suggest" class="panel-suggest" hidden>

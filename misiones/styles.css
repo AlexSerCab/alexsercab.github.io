@@ -2285,3 +2285,87 @@ button { cursor: pointer; }
   font-size: 11px;
   text-transform: uppercase;
 }
+
+/* ---------------- Encargos por cercanía + retos bonus (0.12.0) ---------------- */
+/* Banner de oferta por cercanía: misma barra oscura que el flash, con
+   franja rosa a la izquierda, sobre la barra inferior. */
+.errand-offer {
+  position: fixed;
+  left: 12px;
+  right: 12px;
+  bottom: calc(80px + env(safe-area-inset-bottom, 0px));
+  z-index: 998;
+  max-width: 696px;
+  margin: 0 auto;
+  background: rgba(11, 8, 18, 0.96);
+  border: 1px solid var(--line);
+  border-left: 6px solid var(--sunset);
+  border-radius: 14px;
+  padding: 14px 16px;
+  color: var(--text);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.7);
+}
+.errand-offer-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  font-weight: 900;
+  color: var(--sunset);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  margin-bottom: 6px;
+}
+.errand-offer-title {
+  font-size: 17px;
+  font-weight: 900;
+  text-transform: uppercase;
+  margin-bottom: 4px;
+}
+.errand-offer-text {
+  font-size: 14px;
+  color: var(--text);
+  margin: 0 0 12px;
+}
+.errand-offer-actions {
+  display: flex;
+  gap: 8px;
+}
+.errand-offer-actions .btn { flex: 1; }
+
+/* Bloques de encargo y reto bonus dentro de la ficha del lugar. */
+.place-popup-errand,
+.place-popup-challenge {
+  border-top: 1px solid var(--line);
+  padding-top: 10px;
+  margin-top: 10px;
+}
+.place-popup-offer-title {
+  font-size: 13px;
+  font-weight: 900;
+  text-transform: uppercase;
+  color: var(--text);
+  margin: 0 0 6px;
+}
+.place-popup-challenge .place-popup-offer-title { color: var(--sunset); }
+
+/* Foto de la actividad en el detalle de la misión. */
+.panel-photo { margin-top: 14px; }
+.panel-photo h3 {
+  font-size: 13px;
+  font-weight: 900;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  margin: 0 0 6px;
+}
+.panel-photo-img {
+  width: 100%;
+  max-height: 320px;
+  object-fit: cover;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  margin: 8px 0;
+  display: block;
+}
+.panel-photo-actions { display: flex; gap: 8px; }
+.panel-photo-actions .btn { flex: 1; text-align: center; }
