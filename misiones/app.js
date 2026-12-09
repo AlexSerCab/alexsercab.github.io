@@ -211,6 +211,12 @@ var MAP_STYLES = [
 ];
 var MAP_STYLE_STORAGE = 'misiones:mapStyle';
 var currentRouteGeometry = null; /* Geometría de la ruta dibujada: al cambiar de estilo Mapbox borra las capas propias y hay que re-dibujarla. */
+var currentRouteInfo = null; /* Ruta completa trazada (0.3.0): geometría, pasos con su indicación en español, distancia y duración totales, destino. */
+var navActive = false; /* Modo navegación en curso (0.3.0). */
+var navWatchId = null; /* id del watchPosition de la navegación. */
+var navDest = null; /* { lat, lng, title } destino de la navegación (para re-rutar). */
+var navRerouting = false; /* Una re-ruta en vuelo (0.3.0): no pedir otra encima. */
+var navLastRerouteAt = 0; /* ms de la última re-ruta (pausa mínima de 10 s entre re-rutas). */
 var currentPopup = null; /* Ficha de misión abierta sobre el mapa (solo una a la vez). */
 var geocodingNow = {}; /* id de misión -> true mientras su geocodificación está en curso (evita duplicados). */
 
@@ -2604,6 +2610,7 @@ function drawRoute(geometry) {
   if (!map) return;
   currentRouteGeometry = geometry; /* Guardarla: al cambiar de estilo hay que re-dibujarla. */
   setCancelRouteVisible(true); /* 0.2.1: con ruta dibujada aparece el botón para cancelarla. */
+  setNavigateVisible(!navActive); /* 0.3.0: con ruta dibujada aparece NAVEGAR (salvo que ya se esté navegando). */
   if (map.getSource('route')) {
     map.getSource('route').setData({ type: 'Feature', geometry: geometry, properties: {} });
     return;
@@ -2646,6 +2653,9 @@ function setCancelRouteVisible(show) {
    forma de limpiar la ruta antes: ni función ni botón. El modo
    navegación es tema aparte y NO se construye aquí. */
 function clearRoute() {
+  /* 0.3.0: si se está navegando, cancelar la ruta también termina la
+     navegación (sin ruta no hay nada que seguir). */
+  if (navActive) stopNavigation({ silent: true });
   if (map) {
     try {
       if (map.getLayer && map.getLayer('route')) map.removeLayer('route');
@@ -2654,7 +2664,10 @@ function clearRoute() {
     } catch (e) { /* Sin ruta o mapa sin cargar: no hay nada que borrar. */ }
   }
   currentRouteGeometry = null;
+  currentRouteInfo = null; /* 0.3.0: sin ruta no hay pasos ni destino que seguir. */
+  navDest = null;
   setCancelRouteVisible(false);
+  setNavigateVisible(false); /* 0.3.0: sin ruta no hay a dónde navegar. */
   flash('RUTA CANCELADA');
 }
 
@@ -2675,9 +2688,12 @@ function requestRoute(m, onOk, onFail) {
   if (!map) { fail('EL MAPA NO ESTÁ CARGADO: NO SE PUEDE DIBUJAR LA RUTA.'); return; }
   var go = function () {
     var from = userLocation || map.getCenter().toArray();
+    /* 0.3.0: steps=true para las indicaciones de navegación (con
+       language=es vienen en español) y overview=full para medir la
+       distancia y el desvío sobre la geometría completa. */
     var url = 'https://api.mapbox.com/directions/v5/mapbox/driving/' +
       from[0] + ',' + from[1] + ';' + m.lng + ',' + m.lat +
-      '?geometries=geojson&access_token=' + getMapboxKey();
+      '?geometries=geojson&steps=true&language=es&overview=full&access_token=' + getMapboxKey();
     fetch(url).then(function (r) { return r.json(); }).then(function (data) {
       if (!data || !data.routes || !data.routes.length) {
         /* El código de la API (p. ej. NoRoute) se muestra para saber por
@@ -2686,14 +2702,38 @@ function requestRoute(m, onOk, onFail) {
         fail('NO SE PUDO CALCULAR LA RUTA A "' + m.title + '"' + code + '.');
         return;
       }
-      drawRoute(data.routes[0].geometry);
-      var mins = Math.round(data.routes[0].duration / 60);
-      var kms = (data.routes[0].distance / 1000).toFixed(1);
-      flash('RUTA LISTA: ' + kms + ' KM · ~' + mins + ' MIN');
-      var bounds = new mapboxgl.LngLatBounds();
-      bounds.extend(from);
-      bounds.extend([m.lng, m.lat]);
-      map.fitBounds(bounds, { padding: 40 });
+      var route = data.routes[0];
+      drawRoute(route.geometry);
+      /* 0.3.0: guardar la ruta completa para la navegación (pasos con
+         su indicación y su ubicación de maniobra, distancia y duración
+         totales, destino). Cada paso lleva su índice de vértice más
+         cercano en la geometría, para saber cuál es el siguiente giro. */
+      currentRouteInfo = {
+        geometry: route.geometry,
+        steps: [],
+        distance: route.distance,
+        duration: route.duration,
+        dest: [m.lng, m.lat],
+        destTitle: m.title || ''
+      };
+      currentRouteInfo.steps = stepsFromRoute(route).map(function (s) {
+        s.index = s.location ? indexForLocation(s.location) : 0;
+        return s;
+      });
+      navDest = { lat: m.lat, lng: m.lng, title: m.title || '' };
+      var mins = Math.round(route.duration / 60);
+      var kms = (route.distance / 1000).toFixed(1);
+      if (navActive) {
+        /* 0.3.0, re-ruta en marcha: no hacer fitBounds (la vista la
+           lleva el seguimiento) y avisar que la ruta se actualizó. */
+        flash('RUTA ACTUALIZADA: ' + kms + ' KM · ~' + mins + ' MIN');
+      } else {
+        flash('RUTA LISTA: ' + kms + ' KM · ~' + mins + ' MIN');
+        var bounds = new mapboxgl.LngLatBounds();
+        bounds.extend(from);
+        bounds.extend([m.lng, m.lat]);
+        map.fitBounds(bounds, { padding: 40 });
+      }
       if (onOk) onOk();
     }).catch(function () {
       fail('ERROR AL PEDIR LA RUTA (SIN CONEXIÓN O MAPBOX NO RESPONDE).');
@@ -2718,6 +2758,293 @@ function requestRoute(m, onOk, onFail) {
     return;
   }
   go();
+}
+
+/* ---------------- Modo navegación (0.3.0, aprobado por Alex 8 dic
+   2026; diseño original spec ítem 27, tasks 57–60) ----------------
+ * Tras trazar una ruta aparece NAVEGAR; al tocarlo el mapa sigue al
+ * usuario en vivo (watchPosition de alta precisión) y la barra
+ * superior muestra la siguiente indicación en español, la distancia
+ * a ese giro y lo que falta. Llegada a ~30 m del destino, SALIR en
+ * cualquier momento, re-ruta si se desvía más de 50 m. Sin voz en v1
+ * (solo visual). SALIR deja la ruta dibujada: solo CANCELAR RUTA la
+ * borra (y si se toca durante la navegación, también la termina). */
+
+/* Mostrar u ocultar el botón flotante NAVEGAR (0.3.0): solo mientras
+   hay ruta dibujada y no se está navegando. */
+function setNavigateVisible(show) {
+  var b = $('btn-navigate');
+  if (b) b.hidden = !show;
+}
+
+/* Pasos de la ruta tal como los devuelve Directions (legs[0].steps),
+   reducidos a lo que usa la barra: indicación en español, ubicación
+   de la maniobra, distancia y duración del paso. */
+function stepsFromRoute(route) {
+  var legs = (route && route.legs) || [];
+  var steps = (legs[0] && legs[0].steps) || [];
+  return steps.map(function (s) {
+    return {
+      instruction: (s.maneuver && s.maneuver.instruction) || '',
+      location: (s.maneuver && s.maneuver.location) || null,
+      distance: s.distance || 0,
+      duration: s.duration || 0
+    };
+  });
+}
+
+/* Índice del vértice de la ruta más cercano a una ubicación (para
+   saber en qué punto de la ruta está cada maniobra). */
+function indexForLocation(loc) {
+  var coords = (currentRouteInfo && currentRouteInfo.geometry && currentRouteInfo.geometry.coordinates) || [];
+  var best = 0, bd = Infinity;
+  for (var i = 0; i < coords.length; i++) {
+    var d = distanceKm(loc[0], loc[1], coords[i][0], coords[i][1]);
+    if (d < bd) { bd = d; best = i; }
+  }
+  return best;
+}
+
+/* Proyección de un punto sobre un segmento de la ruta (coordenadas
+   planas locales: suficiente para medir desvíos de decenas de
+   metros). Devuelve el punto proyectado y su distancia en km. */
+function projectOnSegmentKm(lng, lat, a, b) {
+  var kx = 111.32 * Math.cos(lat * Math.PI / 180); /* km por grado de longitud */
+  var ky = 110.57; /* km por grado de latitud */
+  var x = lng * kx, y = lat * ky;
+  var x1 = a[0] * kx, y1 = a[1] * ky;
+  var x2 = b[0] * kx, y2 = b[1] * ky;
+  var dx = x2 - x1, dy = y2 - y1;
+  var len2 = dx * dx + dy * dy;
+  var t = len2 > 0 ? ((x - x1) * dx + (y - y1) * dy) / len2 : 0;
+  if (t < 0) t = 0; else if (t > 1) t = 1;
+  var px = x1 + t * dx, py = y1 + t * dy;
+  return { point: [px / kx, py / ky], distKm: Math.sqrt((x - px) * (x - px) + (y - py) * (y - py)) };
+}
+
+/* Punto de la ruta más cercano a la posición: índice del segmento,
+   distancia en km y punto proyectado sobre la ruta. */
+function nearestOnRoute(lng, lat) {
+  var coords = (currentRouteInfo && currentRouteInfo.geometry && currentRouteInfo.geometry.coordinates) || [];
+  if (!coords.length) return { index: 0, distKm: Infinity, point: [lng, lat] };
+  if (coords.length === 1) {
+    return { index: 0, distKm: distanceKm(lng, lat, coords[0][0], coords[0][1]), point: coords[0].slice() };
+  }
+  var best = { index: 0, distKm: Infinity, point: coords[0].slice() };
+  for (var i = 0; i + 1 < coords.length; i++) {
+    var pr = projectOnSegmentKm(lng, lat, coords[i], coords[i + 1]);
+    if (pr.distKm < best.distKm) best = { index: i, distKm: pr.distKm, point: pr.point };
+  }
+  return best;
+}
+
+/* Distancia por la ruta desde la proyección hasta un vértice dado
+   (para lo que falta: hasta el último vértice; para el giro: hasta
+   el vértice de la maniobra). */
+function distanceAlongRoute(near, targetIndex) {
+  var coords = (currentRouteInfo && currentRouteInfo.geometry && currentRouteInfo.geometry.coordinates) || [];
+  if (!coords.length || !near.point) return 0;
+  var last = coords.length - 1;
+  var target = Math.max(0, Math.min(targetIndex, last));
+  if (target <= near.index) {
+    return distanceKm(near.point[0], near.point[1], coords[target][0], coords[target][1]);
+  }
+  var total = distanceKm(near.point[0], near.point[1], coords[near.index + 1][0], coords[near.index + 1][1]);
+  for (var i = near.index + 1; i < target; i++) {
+    total += distanceKm(coords[i][0], coords[i][1], coords[i + 1][0], coords[i + 1][1]);
+  }
+  return total;
+}
+
+/* Primer paso cuya maniobra está por delante de la posición actual. */
+function nextStepFor(segIndex) {
+  var steps = (currentRouteInfo && currentRouteInfo.steps) || [];
+  for (var i = 0; i < steps.length; i++) {
+    if (steps[i].index >= segIndex) return steps[i];
+  }
+  return null;
+}
+
+/* Formato de distancias de la barra (como en las tarjetas: coma
+   decimal, "M" por debajo de 1 km). */
+function fmtNavDist(km) {
+  if (km == null || !isFinite(km)) return '';
+  if (km < 1) return String(Math.max(0, Math.round(km * 1000 / 10) * 10)) + ' M';
+  return km.toFixed(1).replace('.', ',') + ' KM';
+}
+function fmtNavMin(mins) {
+  mins = Math.max(0, Math.round(mins || 0));
+  if (mins < 60) return String(mins) + ' MIN';
+  return Math.floor(mins / 60) + ' H ' + String(mins % 60) + ' MIN';
+}
+
+/* Actualizar la barra de navegación desde la posición actual: la
+   siguiente indicación (con la distancia a ese giro) y lo que falta
+   (distancia por la ruta y tiempo proporcional a la duración total). */
+function updateNavBar(lng, lat) {
+  if (!navActive || !currentRouteInfo) return;
+  var coords = (currentRouteInfo.geometry && currentRouteInfo.geometry.coordinates) || [];
+  if (!coords.length) return;
+  var near = nearestOnRoute(lng, lat);
+  var remainKm = distanceAlongRoute(near, coords.length - 1);
+  var totalKm = (currentRouteInfo.distance || 0) / 1000;
+  var totalMin = (currentRouteInfo.duration || 0) / 60;
+  var remainMin = totalKm > 0 ? remainKm / totalKm * totalMin : 0;
+  var step = nextStepFor(near.index);
+  var mEl = $('nav-maneuver'), dEl = $('nav-maneuver-dist'), rEl = $('nav-remaining');
+  if (!mEl || !dEl || !rEl) return;
+  if (step) {
+    var stepKm = distanceAlongRoute(near, step.index);
+    /* A menos de 15 m del giro, mostrar el siguiente (la maniobra ya
+       está encima y la indicación siguiente es la útil). */
+    if (stepKm < 0.015) {
+      var steps = currentRouteInfo.steps;
+      var idx = steps.indexOf(step);
+      if (idx >= 0 && idx + 1 < steps.length) {
+        step = steps[idx + 1];
+        stepKm = distanceAlongRoute(near, step.index);
+      }
+    }
+    mEl.textContent = step.instruction || 'SIGUE LA RUTA';
+    dEl.textContent = stepKm > 0 ? 'EN ' + fmtNavDist(stepKm) : '';
+  } else {
+    mEl.textContent = 'SIGUE LA RUTA';
+    dEl.textContent = '';
+  }
+  rEl.textContent = 'QUEDAN ' + fmtNavDist(remainKm) + ' · ~' + fmtNavMin(remainMin);
+}
+
+/* Entrar al modo navegación: exige ruta trazada y ubicación. Sin
+   ubicación guardada se pide una posición nueva; si no llega (sin
+   permiso o sin señal) se avisa y NO se entra al modo. */
+function startNavigation() {
+  if (navActive) return;
+  if (!currentRouteInfo || !currentRouteGeometry || !navDest) {
+    showNotice('PRIMERO TRAZA UNA RUTA CON CÓMO LLEGAR.');
+    return;
+  }
+  var begin = function () {
+    if (!userLocation) {
+      showNotice('SIN UBICACIÓN GPS: NO SE PUEDE NAVEGAR. ACTIVA LA UBICACIÓN Y REINTENTA.');
+      return;
+    }
+    navActive = true;
+    var wrap = $('map-wrap');
+    if (wrap) wrap.classList.add('navigating');
+    var bar = $('nav-bar');
+    if (bar) bar.hidden = false;
+    setNavigateVisible(false);
+    if (map) {
+      try { map.jumpTo({ center: userLocation, zoom: Math.max(map.getZoom(), 16) }); } catch (e) { /* Sin mapa: seguir. */ }
+    }
+    updateNavBar(userLocation[0], userLocation[1]);
+    try {
+      navWatchId = navigator.geolocation.watchPosition(function (pos) {
+        if (pos && pos.coords) onNavPosition(pos);
+      }, function () {
+        /* El GPS falló en marcha: salir del modo sin borrar la ruta. */
+        if (navActive) {
+          showNotice('SE PERDIÓ LA UBICACIÓN GPS: NAVEGACIÓN DETENIDA.');
+          stopNavigation();
+        }
+      }, { enableHighAccuracy: true, maximumAge: 1000, timeout: 15000 });
+    } catch (e) {
+      navActive = false;
+      if (wrap) wrap.classList.remove('navigating');
+      if (bar) bar.hidden = true;
+      setNavigateVisible(true);
+      showNotice('SIN UBICACIÓN GPS: NO SE PUEDE NAVEGAR.');
+      return;
+    }
+    flash('NAVEGANDO A ' + (navDest.title || 'TU DESTINO'));
+  };
+  if (userLocation) { begin(); return; }
+  if (!('geolocation' in navigator)) {
+    showNotice('ESTE NAVEGADOR NO DA UBICACIÓN GPS: NO SE PUEDE NAVEGAR.');
+    return;
+  }
+  try {
+    navigator.geolocation.getCurrentPosition(function (pos) {
+      if (pos && pos.coords) {
+        /* Misma regla que onUserLocation: precisión mayor a 1000 m no
+           es posición real y no sirve para navegar. */
+        if (pos.coords.accuracy && pos.coords.accuracy > 1000) {
+          showNotice('TU UBICACIÓN ES APROXIMADA: NO SE PUEDE NAVEGAR SIN UBICACIÓN PRECISA.');
+          return;
+        }
+        userLocation = [pos.coords.longitude, pos.coords.latitude];
+        begin();
+      } else {
+        showNotice('SIN UBICACIÓN GPS: NO SE PUEDE NAVEGAR. ACTIVA LA UBICACIÓN Y REINTENTA.');
+      }
+    }, function () {
+      showNotice('SIN UBICACIÓN GPS: NO SE PUEDE NAVEGAR. ACTIVA LA UBICACIÓN Y REINTENTA.');
+    }, { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 });
+  } catch (e) {
+    showNotice('SIN UBICACIÓN GPS: NO SE PUEDE NAVEGAR.');
+  }
+}
+
+/* Cada posición del seguimiento: centrar el mapa, actualizar la
+   barra, detectar la llegada (~30 m) y el desvío (> 50 m). */
+function onNavPosition(pos) {
+  if (!navActive || !currentRouteInfo || !navDest) return;
+  var c = pos.coords;
+  /* Ubicación aproximada (> 1000 m): no sirve para seguir la ruta. */
+  if (c.accuracy && c.accuracy > 1000) return;
+  var lng = c.longitude, lat = c.latitude;
+  userLocation = [lng, lat];
+  lastGpsAccuracy = (c.accuracy != null ? c.accuracy : null);
+  if (map) {
+    try { map.jumpTo({ center: userLocation, zoom: Math.max(map.getZoom(), 16) }); } catch (e) { /* Sin mapa: seguir. */ }
+  }
+  /* Llegada: a ~30 m del destino en línea recta. */
+  if (distanceKm(lng, lat, navDest.lng, navDest.lat) <= 0.03) {
+    var mEl = $('nav-maneuver'), dEl = $('nav-maneuver-dist'), rEl = $('nav-remaining');
+    if (mEl) mEl.textContent = 'LLEGASTE';
+    if (dEl) dEl.textContent = '';
+    if (rEl) rEl.textContent = 'A TU DESTINO' + (navDest.title ? ' · ' + navDest.title : '');
+    flash('LLEGASTE A TU DESTINO');
+    stopNavigation({ arrived: true });
+    return;
+  }
+  var near = nearestOnRoute(lng, lat);
+  /* Desvío: más de 50 m de la ruta → re-ruta desde aquí, con una sola
+     petición en vuelo y pausa mínima de 10 s entre re-rutas. */
+  if (near.distKm > 0.05) {
+    var now = Date.now();
+    if (!navRerouting && now - navLastRerouteAt >= 10000) {
+      navRerouting = true;
+      navLastRerouteAt = now;
+      requestRoute(navDest, function () {
+        navRerouting = false;
+        if (navActive && userLocation) updateNavBar(userLocation[0], userLocation[1]);
+      }, function () {
+        navRerouting = false;
+      });
+    }
+  }
+  updateNavBar(lng, lat);
+}
+
+/* Salir del modo navegación (SALIR, llegada o CANCELAR RUTA): limpia
+   el seguimiento y esconde la barra. La ruta SE QUEDA dibujada hasta
+   que el usuario la quite con CANCELAR RUTA; NAVEGAR vuelve a
+   aparecer para retomarla. */
+function stopNavigation(opts) {
+  opts = opts || {};
+  if (navWatchId != null) {
+    try { navigator.geolocation.clearWatch(navWatchId); } catch (e) { /* Sin GPS: seguir. */ }
+    navWatchId = null;
+  }
+  navActive = false;
+  navRerouting = false;
+  var wrap = $('map-wrap');
+  if (wrap) wrap.classList.remove('navigating');
+  var bar = $('nav-bar');
+  if (bar) bar.hidden = true;
+  setNavigateVisible(!!currentRouteGeometry);
+  if (!opts.silent && !opts.arrived) flash('NAVEGACIÓN TERMINADA');
 }
 
 function openMapApps(m) {
@@ -3905,6 +4232,10 @@ function init() {
   });
   /* Cancelar ruta (0.2.1): borra la línea del mapa y esconde el botón. */
   $('btn-cancel-route').addEventListener('click', function () { clearRoute(); });
+  /* Navegar (0.3.0): entra al modo navegación con la ruta trazada. */
+  $('btn-navigate').addEventListener('click', function () { startNavigation(); });
+  /* SALIR de la navegación (0.3.0): termina el seguimiento, la ruta queda dibujada. */
+  $('btn-nav-exit').addEventListener('click', function () { stopNavigation(); });
   $('btn-loot-add').addEventListener('click', function () {
     var m = getMission(selectedId);
     if (!m || !m.items) return;

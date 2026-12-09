@@ -81,6 +81,22 @@
              centro: no tapa el zoom, las capas ni el botón de centrar
              (arriba a la derecha) ni el botón rosa y el aviso (abajo). -->
         <button id="btn-cancel-route" type="button" class="btn-cancel-route" hidden>✕ CANCELAR RUTA</button>
+        <!-- Navegar (0.3.0, aprobado por Alex 8 dic 2026): botón flotante
+             sobre el mapa, solo mientras hay una ruta dibujada y no se está
+             navegando; al tocarlo entra el modo navegación (seguimiento en
+             vivo con la barra superior). Debajo de CANCELAR RUTA para no
+             taparlo ni tapar el zoom, las capas ni el botón de centrar. -->
+        <button id="btn-navigate" type="button" class="btn-navigate" hidden>➤ NAVEGAR</button>
+        <!-- Barra de navegación (0.3.0): arriba del mapa, solo mientras se
+             navega. Siguiente indicación en español + distancia a ese giro,
+             distancia y tiempo restantes, y SALIR para dejar de seguir. -->
+        <div id="nav-bar" class="nav-bar" hidden>
+          <div class="nav-bar-text">
+            <div class="nav-maneuver"><span id="nav-maneuver">SIGUE LA RUTA</span> <span id="nav-maneuver-dist" class="nav-maneuver-dist"></span></div>
+            <div id="nav-remaining" class="nav-remaining"></div>
+          </div>
+          <button id="btn-nav-exit" type="button" class="nav-exit">SALIR</button>
+        </div>
         <div id="map-nokey" class="map-nokey" hidden>
           <p>PARA VER EL MAPA NECESITAS TU LLAVE GRATUITA DE MAPBOX.</p>
           <p class="hint">Cada usuario usa su propia llave. Se guarda solo en tu navegador.</p>
@@ -138,7 +154,7 @@
         <div id="user-profile" class="user-profile" hidden>
           <button id="btn-logout" type="button">SALIR</button>
         </div>
-        <p class="footer">TUS DATOS VIVEN SOLO EN ESTE DISPOSITIVO. NADA SE SUBE A UN SERVIDOR. · VERSIÓN 0.2.1</p>
+        <p class="footer">TUS DATOS VIVEN SOLO EN ESTE DISPOSITIVO. NADA SE SUBE A UN SERVIDOR. · VERSIÓN 0.3.0</p>
       </div>
     </section>
   </div>

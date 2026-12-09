@@ -383,6 +383,104 @@ button { cursor: pointer; }
 }
 .btn-cancel-route:active { background: var(--sunset); }
 
+/* Botón flotante para entrar al modo navegación (0.3.0, aprobado por
+   Alex 8 dic 2026): píldora rosa sólida, arriba al centro debajo de
+   CANCELAR RUTA (top 60 px: 12 + 40 de alto + 8 de separación), z-index
+   7 como el de cancelar. Solo existe mientras hay ruta dibujada y no
+   se está navegando: se muestra en drawRoute y se esconde en
+   clearRoute y al entrar a navegar. */
+.btn-navigate {
+  position: absolute;
+  top: 60px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 7;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 40px;
+  padding: 8px 20px;
+  background: var(--sunset);
+  border: none;
+  border-radius: 999px;
+  color: #fff;
+  font-size: 14px;
+  font-weight: 900;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  cursor: pointer;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.5);
+  white-space: nowrap;
+}
+.btn-navigate:active { background: #e0105f; }
+
+/* Barra superior de navegación (0.3.0): panel oscuro con franja rosa
+   a la izquierda, pegada arriba del mapa, por encima de los controles
+   (z-index 8 > contenedor de Mapbox 6) y por debajo de las hojas
+   (960). Solo mientras se navega. La indicación en blanco grande, la
+   distancia al giro en rosa, y lo que falta en gris; SALIR a la
+   derecha, siempre a la vista. */
+.nav-bar {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 8;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  background: rgba(11, 8, 18, 0.96);
+  border-bottom: 1px solid var(--line);
+  border-left: 6px solid var(--sunset);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.5);
+}
+.nav-bar-text { flex: 1; min-width: 0; }
+.nav-maneuver {
+  font-size: 15px;
+  font-weight: 900;
+  text-transform: uppercase;
+  letter-spacing: 0.02em;
+  line-height: 1.25;
+}
+.nav-maneuver-dist {
+  color: var(--sunset);
+  font-size: 13px;
+  font-weight: 900;
+  white-space: nowrap;
+}
+.nav-remaining {
+  font-size: 12px;
+  color: var(--muted);
+  margin-top: 2px;
+  letter-spacing: 0.03em;
+}
+.nav-exit {
+  flex: none;
+  min-height: 40px;
+  padding: 8px 16px;
+  background: transparent;
+  border: 2px solid var(--sunset);
+  border-radius: 999px;
+  color: #fff;
+  font-size: 13px;
+  font-weight: 900;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+.nav-exit:active { background: var(--sunset); }
+
+/* Mientras se navega, el botón CANCELAR RUTA baja por debajo de la
+   barra (la barra mide ~64 px): sigue tocable sin tapar la barra. */
+#map-wrap.navigating .btn-cancel-route { top: 78px; }
+
+/* Mientras se navega, la barra superior tapa los controles de Mapbox
+   de arriba a la derecha (zoom +/-): se esconden en el modo
+   navegación; el centrado lo lleva el seguimiento y SALIR sigue
+   visible en la barra. Al salir vuelven solos. */
+#map-wrap.navigating .mapboxgl-ctrl-top-right { display: none; }
+
 /* Diagnóstico GPS en vivo (0.0.21): estado del botón, la ubicación y el
    mapa, legible en Ajustes sin abrir la consola. */
 .gps-diag {

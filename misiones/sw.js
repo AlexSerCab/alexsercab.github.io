@@ -5,7 +5,7 @@
 
 'use strict';
 
-var CACHE_NAME = 'misiones-v0.2.1'; /* 0.2.1 (8 dic 2026): controles inferiores de Mapbox por encima del botón rosa; IMPORTAR una sola vez por fuente en el cajón; #place-suggestions por encima de todos los menús y visible dentro de la hoja. */
+var CACHE_NAME = 'misiones-v0.3.0'; /* 0.3.0 (8 dic 2026): modo navegación (NAVEGAR tras trazar ruta, seguimiento en vivo con watchPosition, barra superior con distancia/tiempo/giro, SALIR, re-ruta al desviarse). */
 var APP_SHELL = [
   './',
   './index.html',
