@@ -1552,7 +1552,17 @@ button { cursor: pointer; }
   margin: 0 auto;
   max-height: calc(100dvh - 68px - 90px);
   overflow-y: auto;
+  overscroll-behavior: contain; /* 0.9.0: el gesto sobre la hoja hace scroll en la hoja y no encadena al fondo. */
+  touch-action: pan-y; /* 0.9.0: el arrastre vertical pertenece a la hoja. */
+  -webkit-overflow-scrolling: touch;
 }
+
+/* 0.9.0: con el panel de misión abierto, la lista (o el mapa) de atrás no
+   hace scroll con el gesto; solo el contenido del panel hace scroll dentro
+   del panel. La clase la pone updatePanelScrollLock() según mission-panel:
+   sin este bloqueo, un gesto sobre el panel (sobre todo cuando su contenido
+   cabe y no tiene scroll propio) termina moviendo la lista de atrás. */
+#app.panel-open .view-scroll { overflow: hidden; overscroll-behavior: none; }
 
 /* ---------- Panel de misión ---------- */
 .mission-panel {

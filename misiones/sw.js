@@ -5,7 +5,7 @@
 
 'use strict';
 
-var CACHE_NAME = 'misiones-v0.8.0'; /* 0.8.0 (9 dic 2026): el pin desaparece al completar (decisión de Alex: el pin tenue confundía al usuario promedio). */
+var CACHE_NAME = 'misiones-v0.9.0'; /* 0.9.0 (9 dic 2026): el panel de misión no deja que la lista de atrás haga scroll (reporte de Alex con video). */
 var APP_SHELL = [
   './',
   './index.html',

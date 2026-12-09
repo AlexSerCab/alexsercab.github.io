@@ -2837,6 +2837,7 @@ function renderList() {
     hiddenMs.forEach(function (m) { appendHiddenRow(list, m); });
   }
   placePanel(panel);
+  updatePanelScrollLock(); /* 0.9.0: el bloqueo del fondo sigue al panel. */
 }
 
 /* ---------------- Modo Editar (0.4.0) ----------------
@@ -2935,6 +2936,23 @@ function unhideMission(m) {
   flash('MISIÓN VISIBLE OTRA VEZ: ' + m.title.toUpperCase());
 }
 
+/* Bloqueo del scroll de fondo (0.9.0): con el panel de misión abierto,
+   la lista de atrás no debe moverse con el gesto; solo el contenido del
+   panel hace scroll dentro del panel. El panel es una hoja fija hija de
+   #app, hermana de la lista (.view-scroll): sin este bloqueo, un gesto
+   sobre el panel —sobre todo cuando su contenido cabe y no tiene scroll
+   propio, como la misión del predial de Alex— termina moviendo la lista
+   de atrás en iOS Safari, y el usuario no puede llegar al contenido del
+   panel. Se sincroniza en renderList(), por donde pasan todas las
+   aperturas y cierres del panel (selectMission, ✕, borrar, salir de
+   sesión, modo Editar). */
+function updatePanelScrollLock() {
+  var app = $('app');
+  var panel = $('mission-panel');
+  if (!app || !panel) return;
+  app.classList.toggle('panel-open', !panel.hidden);
+}
+
 /* Coloca el panel de detalle (0.2.0): el panel ya no se mueve dentro
    de la lista; es una hoja fija sobre la vista actual, así que aquí
    solo se asegura de que siga siendo hijo directo del #app (si quedó
@@ -2958,15 +2976,18 @@ function scrollSelectedRowIntoView() {
 }
 
 /* ---------------- Render: panel ----------------
- * El panel ya NO es una sección fija al final de la página: placePanel
- * lo inserta justo debajo de la fila de la misión seleccionada, así el
- * detalle se abre ahí mismo en la misión, con todos sus botones arriba
+ * El panel es una hoja fija sobre la vista actual (placePanel lo deja
+ * como hijo directo de #app, con clase .sheet): NO se inserta en línea
+ * bajo la fila (el comentario viejo que decía eso era incorrecto; en la
+ * 0.9.0 se corrige). El detalle se abre con todos sus botones arriba
  * (las acciones están al inicio del panel, antes del botín y las
  * sugerencias). El scroll es instantáneo a la fila, DESPUÉS de rellenar
  * el contenido y re-renderizar la lista: antes se hacía scroll antes de
  * rellenar y el layout cambiaba después, por eso la vista terminaba
  * abajo de la página. Los re-renderizados internos (marcar botín,
- * completar) NO hacen scroll. */
+ * completar) NO hacen scroll. Con el panel abierto, updatePanelScrollLock
+ * (0.9.0, en renderList) bloquea el scroll de la lista de atrás: solo el
+ * contenido del panel hace scroll dentro del panel. */
 function selectMission(id, centerMap, scrollToPanel) {
   selectedId = id;
   var m = getMission(id);
