@@ -352,6 +352,37 @@ button { cursor: pointer; }
 .btn-center-gps svg { width: 20px; height: 20px; display: block; }
 .btn-center-gps:active { background: var(--xp); color: #000; }
 
+/* Botón flotante para cancelar la ruta dibujada (0.2.1, pedido de
+   Alex 8 dic 2026): píldora oscura con borde rosa, arriba al centro
+   del mapa, por encima de los controles (z-index 7 > contenedor de
+   Mapbox 6) y por debajo de las hojas (960). Solo existe mientras hay
+   ruta: se muestra en drawRoute y se esconde en clearRoute; el
+   atributo hidden lo oculta ([hidden] tiene display:none !important). */
+.btn-cancel-route {
+  position: absolute;
+  top: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 7;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 40px;
+  padding: 8px 16px;
+  background: rgba(11, 8, 18, 0.94);
+  border: 2px solid var(--sunset);
+  border-radius: 999px;
+  color: #fff;
+  font-size: 14px;
+  font-weight: 900;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  cursor: pointer;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.5);
+  white-space: nowrap;
+}
+.btn-cancel-route:active { background: var(--sunset); }
+
 /* Diagnóstico GPS en vivo (0.0.21): estado del botón, la ubicación y el
    mapa, legible en Ajustes sin abrir la consola. */
 .gps-diag {

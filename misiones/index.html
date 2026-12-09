@@ -75,6 +75,12 @@
         <button id="btn-center-gps" type="button" class="btn-center-gps" aria-label="Centrar en mi ubicación" title="Centrar en mí">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="6.5"/><circle cx="12" cy="12" r="1.6" fill="currentColor" stroke="none"/><path d="M12 2v3.5M12 18.5V22M2 12h3.5M18.5 12H22"/></svg>
         </button>
+        <!-- Cancelar ruta (0.2.1, pedido de Alex 8 dic 2026): botón flotante
+             sobre el mapa, solo mientras hay una ruta dibujada; al tocarlo
+             se borra la línea de la ruta y el botón desaparece. Arriba al
+             centro: no tapa el zoom, las capas ni el botón de centrar
+             (arriba a la derecha) ni el botón rosa y el aviso (abajo). -->
+        <button id="btn-cancel-route" type="button" class="btn-cancel-route" hidden>✕ CANCELAR RUTA</button>
         <div id="map-nokey" class="map-nokey" hidden>
           <p>PARA VER EL MAPA NECESITAS TU LLAVE GRATUITA DE MAPBOX.</p>
           <p class="hint">Cada usuario usa su propia llave. Se guarda solo en tu navegador.</p>
@@ -137,21 +143,54 @@
     </section>
   </div>
 
-  <!-- Menú hamburguesa (0.2.0, render): cajón lateral con la leyenda
-       Forma 2 (categorías, LUGARES, importar), Ajustes, DIAGNÓSTICO
-       GPS y llave de Mapbox. Toda la funcionalidad actual vive aquí. -->
+  <!-- Menú hamburguesa (0.2.0, render; orden 0.2.1): cajón lateral con
+       MISIONES, LUGARES, CREAR CATEGORÍA, IMPORTAR DESDE, API KEY y
+       DIAGNÓSTICO GPS. Toda la funcionalidad actual vive aquí. -->
   <div id="drawer-scrim" class="drawer-scrim" hidden></div>
   <aside id="legend" class="legend" aria-label="Menú">
     <div class="legend-head">
       <span>MENÚ</span>
       <button id="btn-legend-close" type="button" class="legend-close" aria-label="Cerrar menú">✕</button>
     </div>
-    <!-- Importar (0.2.0, corrección de Alex 8 dic 2026): dos filas
-         separadas con los nombres exactos, prominentes y arriba del
-         menú, cada una con su insignia de pendientes y su punto rosa
-         de atención. La etiqueta "SUGERENCIAS" ya no se usa aquí. -->
+    <!-- Orden del cajón (0.2.1, pedido de Alex 8 dic 2026): MISIONES,
+         LUGARES, CREAR CATEGORÍA, IMPORTAR DESDE, API KEY, y el
+         DIAGNÓSTICO GPS al final. El encabezado AJUSTES desaparece:
+         su contenido se redistribuye en estas secciones. -->
     <div class="legend-section">
-      <h3>IMPORTAR</h3>
+      <h3>MISIONES</h3>
+      <nav id="filters" class="legend-filters" aria-label="Filtrar misiones por tipo"></nav>
+    </div>
+    <div id="legend-lugares" class="legend-section" hidden>
+      <h3>LUGARES</h3>
+      <div id="poi-toggles" class="poi-toggles"></div>
+      <div id="poi-hint" class="hint"></div>
+    </div>
+    <!-- CREAR CATEGORÍA (0.2.1): sección propia con el formulario para
+         agregar categoría manual. La lista de categorías para cambiar
+         iconos queda en esta misma sección, debajo del formulario
+         (todo lo de categorías junto, no repartido). -->
+    <div class="legend-section">
+      <h3>CREAR CATEGORÍA</h3>
+      <div class="cat-settings">
+        <p class="hint">TOCA UNA CATEGORÍA PARA CAMBIAR SU ICONO.</p>
+        <div id="cat-list" class="cat-list"></div>
+        <div class="cat-add">
+          <input id="cat-new-name" type="text" placeholder="Nombre de la categoría" maxlength="40">
+          <button id="btn-cat-add" type="button" class="btn">AGREGAR CATEGORÍA</button>
+        </div>
+        <div id="icon-picker" class="icon-picker" hidden>
+          <h3>ICONO DE <span id="icon-picker-name"></span></h3>
+          <div id="icon-grid" class="icon-grid"></div>
+          <button id="btn-icon-close" type="button" class="btn">CERRAR</button>
+        </div>
+      </div>
+    </div>
+    <!-- IMPORTAR DESDE (0.2.1): las dos filas con los nombres exactos,
+         en cuarta posición del cajón; siguen siendo UNA sola entrada
+         de cada una, sin duplicados (0.2.1). Cada una con su insignia
+         de pendientes y su punto rosa de atención. -->
+    <div class="legend-section">
+      <h3>IMPORTAR DESDE</h3>
       <button id="btn-import-cal-top" type="button" class="menu-import">
         <span class="menu-import-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M8 3v4M16 3v4M3 10h18"/></svg></span>
         <span class="menu-import-name">IMPORTAR DESDE GOOGLE CALENDAR</span>
@@ -165,19 +204,11 @@
         <span class="sug-dot sug-dot-tasks" hidden></span>
       </button>
     </div>
+    <!-- API KEY (0.2.1): sección propia con el cambio de llave de
+         Mapbox. Conserva el id settings-panel para que openSettings()
+         siga bajando hasta aquí. -->
     <div class="legend-section">
-      <h3>MISIONES</h3>
-      <nav id="filters" class="legend-filters" aria-label="Filtrar misiones por tipo"></nav>
-    </div>
-    <div id="legend-lugares" class="legend-section" hidden>
-      <h3>LUGARES</h3>
-      <div id="poi-toggles" class="poi-toggles"></div>
-      <div id="poi-hint" class="hint"></div>
-    </div>
-    <!-- Ajustes (0.2.0): vive dentro del cajón del menú, no como
-         sección aparte de la página. -->
-    <div class="legend-section">
-      <h3>AJUSTES</h3>
+      <h3>API KEY</h3>
       <section id="settings-panel" class="form-wrap">
         <p id="settings-current-key" class="panel-meta">SIN LLAVE GUARDADA</p>
         <p class="hint">Tu llave de Mapbox vive solo en este navegador. Puedes cambiarla o borrarla cuando quieras.</p>
@@ -191,31 +222,17 @@
           <button id="btn-settings-close" type="button" class="btn">CERRAR</button>
         </div>
         <p class="hint">¿NO TIENES LLAVE? CRÉALA GRATIS EN <a href="https://www.mapbox.com" target="_blank" rel="noopener">MAPBOX.COM</a> → ACCOUNT → ACCESS TOKENS.</p>
-        <!-- Diagnóstico GPS en vivo (0.0.21): estado del botón GPS de Mapbox,
-             de la ubicación y del mapa, sin abrir la consola. -->
-        <div class="gps-diag">
-          <h3>DIAGNÓSTICO GPS</h3>
-          <p id="gps-diag-text" class="panel-meta">SIN DATOS AÚN.</p>
-          <p class="hint">SI EL BOTÓN GPS NO RESPONDE, LEE ESTO Y MÁNDAME CAPTURA.</p>
-        </div>
-        <!-- Categorías (0.1.0): las listas de Google Tasks y los calendarios
-             crean categorías solos; aquí se ven todas, se cambia el icono
-             de cada una y se añaden categorías manuales. -->
-        <div class="cat-settings">
-          <h3>CATEGORÍAS</h3>
-          <p class="hint">TOCA UNA CATEGORÍA PARA CAMBIAR SU ICONO.</p>
-          <div id="cat-list" class="cat-list"></div>
-          <div class="cat-add">
-            <input id="cat-new-name" type="text" placeholder="Nombre de la categoría" maxlength="40">
-            <button id="btn-cat-add" type="button" class="btn">AGREGAR CATEGORÍA</button>
-          </div>
-          <div id="icon-picker" class="icon-picker" hidden>
-            <h3>ICONO DE <span id="icon-picker-name"></span></h3>
-            <div id="icon-grid" class="icon-grid"></div>
-            <button id="btn-icon-close" type="button" class="btn">CERRAR</button>
-          </div>
-        </div>
       </section>
+    </div>
+    <!-- Diagnóstico GPS en vivo (0.0.21, conservado en el menú 0.2.1):
+         estado del botón GPS de Mapbox, de la ubicación y del mapa,
+         sin abrir la consola. Queda después de API KEY. -->
+    <div class="legend-section">
+      <h3>DIAGNÓSTICO GPS</h3>
+      <div class="gps-diag">
+        <p id="gps-diag-text" class="panel-meta">SIN DATOS AÚN.</p>
+        <p class="hint">SI EL BOTÓN GPS NO RESPONDE, LEE ESTO Y MÁNDAME CAPTURA.</p>
+      </div>
     </div>
   </aside>
 

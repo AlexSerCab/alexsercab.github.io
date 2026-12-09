@@ -299,11 +299,11 @@ function showKeyPrompt() {
 
 function openSettings() {
   renderKeyState();
-  renderCategorySettings(); /* 0.1.0: la lista de categorías vive en Ajustes. */
+  renderCategorySettings(); /* 0.2.1: la lista de categorías vive en la sección CREAR CATEGORÍA del cajón. */
   $('settings-key-input').value = '';
   $('settings-key-error').hidden = true;
-  /* 0.2.0: Ajustes vive dentro del cajón del menú; abrirlo y bajar
-     hasta la sección de Ajustes. */
+  /* 0.2.1: la llave vive en la sección API KEY del cajón; abrirlo y
+     bajar hasta esa sección. */
   setLegendOpen(true);
   updateGpsDiag('ajustes'); /* 0.0.21: el diagnóstico se lee aquí. */
   var sp = $('settings-panel');
@@ -322,7 +322,7 @@ function saveKeyFrom(inputEl, errorEl) {
     return;
   }
   $('key-prompt').hidden = true;
-  setLegendOpen(false); /* 0.2.0: Ajustes vive en el cajón del menú. */
+  setLegendOpen(false); /* 0.2.1: la llave vive en el cajón del menú (sección API KEY). */
   inputEl.value = '';
   renderKeyState();
   flash('LLAVE DE MAPBOX GUARDADA');
@@ -682,8 +682,8 @@ function gpsButtonInfo() {
 }
 
 /* Diagnóstico GPS en vivo (0.0.21, pedido de Alex): estado del botón
-   GPS de Mapbox, de la ubicación y del mapa, visible en Ajustes sin
-   abrir la consola. Se actualiza en cada cambio de estado. */
+   GPS de Mapbox, de la ubicación y del mapa, visible en el menú
+   (sección DIAGNÓSTICO GPS) sin abrir la consola. Se actualiza en cada cambio de estado. */
 function updateGpsDiag(reason) {
   var el = $('gps-diag-text');
   if (!el) return;
@@ -1849,7 +1849,7 @@ function preloadSuggestions() {
   fetchTaskLists(true);
 }
 
-/* Lista de categorías en Ajustes: tocar una abre el selector de icono. */
+/* Lista de categorías en la sección CREAR CATEGORÍA del cajón: tocar una abre el selector de icono. */
 function renderCategorySettings() {
   var list = $('cat-list');
   if (!list) return;
@@ -2372,7 +2372,7 @@ function initMap() {
       if (rb2) rb2.hidden = false;
       if (!styleLoadedFlag) scheduleStyleRetry();
     } else if (status === 401 || status === 403) {
-      showNotice('ERROR DEL MAPA (' + status + '): MAPBOX RECHAZÓ TU LLAVE. REVÍSALA EN AJUSTES.' + detail);
+      showNotice('ERROR DEL MAPA (' + status + '): MAPBOX RECHAZÓ TU LLAVE. REVÍSALA EN API KEY.' + detail);
     } else if (status) {
       showNotice('ERROR DEL MAPA (' + status + '): NO SE PUDO CARGAR EL ESTILO O UN MOSAICO.' + detail);
     } else if (msg) {
@@ -2603,6 +2603,7 @@ function openMissionPopup(m) {
 function drawRoute(geometry) {
   if (!map) return;
   currentRouteGeometry = geometry; /* Guardarla: al cambiar de estilo hay que re-dibujarla. */
+  setCancelRouteVisible(true); /* 0.2.1: con ruta dibujada aparece el botón para cancelarla. */
   if (map.getSource('route')) {
     map.getSource('route').setData({ type: 'Feature', geometry: geometry, properties: {} });
     return;
@@ -2629,6 +2630,34 @@ function drawRoute(geometry) {
   });
 }
 
+/* Mostrar u ocultar el botón flotante para cancelar la ruta (0.2.1,
+   pedido de Alex 8 dic 2026: al tocar CÓMO LLEGAR la ruta rosa se
+   dibujaba y no había forma visible de quitarla). El botón solo existe
+   mientras hay ruta dibujada. */
+function setCancelRouteVisible(show) {
+  var b = $('btn-cancel-route');
+  if (b) b.hidden = !show;
+}
+
+/* Borrar la ruta dibujada (0.2.1): quita las dos capas ('route' y su
+   contorno 'route-casing') y la fuente 'route', y vacía
+   currentRouteGeometry para que un cambio de estilo no la resucite
+   (el 'style.load' la re-dibuja si sigue guardada). No había ninguna
+   forma de limpiar la ruta antes: ni función ni botón. El modo
+   navegación es tema aparte y NO se construye aquí. */
+function clearRoute() {
+  if (map) {
+    try {
+      if (map.getLayer && map.getLayer('route')) map.removeLayer('route');
+      if (map.getLayer && map.getLayer('route-casing')) map.removeLayer('route-casing');
+      if (map.getSource && map.getSource('route')) map.removeSource('route');
+    } catch (e) { /* Sin ruta o mapa sin cargar: no hay nada que borrar. */ }
+  }
+  currentRouteGeometry = null;
+  setCancelRouteVisible(false);
+  flash('RUTA CANCELADA');
+}
+
 /* ---------------- Rutas ----------------
  * onOk/onFail (opcionales): la ficha del POI los usa para no cerrarse
  * hasta saber si la ruta se dibujó; si falla, la ficha sigue abierta
@@ -2640,7 +2669,7 @@ function requestRoute(m, onOk, onFail) {
     if (onFail) onFail(msg);
   };
   if (!getMapboxKey()) {
-    fail('FALTA TU LLAVE DE MAPBOX: AGRÉGALA EN AJUSTES PARA DIBUJAR LA RUTA EN EL MAPA. TAMBIÉN PUEDES ABRIRLA EN OTRA APP ABAJO.');
+    fail('FALTA TU LLAVE DE MAPBOX: AGRÉGALA EN API KEY PARA DIBUJAR LA RUTA EN EL MAPA. TAMBIÉN PUEDES ABRIRLA EN OTRA APP ABAJO.');
     return;
   }
   if (!map) { fail('EL MAPA NO ESTÁ CARGADO: NO SE PUEDE DIBUJAR LA RUTA.'); return; }
@@ -2801,7 +2830,7 @@ function saveForm(e) {
   geocode(placeName, function (results) {
     if (!results.length) {
       if (!getMapboxKey()) {
-        showNotice('SIN TU LLAVE DE MAPBOX NO SE PUEDE GEOCODIFICAR "' + placeName + '". AGRÉGALA EN AJUSTES; LA MISIÓN SE GUARDA SIN COORDENADAS.');
+        showNotice('SIN TU LLAVE DE MAPBOX NO SE PUEDE GEOCODIFICAR "' + placeName + '". AGRÉGALA EN API KEY; LA MISIÓN SE GUARDA SIN COORDENADAS.');
       } else {
         showNotice('NO SE ENCONTRÓ EL LUGAR "' + placeName + '" EN MAPBOX. LA MISIÓN SE GUARDA SIN COORDENADAS; ELIGE UNA SUGERENCIA O PRUEBA OTRO NOMBRE.');
       }
@@ -3794,7 +3823,7 @@ function init() {
     requestGoogleAccess({ prompt: 'consent' }, null);
   });
 
-  /* Llave de Mapbox y ajustes (0.2.0: Ajustes vive en el cajón). */
+  /* Llave de Mapbox (0.2.1: la llave vive en la sección API KEY del cajón). */
   $('btn-nokey-add').addEventListener('click', showKeyPrompt);
   $('btn-key-save').addEventListener('click', function () { saveKeyFrom($('key-input'), $('key-error')); });
   $('btn-key-later').addEventListener('click', function () { $('key-prompt').hidden = true; });
@@ -3874,6 +3903,8 @@ function init() {
     requestRoute(m);
     openMapApps(m);
   });
+  /* Cancelar ruta (0.2.1): borra la línea del mapa y esconde el botón. */
+  $('btn-cancel-route').addEventListener('click', function () { clearRoute(); });
   $('btn-loot-add').addEventListener('click', function () {
     var m = getMission(selectedId);
     if (!m || !m.items) return;
