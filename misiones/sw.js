@@ -5,7 +5,7 @@
 
 'use strict';
 
-var CACHE_NAME = 'misiones-v0.13.0'; /* 0.13.0 (9 dic 2026): modo demo + descubrimiento + grupos + economía (segundo paquete por afinidad de la serie demo). */
+var CACHE_NAME = 'misiones-v0.14.0'; /* 0.14.0 (9 dic 2026): landscape + formulario + paquete de correcciones (tercer y último paquete por afinidad de la serie demo). */
 var APP_SHELL = [
   './',
   './index.html',

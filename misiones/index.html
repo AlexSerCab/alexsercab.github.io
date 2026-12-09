@@ -56,19 +56,26 @@
       <div id="map-wrap">
         <div id="map"></div>
         <div id="map-cards" class="map-cards"></div>
-        <!-- Oferta de encargo por cercanía (0.12.0): aviso dentro de la
-             app cuando el usuario está a 1 km de un lugar (o a 500 m de
-             un monumento/estatua, con línea de ANONIMO). Solo con la app
-             abierta: el push con la app cerrada es decisión de backend. -->
-        <div id="errand-offer" class="errand-offer" hidden>
-          <div class="errand-offer-head"><span id="errand-offer-kind">ENCARGO CERCA</span><span id="errand-offer-dist"></span></div>
-          <div id="errand-offer-title" class="errand-offer-title"></div>
-          <p id="errand-offer-text" class="errand-offer-text"></p>
-          <div class="errand-offer-actions">
-            <button id="btn-errand-accept" type="button" class="btn btn-primary">ACEPTAR</button>
-            <button id="btn-errand-reject" type="button" class="btn">RECHAZAR</button>
-          </div>
+        <!-- Píldora única de encargos cercanos (0.14.0; sustituye al banner
+             de la 0.12.0): una sola píldora con el conteo, descartable
+             con ✕ o arrastre; al tocarla se abre la lista de encargos
+             cercanos. Solo con la app abierta: el push con la app
+             cerrada es decisión de backend. -->
+        <div id="errand-pill" class="errand-pill" hidden>
+          <button id="btn-errand-pill" type="button" class="errand-pill-btn">
+            <span id="errand-pill-count">1 ENCARGO CERCA DE TI</span>
+          </button>
+          <button id="btn-errand-pill-close" type="button" class="errand-pill-close" aria-label="Descartar">✕</button>
         </div>
+        <!-- Lista de encargos cercanos (0.14.0): hoja con una fila por
+             encargo (lugar, título, distancia, ACEPTAR / RECHAZAR).
+             Solo se abre al tocar la píldora. -->
+        <section id="errand-list" class="cal-suggestions sheet" hidden>
+          <h2>ENCARGOS CERCA DE TI</h2>
+          <p class="hint">SOLO LOS CERCANOS (A 1 KM O MENOS; MONUMENTOS Y ESTATUAS A 500 M O MENOS). LOS LEJANOS SIGUEN EN EL MAPA Y EN PUNTOS DE INTERÉS PARA PLANIFICAR.</p>
+          <div id="errand-list-items"></div>
+          <button id="btn-close-errands" type="button" class="btn">CERRAR</button>
+        </section>
         <!-- Selector de estilo (0.2.0, render): un solo botón de capas
              que abre el menú con OSCURO / CALLES / SATÉLITE. -->
         <div id="map-style" class="map-style" role="group" aria-label="Estilo del mapa">
@@ -223,7 +230,7 @@
         <div id="user-profile" class="user-profile" hidden>
           <button id="btn-logout" type="button">SALIR</button>
         </div>
-        <p class="footer">TUS DATOS VIVEN SOLO EN ESTE DISPOSITIVO. NADA SE SUBE A UN SERVIDOR. · VERSIÓN 0.13.0</p>
+        <p class="footer">TUS DATOS VIVEN SOLO EN ESTE DISPOSITIVO. NADA SE SUBE A UN SERVIDOR. · VERSIÓN 0.14.0</p>
       </div>
     </section>
   </div>
@@ -246,17 +253,21 @@
       <nav id="filters" class="legend-filters" aria-label="Filtrar misiones por tipo"></nav>
     </div>
     <div id="legend-lugares" class="legend-section" hidden>
-      <h3>LUGARES</h3>
+      <h3>PUNTOS DE INTERÉS</h3>
+      <!-- Sección unificada (0.14.0; corrección de Alex): POIs en vivo +
+           catálogo en una sola sección, todos con interruptor. -->
+      <h4>EN VIVO</h4>
       <div id="poi-toggles" class="poi-toggles"></div>
       <div id="poi-hint" class="hint"></div>
       <!-- Catálogo de lugares (0.11.0): datos reales de OpenStreetMap
            sembrados en places.json (sin llamadas en vivo). Lista dentro
-           del drawer, como sección LUGARES (corrección de Alex 9 dic
-           2026: sin botón "Lugares" en la vista del mapa ni panel
-           aparte): buscador, filtros por tipo CON CONTADOR y orden por
-           distancia. Tocar un lugar vuela el mapa a su pin. -->
+           del drawer, como sección PUNTOS DE INTERÉS (corrección de Alex
+           9 dic 2026: sin botón "Lugares" en la vista del mapa ni panel
+           aparte): buscador, filtros por tipo CON CONTADOR y
+           MULTI-SELECCIÓN (0.14.0) y orden por distancia. Tocar un lugar
+           vuela el mapa a su pin. -->
       <div id="places-catalog" class="places-catalog">
-        <h4>CATÁLOGO DE LUGARES</h4>
+        <h4>CATÁLOGO</h4>
         <input id="places-search" type="search" placeholder="Buscar lugar…" autocomplete="off" aria-label="Buscar lugar">
         <div id="places-filters" class="places-filters" aria-label="Filtrar lugares por tipo"></div>
         <div id="places-list" class="places-list"></div>
@@ -486,6 +497,10 @@
   <!-- Formulario nueva / editar misión (hoja fija) -->
   <section id="mission-form-wrap" class="form-wrap sheet" hidden>
     <form id="mission-form">
+      <!-- Cerrar (0.14.0): la tarjeta flotante al crear desde el mapa se
+           puede cerrar con esta ✕ o con CANCELAR; en la hoja normal
+           también cierra, igual que CANCELAR. -->
+      <button id="btn-close-form" type="button" class="form-close" aria-label="Cerrar formulario">✕</button>
       <h2 id="form-title">NUEVA MISIÓN</h2>
       <input id="form-id" type="hidden">
       <label>TÍTULO
@@ -565,6 +580,17 @@
        botón rosa + NUEVA MISIÓN) y sin Ajustes (vive en el menú). -->
   <nav id="bottom-nav" class="bottom-nav" aria-label="Navegación principal">
     <div class="bottom-nav-inner">
+      <!-- Rail lateral (0.14.0, solo ≥ 768 px): en escritorio y iPad la
+           barra inferior pasa a ser un rail vertical a la izquierda,
+           con el botón ☰ arriba y la M rosa como logo. La M es SOLO el
+           logo: no es botón y no abre nada. En móvil este bloque está
+           oculto y la barra sigue siendo la inferior de siempre. -->
+      <div class="rail-head">
+        <button id="btn-menu-rail" type="button" class="rail-menu-btn" aria-label="Menú" title="Menú">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+        </button>
+        <div class="rail-logo" aria-hidden="true">M</div>
+      </div>
       <button id="btn-nav-map" type="button" class="bottom-nav-item active">
         <span class="bottom-nav-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21s-7-5.3-7-11a7 7 0 0 1 14 0c0 5.7-7 11-7 11z"/><circle cx="12" cy="10" r="2.5"/></svg></span>
         <span>MAPA</span>

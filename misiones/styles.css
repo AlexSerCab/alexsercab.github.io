@@ -46,6 +46,15 @@
 html, body {
   margin: 0;
   padding: 0;
+  /* 0.14.0 (reporte de Alex con video a 390 px: el formulario se salía
+     por los lados y había que desplazar de lado a lado): la página ya no
+     se puede desplazar en horizontal. En Chromium headless a 390 px el
+     formulario NO se desborda (documento 390, hoja 386), así que el
+     desborde es específico de iOS Safari: el cajón del menú vive
+     trasladado −105% fuera de pantalla y Safari móvil lo cuenta en el
+     área desplazable si nada lo contiene; con esto, ningún elemento
+     fuera de pantalla ensancha la página. */
+  overflow-x: hidden;
   background: var(--bg); /* 0.1.0: sin brillo radial rosa/naranja en el fondo. */
   background-attachment: fixed;
   color: var(--text);
@@ -139,6 +148,13 @@ button { cursor: pointer; }
 .flash-close:active { background: rgba(255, 255, 255, 0.14); }
 
 #app[data-view="mapa"] .flash { bottom: calc(148px + env(safe-area-inset-bottom, 0px)); }
+
+/* 0.14.0: en la vista MAPA la píldora sube como el flash (148 px) para
+   no tapar el botón rosa "+ NUEVA MISIÓN" (banda 80–136 px desde abajo);
+   en las demás vistas no hay botón rosa y queda a 80 px, encima de la
+   barra inferior. En ≥ 768 px la regla del media query la pone a 12 px
+   salvo en MAPA, donde esta regla (más específica) sigue mandando. */
+#app[data-view="mapa"] .errand-pill { bottom: calc(148px + env(safe-area-inset-bottom, 0px)); }
 
 .flash b { font-weight: 900; }
 
@@ -1076,9 +1092,11 @@ button { cursor: pointer; }
   border: 2px solid var(--line);
   border-top: 5px solid var(--sunset); /* 0.1.0: sólido, sin border-image. */
   border-radius: 0;
-  padding: 14px;
+  padding: 12px;
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.7);
-  max-height: calc(100dvh - 140px);
+  /* 0.14.0 (ficha compacta): altura máxima con scroll interno; el mapa
+     y los controles (+ NUEVA MISIÓN, barra SIN LUGAR) quedan visibles. */
+  max-height: min(480px, calc(100dvh - 200px));
   overflow-y: auto;
 }
 
@@ -1265,7 +1283,7 @@ button { cursor: pointer; }
    corresponde (informativa; el flujo llega en la 0.12.0/0.14.0). */
 .place-popup-photo {
   width: 100%;
-  max-height: 160px;
+  max-height: 110px; /* 0.14.0: foto más pequeña en la ficha compacta. */
   object-fit: cover;
   display: block;
   margin: 4px 0 8px;
@@ -1701,6 +1719,8 @@ button { cursor: pointer; }
   margin: 0 auto;
   max-height: calc(100dvh - 68px - 90px);
   overflow-y: auto;
+  overflow-x: hidden; /* 0.14.0: la hoja nunca se desplaza de lado; si un
+    campo es más ancho que la hoja, se recorta en vez de salirse. */
   overscroll-behavior: contain; /* 0.9.0: el gesto sobre la hoja hace scroll en la hoja y no encadena al fondo. */
   touch-action: pan-y; /* 0.9.0: el arrastre vertical pertenece a la hoja. */
   -webkit-overflow-scrolling: touch;
@@ -1857,7 +1877,32 @@ button { cursor: pointer; }
   margin-top: 0; /* 0.2.0: dentro del cajón no lleva hueco arriba. */
 }
 
-.form-wrap h2 { font-size: 24px; margin-bottom: 14px; }
+.form-wrap h2 { font-size: 24px; margin-bottom: 14px; padding-right: 36px; /* 0.14.0: hueco para la ✕ de cerrar. */ }
+
+/* Botón ✕ para cerrar el formulario (0.14.0): arriba a la derecha de
+   la hoja; cierra igual que CANCELAR. Es la vía de cerrar la tarjeta
+   flotante al crear desde el mapa. */
+.form-close {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  background: none;
+  border: none;
+  color: var(--muted);
+  font-size: 20px;
+  padding: 6px 10px;
+  z-index: 2;
+}
+
+/* Tarjeta flotante al crear desde el mapa (0.14.0): la misma hoja del
+   formulario, anclada sobre el punto tocado (la posición la pone
+   showFormFloating en línea). Sombra de tarjeta y borde rosa sólido,
+   por encima de las hojas normales (960) y por debajo del flash (999). */
+.sheet.form-floating {
+  z-index: 970;
+  border-top: 5px solid var(--sunset);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.8);
+}
 
 .form-wrap label {
   display: block;
@@ -1875,6 +1920,11 @@ button { cursor: pointer; }
 .form-wrap select {
   display: block;
   width: 100%;
+  /* 0.14.0: sin ancho mínimo intrínseco. En iOS Safari los inputs
+     nativos de fecha y hora tienen un mínimo que ignora el width: 100%
+     y se salían de la hoja (el "150" y las etiquetas cortadas del video
+     de Alex); con min-width: 0 el campo se ciñe a la hoja. */
+  min-width: 0;
   margin-top: 6px;
   background: #000;
   color: var(--text);
@@ -1883,6 +1933,11 @@ button { cursor: pointer; }
   font-size: 16px;
   border-radius: 0;
 }
+
+/* 0.14.0: la descripción solo se redimensiona en vertical; el tirador
+   de redimensión en horizontal podía ensanchar el textarea fuera de
+   la hoja y dar scroll lateral dentro del formulario. */
+.form-wrap textarea { resize: vertical; }
 
 .form-wrap input:focus, .form-wrap select:focus {
   border-color: var(--xp);
@@ -2290,7 +2345,9 @@ button { cursor: pointer; }
 /* ---------------- Encargos por cercanía + retos bonus (0.12.0) ---------------- */
 /* Banner de oferta por cercanía: misma barra oscura que el flash, con
    franja rosa a la izquierda, sobre la barra inferior. */
-.errand-offer {
+/* Píldora única de encargos cercanos (0.14.0; sustituye al banner de la
+   0.12.0): pequeña, encima de la barra inferior, con el conteo y ✕. */
+.errand-pill {
   position: fixed;
   left: 12px;
   right: 12px;
@@ -2298,48 +2355,70 @@ button { cursor: pointer; }
   z-index: 998;
   max-width: 696px;
   margin: 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
   background: rgba(11, 8, 18, 0.96);
   border: 1px solid var(--line);
   border-left: 6px solid var(--sunset);
   border-radius: 14px;
-  padding: 14px 16px;
+  padding: 10px 12px;
   color: var(--text);
   box-shadow: 0 4px 16px rgba(0, 0, 0, 0.7);
+  transition: transform 0.18s ease;
 }
-.errand-offer-head {
-  display: flex;
-  justify-content: space-between;
-  gap: 8px;
-  font-size: 12px;
-  font-weight: 900;
-  color: var(--sunset);
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
-  margin-bottom: 6px;
-}
-.errand-offer-title {
-  font-size: 17px;
-  font-weight: 900;
-  text-transform: uppercase;
-  margin-bottom: 4px;
-}
-.errand-offer-text {
-  font-size: 14px;
+.errand-pill-btn {
+  flex: 1;
+  min-width: 0;
+  background: none;
+  border: none;
   color: var(--text);
-  margin: 0 0 12px;
+  font-size: 14px;
+  font-weight: 900;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  text-align: left;
+  padding: 0;
+  cursor: pointer;
 }
-.errand-offer-actions {
-  display: flex;
-  gap: 8px;
+.errand-pill-close {
+  flex: none;
+  background: none;
+  border: none;
+  color: var(--muted);
+  font-size: 16px;
+  padding: 2px 6px;
+  cursor: pointer;
 }
-.errand-offer-actions .btn { flex: 1; }
+
+/* Filas de la lista de encargos cercanos (0.14.0). */
+.errand-list-row {
+  border-top: 1px solid var(--line);
+  padding-top: 10px;
+  margin-top: 10px;
+}
+.errand-list-row:first-child { border-top: none; padding-top: 0; margin-top: 0; }
+.errand-list-title {
+  font-size: 14px;
+  font-weight: 900;
+  text-transform: uppercase;
+  color: var(--text);
+  margin: 0 0 6px;
+}
+
+/* Botón REPORTAR un lugar (0.14.0): discreto, debajo de las acciones. */
+.place-report-btn {
+  margin-top: 10px;
+  font-size: 12px;
+  color: var(--muted);
+}
 
 /* Bloques de encargo y reto bonus dentro de la ficha del lugar. */
 .place-popup-errand,
 .place-popup-challenge {
   border-top: 1px solid var(--line);
-  padding-top: 10px;
-  margin-top: 10px;
+  padding-top: 8px; /* 0.14.0: ficha compacta. */
+  margin-top: 8px;
 }
 .place-popup-offer-title {
   font-size: 13px;
@@ -2498,8 +2577,8 @@ button { cursor: pointer; }
 /* Encargo de élite en la ficha del lugar: mismo bloque que encargo/reto. */
 .place-popup-elite {
   border-top: 1px solid var(--line);
-  padding-top: 10px;
-  margin-top: 10px;
+  padding-top: 8px; /* 0.14.0: ficha compacta. */
+  margin-top: 8px;
 }
 .place-popup-elite .place-popup-offer-title { color: #ffd60a; }
 
@@ -2536,3 +2615,170 @@ button { cursor: pointer; }
 /* Marcos de perfil comprados en la tienda. */
 #app[data-frame="marco-rosa"] .perfil-card { border: 2px solid var(--sunset); }
 #app[data-frame="marco-dorado"] .perfil-card { border: 2px solid #ffd60a; }
+
+/* ---------- Layout landscape: computadora y iPad (0.14.0) ----------
+ * En móvil (< 768 px) NO cambia nada: barra inferior, barra superior y
+ * hojas como siempre. En tablet y escritorio (≥ 768 px) la app es una
+ * rejilla de 3 columnas SIN espacios perdidos: rail lateral izquierdo
+ * de 76 px (☰ arriba, M rosa como logo, y los 4 ítems en vertical),
+ * mapa en el centro que crece a lo ancho, y panel derecho fijo de
+ * 380 px con la vista elegida (con MAPA, la lista de misiones). La
+ * barra superior se esconde: sus funciones ya viven en el rail (el ☰
+ * duplicado abre el menú; PERFIL es un ítem del rail). El mapa siempre
+ * está visible en el centro (lo decide setView en app.js); el detalle
+ * de la misión se ancla al panel derecho en vez de ser hoja inferior.
+ * Sin degradados, rosa sólido #ff2d78, mismo diseño Forma 2. */
+
+/* Cabeza del rail: oculta en móvil, visible solo en ≥ 768 px. */
+.rail-head { display: none; }
+
+@media (min-width: 768px) {
+  #app {
+    max-width: none;
+    margin: 0;
+    padding: 0;
+    display: grid;
+    grid-template-columns: 76px minmax(0, 1fr) 380px;
+    grid-template-rows: minmax(0, 1fr);
+    height: 100dvh;
+  }
+
+  /* La barra superior desaparece: ☰ y PERFIL viven en el rail. */
+  #topbar { display: none; }
+
+  /* Las vistas dejan de apilarse en #views y pasan a ser ítems de la
+     rejilla: el mapa en la columna central y la vista elegida en el
+     panel derecho. */
+  #views { display: contents; }
+  .view { position: relative; inset: auto; }
+  #view-mapa { grid-column: 2; grid-row: 1; min-height: 0; }
+  #view-misiones, #view-rangos, #view-perfil {
+    grid-column: 3;
+    grid-row: 1;
+    min-height: 0;
+    border-left: 2px solid var(--line);
+    background: var(--bg);
+  }
+
+  /* La barra inferior pasa a ser el rail lateral izquierdo vertical. */
+  .bottom-nav {
+    position: static;
+    grid-column: 1;
+    grid-row: 1;
+    z-index: auto;
+    border-top: none;
+    border-right: 2px solid var(--line);
+    padding: 0;
+  }
+  .bottom-nav-inner {
+    max-width: none;
+    height: 100%;
+    flex-direction: column;
+    align-items: stretch;
+    justify-content: flex-start;
+    gap: 4px;
+    padding: 12px 8px;
+  }
+  .bottom-nav-item { padding: 10px 2px; }
+
+  /* Cabeza del rail: ☰ arriba (abre el menú) y la M rosa como logo
+     (SOLO logo: no es botón y no abre nada). */
+  .rail-head {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 10px;
+    margin-bottom: 12px;
+  }
+  .rail-menu-btn {
+    width: 44px;
+    height: 44px;
+    flex: none;
+    background: var(--panel);
+    border: 2px solid var(--line);
+    border-radius: 12px;
+    color: #fff;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+  }
+  .rail-menu-btn svg { width: 24px; height: 24px; display: block; }
+  .rail-logo {
+    font-family: "Anton", "Arial Black", "Helvetica Neue", Arial, sans-serif;
+    font-size: 34px;
+    font-style: italic;
+    line-height: 1;
+    color: var(--sunset);
+    text-align: center;
+  }
+  .rail-logo::after {
+    content: "";
+    display: block;
+    height: 4px;
+    margin-top: 2px;
+    background: var(--sunset);
+    transform: skewX(-14deg);
+  }
+
+  /* El cajón del menú se abre a la derecha del rail, no encima de él. */
+  .legend { left: 76px; width: min(340px, calc(100vw - 76px));
+    /* 0.14.0: cerrado, el cajón debe quedar FUERA de pantalla: con left: 76px
+       el translateX(-105%) base dejaba 59 px asomando por la izquierda
+       (barra de scroll y trozos del menú sobre el rail, visto en captura
+       headless 1280x800). -100% - 80px lo esconde del todo; al abrir,
+       .legend.open (más específico) sigue poniendo translateX(0). */ 
+    transform: translateX(calc(-100% - 80px)); }
+
+  /* Hojas: tarjetas centradas sobre el mapa y el panel (no hojas
+     inferiores a todo lo ancho). El detalle de la misión se ancla al
+     panel derecho. La tarjeta flotante de crear desde el mapa pone su
+     posición en línea y manda sobre estas reglas. */
+  .sheet {
+    left: 50%;
+    right: auto;
+    bottom: auto;
+    top: 50%;
+    transform: translate(-50%, -50%);
+    width: min(680px, calc(100vw - 120px));
+    max-height: calc(100dvh - 48px);
+  }
+  #mission-panel.sheet {
+    left: auto;
+    right: 12px;
+    top: 12px;
+    bottom: 12px;
+    transform: none;
+    width: 356px;
+    max-width: calc(100vw - 100px);
+    max-height: none;
+    margin: 0;
+  }
+
+  /* Avisos: banners fijos arriba, a la derecha del rail (ya no hay
+     barra inferior que esquivar; el flash y la oferta van abajo). */
+  #notice {
+    position: fixed;
+    top: 0;
+    left: 76px;
+    right: 0;
+    z-index: 60;
+  }
+  #btn-gis-retry, #btn-retry-style {
+    position: fixed;
+    top: 56px;
+    left: 88px;
+    z-index: 60;
+  }
+  .flash {
+    left: calc(76px + 12px);
+    right: 12px;
+    bottom: 12px;
+  }
+  #app[data-view="mapa"] .flash { bottom: 12px; }
+  .errand-pill {
+    left: calc(76px + 12px);
+    right: 12px;
+    bottom: 12px;
+  }
+}

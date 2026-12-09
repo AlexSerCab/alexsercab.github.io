@@ -646,6 +646,67 @@ function attachFlashDismiss() {
   f.addEventListener('mouseleave', function () { mouseDown = false; onEnd(); });
 }
 
+/* Descartar la píldora de encargos (0.14.0): mismo gesto que el flash de
+   la 0.7.0 — botón ✕ y deslizar con el dedo (o con el ratón) hacia abajo
+   o hacia los lados. Un arrastre corto que no llega al umbral vuelve a
+   su sitio; hacia arriba también vuelve (no se descarta). */
+function attachErrandPillDismiss() {
+  var p = $('errand-pill');
+  if (!p || p.__dismissAttached) return;
+  p.__dismissAttached = true;
+  var startX = 0, startY = 0, dx = 0, dy = 0, dragging = false, mouseDown = false;
+  function isCloseBtn(t) { return t && t.closest && t.closest('#btn-errand-pill-close'); }
+  function onStart(x, y, t) {
+    if (isCloseBtn(t)) return;
+    startX = x; startY = y; dx = 0; dy = 0; dragging = true;
+    p.classList.add('flash-dragging');
+  }
+  function onMove(x, y) {
+    if (!dragging) return;
+    dx = x - startX; dy = y - startY;
+    p.style.transform = 'translate(' + dx + 'px,' + dy + 'px)';
+  }
+  function onEnd() {
+    if (!dragging) return;
+    dragging = false;
+    p.classList.remove('flash-dragging');
+    var dismiss = Math.abs(dx) > FLASH_SWIPE_PX || dy > FLASH_SWIPE_PX;
+    if (dismiss) {
+      var dirX = Math.abs(dx) > FLASH_SWIPE_PX ? (dx > 0 ? 1 : -1) : 0;
+      var dirY = dy > FLASH_SWIPE_PX ? 1 : 0;
+      p.style.transform = 'translate(' + (dirX * (p.offsetWidth + 48)) + 'px,' + (dirY * (p.offsetHeight + 48)) + 'px)';
+      clearTimeout(p._dismissT);
+      p._dismissT = setTimeout(function () { p.style.transform = ''; hideErrandPill(); }, 180);
+    } else {
+      p.style.transform = '';
+    }
+  }
+  p.addEventListener('touchstart', function (e) {
+    e.stopPropagation();
+    var t = e.touches && e.touches[0];
+    if (t) onStart(t.clientX, t.clientY, e.target);
+  }, { passive: true });
+  p.addEventListener('touchmove', function (e) {
+    if (!dragging) return;
+    e.preventDefault();
+    e.stopPropagation();
+    var t = e.touches && e.touches[0];
+    if (t) onMove(t.clientX, t.clientY);
+  }, { passive: false });
+  p.addEventListener('touchend', function (e) { e.stopPropagation(); onEnd(); });
+  p.addEventListener('touchcancel', function (e) { e.stopPropagation(); onEnd(); });
+  p.addEventListener('mousedown', function (e) {
+    e.stopPropagation();
+    mouseDown = true;
+    onStart(e.clientX, e.clientY, e.target);
+  });
+  p.addEventListener('mousemove', function (e) {
+    if (mouseDown) onMove(e.clientX, e.clientY);
+  });
+  p.addEventListener('mouseup', function (e) { e.stopPropagation(); mouseDown = false; onEnd(); });
+  p.addEventListener('mouseleave', function () { mouseDown = false; onEnd(); });
+}
+
 /* ---------------- Persistencia por usuario ---------------- */
 function storeKey() { return 'misiones:' + userId; }
 
@@ -1577,14 +1638,44 @@ var PLACE_TYPES = [
   { id: 'estatua', label: 'ESTATUA', plural: 'ESTATUAS', color: '#FF9F1C', encargo: 'FOTO', icon: ICON_OPEN + '<circle cx="12" cy="5" r="2.5"/><path d="M9 21v-2h6v2"/><path d="M10 19V9.5h4V19"/><path d="M7 21h10"/>' + ICON_CLOSE },
   { id: 'parque', label: 'PARQUE', plural: 'PARQUES', color: '#2ECC71', encargo: 'ACTIVIDAD', icon: ICON_OPEN + '<circle cx="12" cy="8" r="5"/><path d="M12 13v6"/><path d="M8 21h8"/>' + ICON_CLOSE },
   { id: 'gimnasio', label: 'GIMNASIO', plural: 'GIMNASIOS', color: '#4F8CFF', encargo: 'RETO DEPORTIVO', icon: ICON_OPEN + '<path d="M7 7v10M17 7v10M7 12h10M4 9v6M20 9v6"/>' + ICON_CLOSE },
-  { id: 'cancha', label: 'CANCHA', plural: 'CANCHAS', color: '#8B3DFF', encargo: 'RETO DEPORTIVO', icon: ICON_OPEN + '<circle cx="12" cy="12" r="9"/><path d="M12 3v18M3 12h18"/>' + ICON_CLOSE }
+  { id: 'cancha', label: 'CANCHA', plural: 'CANCHAS', color: '#8B3DFF', encargo: 'RETO DEPORTIVO', icon: ICON_OPEN + '<circle cx="12" cy="12" r="9"/><path d="M12 3v18M3 12h18"/>' + ICON_CLOSE },
+  /* 0.14.0 (Bug extra A): las albercas eran tipo 'cancha' en la siembra
+     de la 0.11.0 y recibían encargos y retos de fútbol. Tipo propio con
+     plantillas de natación; la re-siembra mapea leisure=swimming_pool
+     a 'alberca'. */
+  { id: 'alberca', label: 'ALBERCA', plural: 'ALBERCAS', color: '#19D3C5', encargo: 'NATACIÓN', icon: ICON_OPEN + '<circle cx="12" cy="5" r="2"/><path d="M3 13c2-2 4-2 6 0s4 2 6 0 4-2 6 0"/><path d="M3 18c2-2 4-2 6 0s4 2 6 0 4-2 6 0"/>' + ICON_CLOSE }
 ];
 var places = []; /* Catálogo cargado de places.json (local). */
 var placeById = {}; /* id estable -> lugar, para referenciarlo en la 0.12.0/0.14.0. */
 var placesLoaded = false;
 var placesLoading = false;
-var placeFilter = 'todas';
+/* 0.14.0: filtros MULTI-SELECCIÓN (antes un solo placeFilter): conjunto
+   de tipos seleccionados; por defecto todos. Cero seleccionados = ningún
+   lugar visible (ni en la lista ni en el mapa). */
+var placeFilters = {};
+PLACE_TYPES.forEach(function (t) { placeFilters[t.id] = true; });
 var placeSearch = '';
+
+/* Proximidad de la oferta (0.14.0, corrección de Alex: el encargo a 15 km
+   NO es bug — se decide con pruebas; los rangos cortos ahorran
+   consultas al mapa y los largos sirven para planificar). Con GPS,
+   devuelve true si el lugar está dentro de su radio (1 km; monumentos
+   y estatuas 500 m) — ACCIONABLE, para hacer ahora —, false si está
+   lejos — PLANIFICABLE, para guardarlo y hacerlo cuando se esté cerca
+   —; sin GPS devuelve null (no se puede confirmar la cercanía). */
+function placeOfferRadiusKm(p) {
+  return (p.type === 'monumento' || p.type === 'estatua') ? MONUMENT_RADIUS_KM : ERRAND_RADIUS_KM;
+}
+function placeOfferNear(p) {
+  if (!userLocation) return null;
+  return placeDistanceKm(p) <= placeOfferRadiusKm(p);
+}
+function placeOfferProximityText(p) {
+  var near = placeOfferNear(p);
+  if (near === null) return 'SIN GPS: ACTIVA LA UBICACIÓN PARA SABER SI ESTÁS CERCA.';
+  if (near) return 'CERCA · PARA HACER AHORA';
+  return placeDistanceText(p) + ' · PARA PLANIFICAR: GUÁRDALO Y HAZLO CUANDO ESTÉS CERCA.';
+}
 
 function findPlaceType(id) {
   for (var i = 0; i < PLACE_TYPES.length; i++) {
@@ -1615,12 +1706,14 @@ function placeDistanceText(p) {
   return 'A ' + d.toFixed(1).replace('.', ',') + ' KM';
 }
 
-/* Lugares visibles en la lista: filtro por tipo + buscador por texto,
-   ordenados por distancia al centro de ordenación. */
+/* Lugares visibles en la lista: filtros MULTI-SELECCIÓN por tipo (0.14.0)
+   + buscador por texto, ordenados por distancia al centro de ordenación.
+   Los lugares reportados (0.14.0) nunca se muestran. */
 function filteredPlaces() {
   var q = (placeSearch || '').trim().toLowerCase();
   var list = places.filter(function (p) {
-    if (placeFilter !== 'todas' && p.type !== placeFilter) return false;
+    if (isPlaceReported(p.id)) return false;
+    if (!placeFilters[p.type]) return false;
     if (q && (p.name || '').toLowerCase().indexOf(q) === -1) return false;
     return true;
   });
@@ -1667,19 +1760,23 @@ function renderPlacesList() {
   var filtersBox = $('places-filters');
   var countEl = $('places-count');
   if (!box || !filtersBox) return;
-  /* Filtros con contador: TODOS + un chip por tipo con su total. */
+  /* Filtros MULTI-SELECCIÓN con interruptor (0.14.0): TODOS + un chip
+     por tipo con su total. Tocar un tipo lo suma o lo quita; TODOS
+     selecciona todos (o los quita todos si ya están todos). Cero
+     seleccionados = ningún lugar visible. */
   filtersBox.innerHTML = '';
-  var chips = [{ id: 'todas', label: 'TODOS', n: places.length }];
+  var allOn = PLACE_TYPES.every(function (t) { return placeFilters[t.id]; });
+  var chips = [{ id: 'todas', label: 'TODOS', n: places.length, on: allOn }];
   PLACE_TYPES.forEach(function (t) {
     var n = places.filter(function (p) { return p.type === t.id; }).length;
-    chips.push({ id: t.id, label: t.plural, n: n });
+    chips.push({ id: t.id, label: t.plural, n: n, on: !!placeFilters[t.id] });
   });
   chips.forEach(function (c) {
     var b = document.createElement('button');
     b.type = 'button';
-    b.className = 'place-filter' + (placeFilter === c.id ? ' active' : '');
+    b.className = 'place-filter' + (c.on ? ' active' : '');
     b.setAttribute('data-place-filter', c.id);
-    b.setAttribute('aria-pressed', placeFilter === c.id ? 'true' : 'false');
+    b.setAttribute('aria-pressed', c.on ? 'true' : 'false');
     var lb = document.createElement('span');
     lb.textContent = c.label;
     var n = document.createElement('span');
@@ -1688,8 +1785,14 @@ function renderPlacesList() {
     b.appendChild(lb);
     b.appendChild(n);
     b.addEventListener('click', function () {
-      placeFilter = c.id;
+      if (c.id === 'todas') {
+        var target = !allOn;
+        PLACE_TYPES.forEach(function (t) { placeFilters[t.id] = target; });
+      } else {
+        placeFilters[c.id] = !placeFilters[c.id];
+      }
       renderPlacesList();
+      renderPlaceLayer();
     });
     filtersBox.appendChild(b);
   });
@@ -1708,7 +1811,10 @@ function renderPlacesList() {
   if (!list.length) {
     var empty = document.createElement('p');
     empty.className = 'hint';
-    empty.textContent = 'SIN LUGARES QUE COINCIDAN.';
+    var anyOn = PLACE_TYPES.some(function (t) { return placeFilters[t.id]; });
+    empty.textContent = anyOn
+      ? 'SIN LUGARES QUE COINCIDAN.'
+      : 'NINGÚN TIPO SELECCIONADO: TOCA UN FILTRO PARA VER LUGARES.';
     box.appendChild(empty);
     return;
   }
@@ -1755,6 +1861,8 @@ function placesGeoJson() {
   var bounds = null;
   try { bounds = map.getBounds(); } catch (e) { bounds = null; }
   var feats = places.filter(function (p) {
+    if (isPlaceReported(p.id)) return false; /* 0.14.0: reportado, fuera. */
+    if (!placeFilters[p.type]) return false; /* 0.14.0: tipo des-seleccionado, fuera. */
     if (!bounds) return true;
     try { return bounds.contains([p.lng, p.lat]); } catch (e) { return true; }
   }).map(function (p) {
@@ -1918,6 +2026,18 @@ function openPlacePopup(p) {
   actions.appendChild(btnMaps);
   box.appendChild(actions);
   box.appendChild(errLine);
+  /* 0.14.0: REPORTAR un lugar que ya no existe o está cerrado: se oculta
+     para este usuario y el reporte queda guardado para el backend. */
+  var btnReport = document.createElement('button');
+  btnReport.type = 'button';
+  btnReport.className = 'btn place-report-btn';
+  btnReport.textContent = 'REPORTAR: YA NO EXISTE / CERRADO';
+  btnReport.addEventListener('click', function () {
+    if (window.confirm('¿REPORTAR "' + p.name.toUpperCase() + '" COMO CERRADO O INEXISTENTE? SE OCULTARÁ PARA TI.')) {
+      reportPlace(p);
+    }
+  });
+  box.appendChild(btnReport);
   currentPopup = new mapboxgl.Popup({ offset: 15, maxWidth: '300px', closeButton: true })
     .setLngLat([p.lng, p.lat])
     .setDOMContent(box)
@@ -1955,7 +2075,8 @@ var ERRAND_OFFER_COOLDOWN_MS = 24 * 3600 * 1000; /* Anti-spam: 1 oferta por luga
 var BONUS_XP_MIN = 100; /* Retos bonus: XP extra dentro del rango aprobado (100–300). */
 var BONUS_XP_MAX = 300;
 var userSpeedKmh = null; /* Última velocidad GPS conocida (km/h); null = desconocida. */
-var currentOffer = null; /* Oferta mostrada ahora mismo en el banner (o null). */
+var pillOffers = []; /* Ofertas cercanas mostradas ahora mismo en la píldora (0.14.0). */
+var errandListOpen = false; /* La lista de encargos cercanos está abierta (0.14.0). */
 var errandOfferLog = {}; /* placeId -> ms de la última oferta (anti-spam 24 h). */
 var rejectedErrands = []; /* Claves 'placeId:templateId' rechazadas, por usuario. */
 var bonusChallengesOn = true; /* Interruptor propio de los retos bonus (demo: encendido). */
@@ -2008,6 +2129,11 @@ var ERRAND_TEMPLATES = {
   gimnasio: [
     { id: 'sesion', title: 'Sesión en {name}', desc: 'Completa una sesión de entrenamiento en el gimnasio.' },
     { id: 'rutina', title: 'Rutina en {name}', desc: 'Haz tu rutina completa en el gimnasio y anota el equipo que usaste.' }
+  ],
+  /* 0.14.0 (Bug extra A): plantillas de natación, nunca de cancha/fútbol. */
+  alberca: [
+    { id: 'nada-largos', title: 'Nada 20 largos en {name}', desc: 'Nada 20 largos en la alberca y reporta tu tiempo.' },
+    { id: 'sesion-natacion', title: 'Sesión de natación en {name}', desc: 'Completa una sesión de natación en la alberca.' }
   ]
 };
 
@@ -2037,6 +2163,11 @@ var BONUS_CHALLENGES = {
   estatua: [
     { id: 'imita-pose', title: 'Saca una foto de la estatua imitando su pose', desc: 'Imita la pose de la estatua y que alguien te fotografíe.', xp: 200 },
     { id: 'foto-sin-que-te-vean', title: 'Fotografía la estatua sin que nadie te vea hacerlo', desc: 'Fotografía la estatua sin llamar la atención.', xp: 100 }
+  ],
+  /* 0.14.0 (Bug extra A): retos de natación, nunca de fútbol. */
+  alberca: [
+    { id: 'nada-1km', title: 'Nada 1 km sin parar', desc: 'Nada 1 km sin parar en la alberca.', xp: 200 },
+    { id: 'cincuenta-largos', title: 'Nada 50 largos seguidos', desc: '50 largos seguidos sin parar.', xp: 300 }
   ],
   bolos: [
     { id: 'tres-chuzas', title: 'Haz al menos 3 chuzas en bolos', desc: 'Haz al menos 3 chuzas en una partida de bolos.', xp: 200 }
@@ -2102,6 +2233,41 @@ function unrejectErrandKey(placeId, templateId) {
   if (i !== -1) { rejectedErrands.splice(i, 1); saveErrandState(); }
 }
 
+/* ---------------- Lugares reportados (0.14.0) ----------------
+ * Un lugar que ya no existe o está cerrado se REPORTA desde su ficha:
+ * se oculta para ese usuario (lista, mapa y ofertas) y el reporte queda
+ * guardado en localStorage (id, nombre, motivo y fecha) para recogerlo
+ * cuando haya backend. Las misiones ya aceptadas de ese lugar no se
+ * tocan. */
+function reportedPlacesKey() { return 'misiones:reported-places:' + userId; }
+var reportedPlaces = []; /* [{id, name, reason, at}] */
+function loadReportedPlaces() {
+  try {
+    var raw = localStorage.getItem(reportedPlacesKey());
+    reportedPlaces = raw ? JSON.parse(raw) : [];
+    if (!Array.isArray(reportedPlaces)) reportedPlaces = [];
+  } catch (e) { reportedPlaces = []; }
+}
+function saveReportedPlaces() {
+  try { localStorage.setItem(reportedPlacesKey(), JSON.stringify(reportedPlaces)); } catch (e) { /* Ignorar. */ }
+}
+function isPlaceReported(placeId) {
+  for (var i = 0; i < reportedPlaces.length; i++) {
+    if (reportedPlaces[i].id === placeId) return true;
+  }
+  return false;
+}
+function reportPlace(p) {
+  if (!p || isPlaceReported(p.id)) return;
+  reportedPlaces.push({ id: p.id, name: p.name, reason: 'ya no existe / cerrado', at: Date.now() });
+  saveReportedPlaces();
+  closeMissionPopup();
+  renderPlacesList();
+  renderPlaceLayer();
+  checkNearbyErrands();
+  flash('LUGAR REPORTADO. GRACIAS.');
+}
+
 /* Interruptor propio de los retos bonus (0.12.0, por pieza; la 0.13.0
    lo conectará al modo demo con candado "Premium" cuando esté
    apagado). Por defecto ENCENDIDO en el demo, así los retos se ven.
@@ -2132,94 +2298,168 @@ function anonimoDescFor(place) {
   return d;
 }
 
-/* La mejor oferta por cercanía ahora mismo, o null: sin GPS no hay
+/* Píldora única de encargos cercanos (0.14.0; sustituye al banner de
+   la 0.12.0: al abrir la app ya no hay lluvia de mensajes, uno por
+   encargo). La píldora cuenta SOLO los cercanos: sin GPS no hay
    oferta; en vehículo (> 25 km/h) tampoco; monumento/estatua a 500 m
    o menos (ANONIMO) y el resto a 1 km o menos; sin re-ofrecer lo ya
-   aceptado, lo rechazado ni un lugar ofrecido hace menos de 24 h. */
-function findNearbyOffer() {
-  if (!userLocation || !placesLoaded || !places.length) return null;
-  if (userSpeedKmh != null && userSpeedKmh > ERRAND_VEHICLE_KMH) return null;
+   aceptado, lo rechazado ni un lugar ofrecido hace menos de 24 h. Los
+   lugares lejanos NO entran en la píldora: viven en la lista y en el
+   mapa para planificar (su ficha los marca como planificables, ítem
+   83) y aceptar uno lejano es guardarlo para después. */
+function offerForPlace(p) {
+  var tpl = errandTemplateFor(p);
+  if (!tpl) return null;
+  if (isErrandRejected(p.id, tpl.id)) return null;
+  if (hasErrandMission(p.id, tpl.id)) return null;
   var now = Date.now();
-  var best = null, bestDist = Infinity;
-  for (var i = 0; i < places.length; i++) {
-    var p = places[i];
-    var tpl = errandTemplateFor(p);
-    if (!tpl) continue;
-    if (isErrandRejected(p.id, tpl.id)) continue;
-    if (hasErrandMission(p.id, tpl.id)) continue;
-    var last = errandOfferLog[p.id] || 0;
-    /* La oferta que se está mostrando ahora mismo no la suprime su
-       propio registro: sin esto, la siguiente actualización del GPS
-       (el watch del GeolocateControl dispara seguido) la escondería
-       sola al ver el lugar en el log de 24 h. */
-    var isCurrent = currentOffer && currentOffer.place.id === p.id && currentOffer.template.id === tpl.id;
-    if (!isCurrent && now - last < ERRAND_OFFER_COOLDOWN_MS) continue;
-    var d = distanceKm(userLocation[0], userLocation[1], p.lng, p.lat);
-    var radius = (p.type === 'monumento' || p.type === 'estatua') ? MONUMENT_RADIUS_KM : ERRAND_RADIUS_KM;
-    if (d > radius) continue;
-    if (d < bestDist) { bestDist = d; best = { place: p, template: tpl, kind: 'errand', distKm: d }; }
-  }
-  if (!best) return null;
-  if (best.place.type === 'monumento' || best.place.type === 'estatua') {
-    best.anonimo = true;
-    best.line = anonimoLineFor(best.place);
-    best.text = anonimoDescFor(best.place);
+  var last = errandOfferLog[p.id] || 0;
+  if (now - last < ERRAND_OFFER_COOLDOWN_MS) return null;
+  var d = distanceKm(userLocation[0], userLocation[1], p.lng, p.lat);
+  if (d > placeOfferRadiusKm(p)) return null;
+  var o = { place: p, template: tpl, kind: 'errand', distKm: d };
+  if (p.type === 'monumento' || p.type === 'estatua') {
+    o.anonimo = true;
+    o.line = anonimoLineFor(p);
+    o.text = anonimoDescFor(p);
   } else {
-    best.anonimo = false;
-    best.line = best.template.title.replace('{name}', best.place.name);
-    best.text = best.template.desc;
+    o.anonimo = false;
+    o.line = tpl.title.replace('{name}', p.name);
+    o.text = tpl.desc;
   }
-  return best;
+  return o;
 }
 
-/* Re-evalúa la oferta con la posición actual: la muestra si hay una
-   nueva (y registra su hora para el anti-spam de 24 h), la esconde si
-   ya no hay ninguna. Se llama al llegar el GPS y al cargar el catálogo. */
-function checkNearbyErrands() {
-  var offer = findNearbyOffer();
-  if (!offer) { hideErrandOffer(); return; }
-  if (currentOffer && currentOffer.place.id === offer.place.id &&
-      currentOffer.template.id === offer.template.id) return;
-  showErrandOffer(offer);
-}
-function showErrandOffer(offer) {
-  /* La oferta que se reemplaza por otra más cercana cuenta como
-     ofrecida: su hora queda en el log anti-spam. */
-  if (currentOffer && currentOffer.place.id !== offer.place.id) {
-    errandOfferLog[currentOffer.place.id] = Date.now();
-    saveErrandState();
+/* Todas las ofertas cercanas ahora mismo, ordenadas por distancia. */
+function findNearbyOffers() {
+  if (!userLocation || !placesLoaded || !places.length) return [];
+  if (userSpeedKmh != null && userSpeedKmh > ERRAND_VEHICLE_KMH) return [];
+  var out = [];
+  for (var i = 0; i < places.length; i++) {
+    var p = places[i];
+    if (isPlaceReported(p.id)) continue; /* 0.14.0: reportado, fuera. */
+    var o = offerForPlace(p);
+    if (o) out.push(o);
   }
-  currentOffer = offer;
-  hideFlash(); /* El banner sustituye al aviso: un flash viejo (p. ej. el
-    de aceptar el encargo anterior) no debe tapar el texto del banner,
-    que vive en la misma posición sobre la barra inferior. */
-  var box = $('errand-offer');
+  out.sort(function (a, b) { return a.distKm - b.distKm; });
+  return out;
+}
+
+/* La mejor oferta por cercanía (compatibilidad: la más cercana de la lista). */
+function findNearbyOffer() {
+  var list = findNearbyOffers();
+  return list.length ? list[0] : null;
+}
+
+/* Re-evalúa las ofertas con la posición actual y actualiza la píldora.
+   Las ofertas que SALEN de la píldora (el usuario se aleja, la acepta
+   o la rechaza) cuentan como ofrecidas para el anti-spam de 24 h; la
+   oferta que sigue en la píldora no la suprime su propio registro.
+   Se llama al llegar el GPS, al cargar el catálogo y al aceptar o
+   rechazar. */
+function checkNearbyErrands() { renderErrandPill(); }
+function renderErrandPill() {
+  var offers = findNearbyOffers();
+  var old = pillOffers;
+  pillOffers = offers;
+  var logged = false;
+  old.forEach(function (o) {
+    var still = false;
+    offers.forEach(function (n) { if (n.place.id === o.place.id) still = true; });
+    if (!still) { errandOfferLog[o.place.id] = Date.now(); logged = true; }
+  });
+  if (logged) saveErrandState();
+  var pill = $('errand-pill');
+  if (!pill) return;
+  if (!offers.length) {
+    pill.hidden = true;
+    closeErrandList();
+    return;
+  }
+  hideFlash(); /* La píldora ES la notificación: un flash viejo no debe
+    tapar su texto, que vive en la misma posición sobre la barra inferior. */
+  var countEl = $('errand-pill-count');
+  if (countEl) countEl.textContent = offers.length === 1
+    ? '1 ENCARGO CERCA DE TI'
+    : offers.length + ' ENCARGOS CERCA DE TI';
+  pill.hidden = false;
+  if (errandListOpen) renderErrandList();
+}
+
+/* Descartar la píldora con ✕ o arrastre: las ofertas que llevaba
+   cuentan como ofrecidas (24 h) y la píldora no vuelve hasta que
+   aparezca una oferta nueva (un lugar nuevo dentro del radio, o
+   pasadas 24 h). No hace falta firma del conjunto descartado: el
+   propio log anti-spam suprime las ofertas ya ofrecidas. */
+function hideErrandPill() {
+  pillOffers.forEach(function (o) { errandOfferLog[o.place.id] = Date.now(); });
+  saveErrandState();
+  pillOffers = [];
+  var pill = $('errand-pill');
+  if (pill) pill.hidden = true;
+  closeErrandList();
+}
+
+/* Lista de encargos cercanos (hoja; solo se abre al tocar la píldora,
+   nunca un modal por encargo al iniciar): una fila por oferta con
+   lugar, título, distancia, línea ANONIMO si toca, y ACEPTAR /
+   RECHAZAR por fila. */
+function renderErrandList() {
+  var box = $('errand-list-items');
   if (!box) return;
-  var kindEl = $('errand-offer-kind');
-  if (kindEl) kindEl.textContent = (offer.anonimo ? 'ANONIMO · ' : 'ENCARGO CERCA · ') + placeDistanceText(offer.place);
-  var titleEl = $('errand-offer-title');
-  if (titleEl) titleEl.textContent = offer.line;
-  var textEl = $('errand-offer-text');
-  if (textEl) textEl.textContent = offer.text;
-  box.hidden = false;
-  /* Sin flash además del banner: el banner ES la notificación y el
-     flash se pondría encima de él (misma posición, encima de la barra
-     inferior) tapando su texto. */
-}
-function hideErrandOffer() {
-  /* El anti-spam se registra AL OCULTARSE la oferta (el usuario se
-     aleja, la acepta o la rechaza), no al mostrarse: así una recarga
-     de la página —p. ej. la recarga automática cuando el service
-     worker nuevo toma el control— no consume el día ni esconde una
-     oferta que el usuario aún no ha visto. */
-  if (currentOffer) {
-    errandOfferLog[currentOffer.place.id] = Date.now();
-    saveErrandState();
+  box.innerHTML = '';
+  if (!pillOffers.length) {
+    var empty = document.createElement('p');
+    empty.className = 'hint';
+    empty.textContent = 'SIN ENCARGOS CERCA AHORA MISMO.';
+    box.appendChild(empty);
+    return;
   }
-  currentOffer = null;
-  var box = $('errand-offer');
-  if (box) box.hidden = true;
+  pillOffers.forEach(function (o) {
+    var row = document.createElement('div');
+    row.className = 'errand-list-row';
+    row.setAttribute('data-place-id', o.place.id);
+    var head = document.createElement('p');
+    head.className = 'errand-list-title';
+    head.textContent = (o.anonimo ? 'ANONIMO · ' : '') + o.line + ' · ' + placeDistanceText(o.place);
+    var txt = document.createElement('p');
+    txt.className = 'mission-popup-desc';
+    txt.textContent = o.text;
+    var actions = document.createElement('div');
+    actions.className = 'mission-popup-actions';
+    var ok = document.createElement('button');
+    ok.type = 'button';
+    ok.className = 'btn btn-primary';
+    ok.textContent = 'ACEPTAR';
+    ok.addEventListener('click', function () {
+      acceptErrand(o);
+      closeErrandList();
+    });
+    var no = document.createElement('button');
+    no.type = 'button';
+    no.className = 'btn';
+    no.textContent = 'RECHAZAR';
+    no.addEventListener('click', function () { rejectOffer(o); });
+    actions.appendChild(ok);
+    actions.appendChild(no);
+    row.appendChild(head);
+    row.appendChild(txt);
+    row.appendChild(actions);
+    box.appendChild(row);
+  });
 }
+function openErrandList() {
+  errandListOpen = true;
+  renderErrandList();
+  var sheet = $('errand-list');
+  if (sheet) sheet.hidden = false;
+}
+function closeErrandList() {
+  errandListOpen = false;
+  var sheet = $('errand-list');
+  if (sheet) sheet.hidden = true;
+}
+
 
 /* Aceptar copia la misión a la cuenta del usuario CON REFERENCIA AL
    ORIGINAL (catalogRef): las correcciones del catálogo llegan sin
@@ -2245,7 +2485,7 @@ function createCatalogMission(place, template, kind, text) {
   };
   missions.push(m);
   saveMissions();
-  hideErrandOffer();
+  checkNearbyErrands(); /* 0.14.0: la píldora se actualiza (el encargo aceptado ya no se ofrece). */
   renderAll();
   selectMission(m.id, false);
   flash((kind === 'challenge' ? 'RETO ACEPTADO' : 'ENCARGO ACEPTADO') + ' · +' + m.xp + ' XP AL COMPLETARLO');
@@ -2264,9 +2504,8 @@ function acceptChallenge(place) {
 function rejectOffer(offer) {
   if (!offer || !offer.place || !offer.template) return;
   rejectErrandKey(offer.place.id, offer.template.id);
-  hideErrandOffer();
   flash('ENCARGO RECHAZADO');
-  checkNearbyErrands();
+  checkNearbyErrands(); /* 0.14.0: la píldora y la lista se actualizan sin el rechazado. */
 }
 function rejectCatalogItem(place, template) {
   if (!place || !template) return;
@@ -2295,6 +2534,13 @@ function placeErrandBlock(p) {
   desc.textContent = tpl.desc;
   wrap.appendChild(title);
   wrap.appendChild(desc);
+  /* 0.14.0: la distancia ya se ve en el encabezado de la ficha; aquí se
+     marca si es para hacer ahora o para planificar (corrección de Alex:
+     el encargo a 15 km NO es bug). */
+  var prox = document.createElement('p');
+  prox.className = 'mission-popup-meta';
+  prox.textContent = placeOfferProximityText(p);
+  wrap.appendChild(prox);
   if (hasErrandMission(p.id, tpl.id)) {
     var done = document.createElement('p');
     done.className = 'mission-popup-meta';
@@ -2371,6 +2617,10 @@ function placeChallengeBlock(p) {
   desc.textContent = ch.desc;
   wrap.appendChild(title);
   wrap.appendChild(desc);
+  var proxCh = document.createElement('p');
+  proxCh.className = 'mission-popup-meta';
+  proxCh.textContent = placeOfferProximityText(p);
+  wrap.appendChild(proxCh);
   if (hasErrandMission(p.id, ch.id)) {
     var done = document.createElement('p');
     done.className = 'mission-popup-meta';
@@ -2868,7 +3118,9 @@ var ELITE_ERRANDS = {
   estatua: [{ id: 'elite-pose', title: 'Serie de fotos de la estatua', desc: 'Una serie de fotos de la estatua desde todos los ángulos.', xp: 300 }],
   parque: [{ id: 'elite-amanecer', title: 'Amanecer en el parque', desc: 'Fotografía el amanecer en el parque y manda la mejor toma.', xp: 300 }],
   cancha: [{ id: 'elite-torneo', title: 'Torneo en la cancha', desc: 'Organiza un torneo relámpago en la cancha y reporta el resultado.', xp: 300 }],
-  gimnasio: [{ id: 'elite-rutina', title: 'Rutina de élite', desc: 'Completa la rutina de élite del gimnasio y anota tus marcas.', xp: 300 }]
+  gimnasio: [{ id: 'elite-rutina', title: 'Rutina de élite', desc: 'Completa la rutina de élite del gimnasio y anota tus marcas.', xp: 300 }],
+  /* 0.14.0 (Bug extra A): élite de natación, nunca de cancha/fútbol. */
+  alberca: [{ id: 'elite-natacion', title: 'Reto de natación de élite', desc: 'Nada 2 km en la alberca y reporta tu tiempo y tus parciales.', xp: 300 }]
 };
 function eliteTemplateFor(place) {
   var list = ELITE_ERRANDS[place.type] || [];
@@ -2897,6 +3149,10 @@ function placeEliteBlock(p) {
   desc.className = 'mission-popup-desc';
   desc.textContent = tpl.title.replace('{name}', p.name) + ' · ' + tpl.desc;
   wrap.appendChild(desc);
+  var proxEl = document.createElement('p');
+  proxEl.className = 'mission-popup-meta';
+  proxEl.textContent = placeOfferProximityText(p);
+  wrap.appendChild(proxEl);
   if (hasErrandMission(p.id, tpl.id)) {
     var done = document.createElement('p');
     done.className = 'mission-popup-meta';
@@ -3940,14 +4196,17 @@ function reverseGeocode(lng, lat, callback) {
 /* Abre el formulario con un lugar ya puesto (punto tocado en el mapa o
    resultado de la lupa): el nombre viene de la API o es la coordenada;
    las coordenadas son las reales del punto. Muestra ESTABLECER CASA AQUÍ
-   para fijar la casa en ese punto. */
-function openFormWithPlace(name, lat, lng) {
+   para fijar la casa en ese punto. Con `anchor` (punto tocado, en
+   coordenadas de cliente) la hoja se abre como TARJETA FLOTANTE sobre
+   ese punto (0.14.0); sin él, como hoja normal. */
+function openFormWithPlace(name, lat, lng, anchor) {
   openForm(null);
   var label = name || (lat.toFixed(5) + ', ' + lng.toFixed(5));
   $('form-place').value = label;
   placePick = { name: label, lat: lat, lng: lng };
   var b = $('btn-set-home');
   if (b) b.hidden = false;
+  if (anchor) showFormFloating(anchor);
 }
 
 /* Fija la casa en el lugar del formulario (punto tocado o resultado de
@@ -4001,7 +4260,9 @@ function attachLongPressCreate() {
       var lng = ll.lng, lat = ll.lat;
       flash('CREANDO MISIÓN AQUÍ…');
       reverseGeocode(lng, lat, function (name) {
-        openFormWithPlace(name, lat, lng);
+        /* 0.14.0: el formulario se abre como tarjeta flotante anclada
+           sobre el punto tocado (s, coordenadas de cliente). */
+        openFormWithPlace(name, lat, lng, { x: s.x, y: s.y });
       });
     }, LONG_PRESS_MS);
   }
@@ -4055,7 +4316,16 @@ function flyToPlaceAndCreate(name, lat, lng) {
   if (map) {
     try { map.flyTo({ center: [lng, lat], zoom: Math.max(map.getZoom(), 15) }); } catch (e) { /* Sin mapa: seguir. */ }
   }
-  openFormWithPlace(name, lat, lng);
+  /* 0.14.0: la lupa también abre la tarjeta flotante, anclada sobre el
+     centro del mapa (ahí quedó el lugar tras volar). */
+  var anchor = null;
+  if (map) {
+    try {
+      var rect = map.getContainer().getBoundingClientRect();
+      anchor = { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+    } catch (e) { anchor = null; }
+  }
+  openFormWithPlace(name, lat, lng, anchor);
 }
 
 function onPlaceSearchInput() {
@@ -4292,15 +4562,33 @@ function setLegendOpen(open) {
    vez; el mapa se repone al volver (resize) porque Mapbox no pinta
    bien un lienzo que estuvo oculto. */
 var currentView = 'mapa';
+/* Layout ancho (0.14.0): tablet y escritorio (≥ 768 px) usan el rail
+   lateral + mapa en el centro + panel derecho fijo, en vez de la barra
+   inferior y una sola vista. Con guarda por si el navegador no tiene
+   matchMedia (jsdom viejo): entonces siempre es móvil. */
+function isWideLayout() {
+  try {
+    return !!(window.matchMedia && window.matchMedia('(min-width: 768px)').matches);
+  } catch (e) { return false; }
+}
 function setView(name) {
   var views = ['mapa', 'misiones', 'rangos', 'perfil'];
   if (views.indexOf(name) < 0) name = 'mapa';
   currentView = name;
   var app = $('app');
   if (app) app.setAttribute('data-view', name);
+  var wide = isWideLayout();
   views.forEach(function (v) {
     var el = $('view-' + v);
-    if (el) el.hidden = (v !== name);
+    if (!el) return;
+    if (wide) {
+      /* 0.14.0: el mapa SIEMPRE está visible en el centro; la vista
+         elegida va al panel derecho. Con MAPA, el panel derecho muestra
+         la lista de misiones (el mockup aprobado). */
+      el.hidden = (v !== 'mapa' && v !== name && !(name === 'mapa' && v === 'misiones'));
+    } else {
+      el.hidden = (v !== name);
+    }
   });
   var navMap = { mapa: 'btn-nav-map', misiones: 'btn-nav-missions', rangos: 'btn-nav-rangos', perfil: 'btn-nav-perfil' };
   views.forEach(function (v) {
@@ -6076,6 +6364,9 @@ function renderFormTypeOptions() {
 }
 
 function openForm(m) {
+  /* 0.14.0: la hoja normal nunca es flotante (la flotante solo se abre
+     desde el mapa o la lupa, con openFormWithPlace + punto). */
+  clearFloatingForm();
   placePick = null;
   var sh0 = $('btn-set-home');
   if (sh0) sh0.hidden = true; /* 0.5.0: solo se muestra al crear desde el mapa o la lupa. */
@@ -6110,8 +6401,57 @@ function openForm(m) {
 }
 
 function closeForm() {
+  clearFloatingForm();
   $('mission-form-wrap').hidden = true;
   $('place-suggestions').innerHTML = '';
+}
+
+/* Tarjeta flotante (0.14.0): la misma hoja del formulario, anclada
+   sobre el punto tocado en el mapa. Arriba del punto si cabe; si no,
+   debajo; siempre dentro del viewport (con 12 px de margen). En móvil
+   la tarjeta mide como mucho 360 px de ancho y su alto se limita con
+   scroll vertical interno, sin scroll horizontal. Los estilos en línea
+   mandan sobre las reglas de .sheet (también sobre la centrada de
+   escritorio); closeForm/openForm los limpian al salir del modo. */
+function showFormFloating(anchor) {
+  var sheet = $('mission-form-wrap');
+  if (!sheet || !anchor) return;
+  var vw = window.innerWidth || 390;
+  var vh = window.innerHeight || 844;
+  var w = Math.min(360, vw - 24);
+  sheet.classList.add('form-floating');
+  sheet.style.width = w + 'px';
+  sheet.style.maxWidth = 'none';
+  var left = anchor.x - w / 2;
+  if (left < 12) left = 12;
+  if (left > vw - w - 12) left = vw - w - 12;
+  sheet.style.left = left + 'px';
+  sheet.style.right = 'auto';
+  sheet.style.bottom = 'auto';
+  sheet.style.transform = 'none';
+  sheet.style.margin = '0';
+  sheet.style.maxHeight = Math.max(200, Math.min(vh - 24, 640)) + 'px';
+  var r = sheet.getBoundingClientRect();
+  var h = (r && r.height) || 0;
+  var top = anchor.y - h - 14;
+  if (top < 12) top = anchor.y + 14;
+  if (top < 12) top = 12;
+  if (h > 0 && top + h > vh - 12) top = Math.max(12, vh - h - 12);
+  sheet.style.top = top + 'px';
+}
+function clearFloatingForm() {
+  var sheet = $('mission-form-wrap');
+  if (!sheet) return;
+  sheet.classList.remove('form-floating');
+  sheet.style.width = '';
+  sheet.style.maxWidth = '';
+  sheet.style.left = '';
+  sheet.style.right = '';
+  sheet.style.top = '';
+  sheet.style.bottom = '';
+  sheet.style.transform = '';
+  sheet.style.margin = '';
+  sheet.style.maxHeight = '';
 }
 
 function saveForm(e) {
@@ -6314,6 +6654,7 @@ function fetchGoogleProfile(done) {
         loadMissions();
         loadDismissedTitles(); /* 0.4.0: descartados del usuario que entra. */
         loadErrandState(); /* 0.12.0: ofertas y rechazos de encargos del usuario que entra. */
+        loadReportedPlaces(); /* 0.14.0: lugares reportados del usuario que entra. */
         loadHome(); /* 0.5.0: casa del usuario que entra. */
         renderUserBox();
         renderAll();
@@ -6334,6 +6675,7 @@ function setLoggedOut(msg) {
   loadMissions();
   loadDismissedTitles(); /* 0.4.0: descartados del invitado. */
   loadErrandState(); /* 0.12.0: ofertas y rechazos de encargos del invitado. */
+  loadReportedPlaces(); /* 0.14.0: lugares reportados del invitado. */
   loadHome(); /* 0.5.0: casa del invitado. */
   renderUserBox();
   renderAll();
@@ -7134,6 +7476,7 @@ function init() {
   loadMissions();
   loadDismissedTitles(); /* 0.4.0: títulos descartados al borrar, por usuario. */
   loadErrandState(); /* 0.12.0: ofertas y rechazos de encargos, por usuario. */
+  loadReportedPlaces(); /* 0.14.0: lugares reportados, por usuario. */
   loadDemoMode(); /* 0.13.0: modo demo + interruptores por pieza de economía. */
   loadEconomy(); /* 0.13.0: dinero, tienda, racha y logros, por usuario. */
   loadTeams(); /* 0.13.0: equipos de prueba, por usuario. */
@@ -7328,6 +7671,9 @@ function init() {
   /* Menú hamburguesa (0.2.0): abre/cierra el cajón; el scrim cierra
      al tocar fuera. */
   $('btn-menu').addEventListener('click', function () { setLegendOpen(true); });
+  /* 0.14.0: el botón ☰ del rail lateral (≥ 768 px) abre el mismo menú. */
+  var menuRail = $('btn-menu-rail');
+  if (menuRail) menuRail.addEventListener('click', function () { setLegendOpen(true); });
   $('btn-legend-close').addEventListener('click', function () { setLegendOpen(false); });
   $('drawer-scrim').addEventListener('click', function () { setLegendOpen(false); });
   /* Importar (0.2.0): UNA entrada por fuente, en el menú (las filas
@@ -7361,6 +7707,21 @@ function init() {
   $('btn-new-mission').addEventListener('click', function () { openForm(null); });
   $('btn-avatar').addEventListener('click', function () { setView('perfil'); });
   $('btn-cancel-form').addEventListener('click', closeForm);
+  /* 0.14.0: la ✕ del formulario cierra igual que CANCELAR (la tarjeta
+     flotante se puede cerrar con ✕ o con CANCELAR). */
+  var closeFormBtn = $('btn-close-form');
+  if (closeFormBtn) closeFormBtn.addEventListener('click', closeForm);
+  /* 0.14.0: al cruzar el punto de corte (768 px) se re-aplica la vista
+     actual, para que el mapa no quede escondido al girar una tablet o
+     al ensanchar la ventana (en ancho el mapa siempre está visible). */
+  try {
+    var wideMq = window.matchMedia && window.matchMedia('(min-width: 768px)');
+    if (wideMq) {
+      var onWideChange = function () { setView(currentView); };
+      if (wideMq.addEventListener) wideMq.addEventListener('change', onWideChange);
+      else if (wideMq.addListener) wideMq.addListener(onWideChange);
+    }
+  } catch (e) { /* Sin matchMedia: siempre móvil. */ }
   $('mission-form').addEventListener('submit', saveForm);
   $('form-place').addEventListener('input', onPlaceInput);
   $('btn-logout').addEventListener('click', logout);
@@ -7420,15 +7781,18 @@ function init() {
     }
   });
 
-  /* Encargos por cercanía (0.12.0): banner de oferta con ACEPTAR / RECHAZAR. */
-  var btnErrandAccept = $('btn-errand-accept');
-  if (btnErrandAccept) btnErrandAccept.addEventListener('click', function () {
-    if (currentOffer) acceptErrand(currentOffer);
+  /* Encargos por cercanía (0.12.0, píldora en la 0.14.0): una sola píldora
+     con el conteo de encargos cercanos; al tocarla se abre la lista. */
+  var btnErrandPill = $('btn-errand-pill');
+  if (btnErrandPill) btnErrandPill.addEventListener('click', function () { openErrandList(); });
+  var btnErrandPillClose = $('btn-errand-pill-close');
+  if (btnErrandPillClose) btnErrandPillClose.addEventListener('click', function (e) {
+    e.stopPropagation();
+    hideErrandPill();
   });
-  var btnErrandReject = $('btn-errand-reject');
-  if (btnErrandReject) btnErrandReject.addEventListener('click', function () {
-    if (currentOffer) rejectOffer(currentOffer);
-  });
+  attachErrandPillDismiss(); /* 0.14.0: ✕ y deslizar para descartar la píldora. */
+  var btnCloseErrands = $('btn-close-errands');
+  if (btnCloseErrands) btnCloseErrands.addEventListener('click', function () { closeErrandList(); });
   /* Foto de la actividad (0.12.0): input con captura de cámara en el
      detalle de la misión de encargo/reto completada. */
   var photoInput = $('panel-photo-input');
