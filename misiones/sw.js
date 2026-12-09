@@ -5,7 +5,7 @@
 
 'use strict';
 
-var CACHE_NAME = 'misiones-v0.4.0'; /* 0.4.0 (8 dic 2026): gestión de misiones (modo Editar con selección múltiple, ocultar/mostrar, eliminar en lote con títulos descartados) y reordenar categorías. */
+var CACHE_NAME = 'misiones-v0.5.0'; /* 0.5.0 (8 dic 2026): misiones sin lugar (pin Casa + listado), crear tocando el mapa (mantener presionado) y lupa de búsqueda de lugar. */
 var APP_SHELL = [
   './',
   './index.html',

@@ -75,6 +75,35 @@
         <button id="btn-center-gps" type="button" class="btn-center-gps" aria-label="Centrar en mi ubicación" title="Centrar en mí">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="6.5"/><circle cx="12" cy="12" r="1.6" fill="currentColor" stroke="none"/><path d="M12 2v3.5M12 18.5V22M2 12h3.5M18.5 12H22"/></svg>
         </button>
+        <!-- Lupa de búsqueda (0.5.0, pedido de Alex 8 dic 2026): botón en
+             el mapa, debajo del de centrar; abre la barra para buscar un
+             lugar, volar hasta él y crear una misión ahí. -->
+        <button id="btn-search-place" type="button" class="btn-search-place" aria-label="Buscar un lugar" title="Buscar un lugar">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.8-3.8"/></svg>
+        </button>
+        <!-- Listado de misiones sin lugar (0.5.0, pedido de Alex 8 dic
+             2026, AMBAS formas): panel colapsable arriba a la izquierda
+             del mapa, donde no tapa los controles. Colapsado es solo el
+             encabezado con el conteo; desplegado muestra título + XP por
+             misión; tocar una abre su detalle. -->
+        <div id="placeless-panel" class="placeless-panel" hidden>
+          <button id="btn-placeless-toggle" type="button" class="placeless-head" aria-label="Misiones sin lugar">
+            <span class="placeless-head-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V21h14V9.5"/><path d="M9 21v-6h6v6"/></svg></span>
+            <span class="placeless-head-title">SIN LUGAR</span>
+            <span id="placeless-count" class="placeless-count">0</span>
+            <span id="placeless-chevron" class="placeless-chevron">▾</span>
+          </button>
+          <ul id="placeless-list" class="placeless-list" hidden></ul>
+        </div>
+        <!-- Barra de búsqueda de lugar (0.5.0): se abre con la lupa;
+             busca negocios reales y direcciones a menos de 30 km, igual
+             que el formulario. Al elegir un resultado el mapa vuela
+             hasta él y se abre el formulario con el lugar puesto. -->
+        <div id="place-search" class="place-search" hidden>
+          <input id="place-search-input" type="text" autocomplete="off" maxlength="200" placeholder="Buscar un lugar…">
+          <button id="btn-place-search-close" type="button" class="place-search-close" aria-label="Cerrar búsqueda">✕</button>
+          <ul id="place-search-results" class="place-search-results"></ul>
+        </div>
         <!-- Cancelar ruta (0.2.1, pedido de Alex 8 dic 2026): botón flotante
              sobre el mapa, solo mientras hay una ruta dibujada; al tocarlo
              se borra la línea de la ruta y el botón desaparece. Arriba al
@@ -164,7 +193,7 @@
         <div id="user-profile" class="user-profile" hidden>
           <button id="btn-logout" type="button">SALIR</button>
         </div>
-        <p class="footer">TUS DATOS VIVEN SOLO EN ESTE DISPOSITIVO. NADA SE SUBE A UN SERVIDOR. · VERSIÓN 0.4.0</p>
+        <p class="footer">TUS DATOS VIVEN SOLO EN ESTE DISPOSITIVO. NADA SE SUBE A UN SERVIDOR. · VERSIÓN 0.5.0</p>
       </div>
     </section>
   </div>
@@ -198,8 +227,15 @@
     <div class="legend-section">
       <h3>CREAR CATEGORÍA</h3>
       <div class="cat-settings">
-        <p class="hint">TOCA UNA CATEGORÍA PARA CAMBIAR SU ICONO. LAS FLECHAS ↑ ↓ CAMBIAN EL ORDEN.</p>
+        <p class="hint">TOCA UNA CATEGORÍA PARA CAMBIAR SU ICONO. LAS FLECHAS ↑ ↓ CAMBIAN EL ORDEN. EL OJO LA OCULTA (SUS MISIONES TAMPOCO SE VEN) Y LA ✕ LA ELIMINA; LAS 4 BASE SOLO SE PUEDEN OCULTAR.</p>
         <div id="cat-list" class="cat-list"></div>
+        <!-- Categorías ocultas (0.5.0): sección propia con MOSTRAR por
+             fila para restaurarlas; las no-base también se pueden
+             eliminar desde aquí. -->
+        <div id="cat-hidden" class="cat-hidden" hidden>
+          <h4>OCULTAS</h4>
+          <div id="cat-hidden-list" class="cat-list"></div>
+        </div>
         <div class="cat-add">
           <input id="cat-new-name" type="text" placeholder="Nombre de la categoría" maxlength="40">
           <button id="btn-cat-add" type="button" class="btn">AGREGAR CATEGORÍA</button>
@@ -347,6 +383,9 @@
       </label>
       <ul id="place-suggestions" class="place-suggestions"></ul>
       <p class="hint">El lugar se geocodifica con Mapbox al guardar. Solo se usan lugares reales que devuelve la API.</p>
+      <!-- Establecer casa (0.5.0): solo visible al crear desde un punto
+           tocado en el mapa o desde la lupa; fija la casa en ese punto. -->
+      <button id="btn-set-home" type="button" class="btn" hidden>ESTABLECER CASA AQUÍ</button>
       <div class="form-actions">
         <button type="submit" class="btn btn-primary">GUARDAR MISIÓN</button>
         <button id="btn-cancel-form" type="button" class="btn">CANCELAR</button>

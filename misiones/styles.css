@@ -352,6 +352,189 @@ button { cursor: pointer; }
 .btn-center-gps svg { width: 20px; height: 20px; display: block; }
 .btn-center-gps:active { background: var(--xp); color: #000; }
 
+/* Lupa de búsqueda (0.5.0): mismo botón redondo que el de centrar, en
+   la misma columna de la derecha, debajo de él (centrar termina a
+   ~156 px desde arriba: 122 + 34 de alto; la lupa va a 166 px). */
+.btn-search-place {
+  position: absolute;
+  top: 166px;
+  right: 10px;
+  z-index: 3;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  background: rgba(11, 8, 18, 0.92);
+  border: 2px solid var(--xp);
+  color: #fff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  padding: 0;
+}
+.btn-search-place svg { width: 20px; height: 20px; display: block; }
+.btn-search-place:active { background: var(--xp); color: #000; }
+
+/* Pin Casa (0.5.0): casa amarilla, más grande que un pin normal (34 px
+   frente a 28 px) para que se distinga como el lugar tranquilo donde se
+   juntan las misiones sin lugar. Icono oscuro sobre amarillo. */
+.map-pin.home-pin {
+  width: 34px;
+  height: 34px;
+  background: #ffd60a;
+  color: #000;
+}
+.map-pin.home-pin svg { width: 20px; height: 20px; }
+
+/* Listado de misiones sin lugar sobre el mapa (0.5.0): arriba a la
+   izquierda, donde no tapa los controles (derecha y abajo a la
+   izquierda). Colapsado es solo el encabezado con el conteo; desplegado
+   muestra la lista con scroll (máx. 180 px) para no tapar el mapa.
+   Por encima de las tarjetas (z-index 1) y por debajo de las hojas
+   (960) y de la barra de búsqueda (9). */
+.placeless-panel {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  z-index: 5;
+  width: min(240px, 62%);
+  background: rgba(11, 8, 18, 0.94);
+  border: 2px solid var(--line);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.5);
+}
+.placeless-head {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+  padding: 8px 10px;
+  background: transparent;
+  border: none;
+  color: #fff;
+  font-size: 13px;
+  font-weight: 900;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+.placeless-head-icon { flex: none; width: 20px; height: 20px; display: flex; color: #ffd60a; }
+.placeless-head-icon svg { width: 20px; height: 20px; display: block; }
+.placeless-head-title { flex: 1; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.placeless-count {
+  flex: none;
+  min-width: 22px;
+  height: 22px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--sunset);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 900;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.placeless-chevron { flex: none; color: var(--muted); font-size: 14px; }
+.placeless-list {
+  list-style: none;
+  margin: 0;
+  padding: 0 6px 6px;
+  max-height: 180px;
+  overflow-y: auto;
+}
+.placeless-row {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 6px;
+  background: transparent;
+  border: none;
+  border-top: 1px solid var(--line);
+  color: #fff;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+.placeless-row-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-transform: uppercase; letter-spacing: 0.02em; }
+.placeless-row-xp { flex: none; color: var(--xp); font-size: 12px; font-weight: 900; white-space: nowrap; }
+
+/* Barra de búsqueda de lugar (0.5.0): arriba del mapa, a lo ancho
+   menos la columna de controles de la derecha (56 px). Por encima del
+   listado de misiones sin lugar (z-index 9 > 5) mientras se busca. */
+.place-search {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  right: 56px;
+  z-index: 9;
+  background: rgba(11, 8, 18, 0.96);
+  border: 2px solid var(--line);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.5);
+  padding: 8px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.place-search input {
+  flex: 1;
+  min-width: 0;
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  color: #fff;
+  font-size: 15px;
+  padding: 10px;
+}
+.place-search-close {
+  flex: none;
+  width: 40px;
+  min-height: 40px;
+  background: transparent;
+  border: 2px solid var(--line);
+  border-radius: 50%;
+  color: #fff;
+  font-size: 14px;
+  cursor: pointer;
+}
+.place-search-results {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  flex-basis: 100%;
+  max-height: 220px;
+  overflow-y: auto;
+}
+.place-search-results li {
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  margin-bottom: 6px;
+  cursor: pointer;
+}
+.place-search-results li:hover { background: var(--panel-2); }
+.place-search-results li small { display: block; color: var(--muted); }
+
+/* Lista de misiones sin lugar dentro de la ficha del pin Casa (0.5.0):
+   filas tocables con título a la izquierda y XP a la derecha, con
+   scroll si son muchas. */
+.home-popup-list { max-height: 220px; overflow-y: auto; margin: 8px 0; }
+.home-popup-row {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 4px;
+  background: transparent;
+  border: none;
+  border-top: 1px solid var(--line);
+  color: #fff;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+.home-popup-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-transform: uppercase; letter-spacing: 0.02em; }
+.home-popup-xp { flex: none; color: var(--xp); font-size: 12px; font-weight: 900; white-space: nowrap; }
+
 /* Botón flotante para cancelar la ruta dibujada (0.2.1, pedido de
    Alex 8 dic 2026): píldora oscura con borde rosa, arriba al centro
    del mapa, por encima de los controles (z-index 7 > contenedor de
@@ -1602,6 +1785,47 @@ button { cursor: pointer; }
 }
 
 .cat-row-order { display: flex; flex-direction: column; gap: 4px; flex: none; }
+
+/* Herramientas de categoría (0.5.0): ojo para ocultar y ✕ para
+   eliminar, junto a las flechas ↑/↓. Mismo botón cuadrado que las
+   flechas; la ✕ en rojo para que no se toque por accidente. */
+.cat-row-tools { display: flex; flex-direction: column; gap: 4px; flex: none; }
+
+.cat-tool-btn {
+  width: 34px;
+  flex: 1;
+  background: var(--panel-2);
+  border: 2px solid var(--line);
+  color: var(--text);
+  font-size: 14px;
+  line-height: 1;
+  padding: 2px 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.cat-tool-btn svg { width: 18px; height: 18px; display: block; }
+
+.cat-del-btn { color: var(--danger); }
+
+/* Sección de categorías ocultas (0.5.0): mismo listado, con su
+   encabezado propio dentro de CREAR CATEGORÍA. */
+.cat-hidden { margin: 4px 0 12px; }
+
+.cat-hidden h4 {
+  font-size: 14px;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+  margin: 0 0 6px;
+}
+
+/* En la fila oculta el nombre va a todo lo ancho (primera línea) y los
+   botones MOSTRAR/✕ a la segunda: si no, "Trabajo" se recortaba a "T.". */
+.cat-hidden .cat-row { flex-wrap: wrap; }
+.cat-hidden .cat-row-main { flex: 1 1 100%; padding: 8px 10px; }
+.cat-hidden .btn-hidden-show { padding: 6px 10px; font-size: 12px; }
+.cat-hidden .cat-del-btn { flex: 0 0 44px; }
 
 .cat-order-btn {
   width: 34px;

@@ -21,6 +21,24 @@ var mapboxKey = ''; /* Llave pública (pk.) del usuario, solo en su navegador. *
  * compras/súper NO crean categoría aparte: sus tareas van al botín
  * de "Hacer el súper", cuya categoría es la base Lista de Compras. */
 var CATEGORIES_STORAGE = 'misiones:categories';
+/* Categorías eliminadas (0.5.0): sus slugs, para que la importación no
+   las vuelva a crear (mismo criterio que los títulos descartados de la
+   0.4.0). Las misiones de una categoría eliminada pasan a Misiones
+   Principales, también al importar. Recrearla a mano con CREAR
+   CATEGORÍA la quita de esta lista. */
+var DELETED_CATEGORIES_STORAGE = 'misiones:deletedCategories';
+var deletedCategories = []; /* slugs de categorías eliminadas */
+function loadDeletedCategories() {
+  try {
+    var raw = localStorage.getItem(DELETED_CATEGORIES_STORAGE);
+    deletedCategories = raw ? JSON.parse(raw) : [];
+    if (!Array.isArray(deletedCategories)) deletedCategories = [];
+  } catch (e) { deletedCategories = []; }
+}
+function saveDeletedCategories() {
+  try { localStorage.setItem(DELETED_CATEGORIES_STORAGE, JSON.stringify(deletedCategories)); } catch (e) { /* Ignorar. */ }
+}
+function isCategoryDeleted(id) { return deletedCategories.indexOf(id) !== -1; }
 var BASE_CATEGORIES = [
   { id: 'misiones-principales', name: 'Misiones Principales', icon: 'estrella', color: '#FF2D78' },
   { id: 'misiones-secundarias', name: 'Misiones Secundarias', icon: 'lista', color: '#2D7DFF' },
@@ -92,7 +110,8 @@ function loadCategories() {
         name: b.name,
         icon: s.icon || b.icon,
         color: b.color,
-        base: true
+        base: true,
+        hidden: !!s.hidden /* 0.5.0: la oculta sigue oculta al recargar. */
       });
     } else {
       /* 0.1.1: el color fijo por icono (p. ej. Finanzas morado) gana
@@ -103,7 +122,8 @@ function loadCategories() {
         name: s.name,
         icon: extraIcon,
         color: CATEGORY_ICON_COLORS[extraIcon] || s.color || CATEGORY_COLOR_PALETTE[0],
-        base: false
+        base: false,
+        hidden: !!s.hidden /* 0.5.0: la oculta sigue oculta al recargar. */
       });
     }
   });
@@ -134,6 +154,15 @@ function categoryById(id) {
     if (categories[i].id === id) return categories[i];
   }
   return null;
+}
+
+/* ¿La categoría está oculta? (0.5.0) Una categoría oculta no aparece en
+   la leyenda/filtros ni en el selector del formulario, y sus misiones
+   no aparecen en la lista, el mapa ni los conteos — igual que ocultar
+   una misión, pero a todo el grupo. */
+function isCategoryHidden(id) {
+  var c = categoryById(id);
+  return !!c && !!c.hidden;
 }
 
 /* Crea la categoría si no existe (con icono automático y el siguiente
@@ -193,6 +222,9 @@ function migrateMissionTypes() {
     if (!m.type) { m.type = 'misiones-principales'; changed = true; return; }
     var mapped = LEGACY_TYPE_MAP[m.type];
     if (mapped) { m.type = mapped; changed = true; }
+    /* 0.5.0: una misión cuya categoría fue eliminada no la recrea: pasa
+       a Misiones Principales (igual que al eliminar la categoría). */
+    if (isCategoryDeleted(m.type)) { m.type = 'misiones-principales'; changed = true; return; }
     if (!categoryById(m.type)) {
       ensureCategory(m.type === 'trabajo' ? 'Trabajo' : m.type);
     }
@@ -274,6 +306,17 @@ var placePick = null; /* { name, lat, lng } elegido en el formulario */
 var googleAuthClient = null; /* Cliente de token OAuth: un solo login con todos los permisos */
 var calAccessToken = null; /* Token de Google vigente en memoria (null si no hay sesión) */
 var pendingGoogleAction = null; /* 'calendar' | 'tasks' | '__silent' | null: qué hacer tras autorizar */
+
+/* ---------------- Misiones sin lugar, crear tocando el mapa y lupa (0.5.0) ---------------- */
+var HOME_STORAGE_PREFIX = 'misiones:home:';
+var homeLocation = null; /* [lng, lat] de la casa, por usuario: ancla de las misiones sin lugar. */
+var homeMarker = null; /* Marcador del pin Casa en el mapa. */
+var placelessOpen = false; /* Listado de misiones sin lugar desplegado. */
+var longPressTimer = null; /* Temporizador del mantener-presionado para crear tocando el mapa. */
+var longPressStart = null; /* {x, y} del toque que puede ser long-press. */
+var LONG_PRESS_MS = 600; /* Mantener presionado 600 ms para crear una misión en ese punto. */
+var LONG_PRESS_MOVE_PX = 12; /* Si el dedo se mueve más, fue arrastre: no crear. */
+var placeSearchDebounce = null; /* Debounce de la búsqueda de lugar de la lupa. */
 
 /* ---------------- Llave de Mapbox por usuario ---------------- */
 /* Cada usuario pone su propia llave pública (pk.) en la app.
@@ -540,8 +583,11 @@ function renderHUD() {
   var rank = rankFor(lvl);
   var active = 0, done = 0;
   for (var i = 0; i < missions.length; i++) {
-    /* 0.4.0: las ocultas no cuentan en activas/completadas. */
+    /* 0.4.0: las ocultas no cuentan en activas/completadas. 0.5.0:
+       tampoco las de una categoría oculta. (El XP ya ganado se conserva,
+       igual que con las misiones ocultas de la 0.4.0.) */
     if (missions[i].hidden) continue;
+    if (isCategoryHidden(missions[i].type)) continue;
     if (missions[i].completed) done++; else active++;
   }
   var pct = xp % 100;
@@ -619,6 +665,7 @@ function onUserLocation(lng, lat, accuracy) {
   }
   var first = !userLocation;
   userLocation = [lng, lat];
+  ensureHomeFromGps(); /* 0.5.0: la primera ubicación precisa fija la casa si aún no hay. */
   if (noGpsNoticeShown || geoLowAccuracyNoticed) {
     /* Ya hay GPS preciso: quitar el aviso de que falta o de que era
        aproximada. La bandera de aproximada se resetea para poder
@@ -1634,10 +1681,347 @@ function regeocodeMissingCoords() {
   next();
 }
 
+/* ---------------- Misiones sin lugar, crear tocando el mapa y lupa (0.5.0) ----------------
+ * (8 dic 2026, pedido de Alex: eligió AMBAS formas para las misiones sin lugar.)
+ * Una misión "sin lugar" es una misión activa, visible, sin coordenadas
+ * (lat/lng null): no tiene pin ni tarjeta porque no hay punto al que ir.
+ * Ahora tiene presencia en el mapa de dos formas: el pin Casa (su ancla)
+ * y un listado colapsable en un costado del mapa. Además se puede crear
+ * una misión manteniendo presionado un punto vacío del mapa, y buscar un
+ * lugar con la lupa para volar hasta él y crear ahí. */
+function homeStorageKey() { return HOME_STORAGE_PREFIX + userId; }
+
+function loadHome() {
+  homeLocation = null;
+  try {
+    var raw = localStorage.getItem(homeStorageKey());
+    if (raw) {
+      var p = JSON.parse(raw);
+      if (p && isFinite(p.lng) && isFinite(p.lat)) homeLocation = [p.lng, p.lat];
+    }
+  } catch (e) { homeLocation = null; }
+}
+
+function saveHome() {
+  try {
+    if (homeLocation) localStorage.setItem(homeStorageKey(), JSON.stringify({ lng: homeLocation[0], lat: homeLocation[1] }));
+    else localStorage.removeItem(homeStorageKey());
+  } catch (e) { /* Ignorar. */ }
+}
+
+/* Misiones sin lugar: activas, visibles, sin coordenadas, con el filtro
+   activo aplicado (igual que los pines y las tarjetas). */
+function placelessMissions() {
+  return missions.filter(function (m) {
+    if (m.hidden || m.completed) return false;
+    if (m.lat != null && m.lng != null) return false;
+    /* 0.5.0: ocultar la categoría Casa oculta también su pin y su
+       listado de misiones sin lugar. */
+    if (isCategoryHidden(m.type)) return false;
+    if (filter !== 'todas' && m.type !== filter) return false;
+    return true;
+  });
+}
+
+/* La casa nace en la primera ubicación GPS precisa (0.5.0): el lugar
+   tranquilo del usuario. Si no hay GPS ni casa, el pin no se inventa:
+   solo queda el listado. */
+function ensureHomeFromGps() {
+  if (homeLocation || !userLocation) return;
+  homeLocation = [userLocation[0], userLocation[1]];
+  saveHome();
+  renderHomeMarker();
+}
+
+/* Pin Casa sobre el mapa (0.5.0): casa amarilla, más grande que un pin
+   normal, solo si hay misiones sin lugar que juntar. Se dibuja con los
+   pines, así sobrevive a los cambios de estilo del mapa. */
+function renderHomeMarker() {
+  if (homeMarker) { try { homeMarker.remove(); } catch (e) { /* Ignorar. */ } homeMarker = null; }
+  if (!map || !homeLocation) return;
+  if (!placelessMissions().length) return; /* Sin misiones sin lugar: sin pin Casa. */
+  var el = document.createElement('div');
+  el.className = 'map-pin home-pin';
+  el.innerHTML = CATEGORY_ICONS.casa;
+  el.title = 'CASA · MISIONES SIN LUGAR';
+  el.addEventListener('click', function () { openHomePopup(); });
+  homeMarker = new mapboxgl.Marker({ element: el }).setLngLat(homeLocation).addTo(map);
+}
+
+/* Ficha del pin Casa: la lista de misiones sin lugar (título + XP);
+   tocar una abre su detalle. */
+function openHomePopup() {
+  if (!map || !homeLocation) return;
+  closeMissionPopup();
+  var list = placelessMissions();
+  var box = document.createElement('div');
+  box.className = 'mission-popup home-popup';
+  var head = document.createElement('div');
+  head.className = 'mission-popup-head';
+  var chip = document.createElement('span');
+  chip.className = 'mission-popup-type';
+  chip.style.background = '#FFD60A';
+  chip.style.color = '#000';
+  chip.textContent = 'CASA';
+  head.appendChild(chip);
+  var title = document.createElement('h3');
+  title.textContent = 'MISIONES SIN LUGAR';
+  var desc = document.createElement('p');
+  desc.className = 'mission-popup-desc';
+  desc.textContent = list.length === 1 ? '1 misión sin lugar para hacer en casa.' : list.length + ' misiones sin lugar para hacer en casa.';
+  var ul = document.createElement('div');
+  ul.className = 'home-popup-list';
+  list.forEach(function (m) {
+    var row = document.createElement('button');
+    row.type = 'button';
+    row.className = 'home-popup-row';
+    var t = document.createElement('span');
+    t.className = 'home-popup-title';
+    t.textContent = m.title;
+    var xp = document.createElement('span');
+    xp.className = 'home-popup-xp';
+    xp.textContent = '+' + (m.xp || XP_PER_MISSION) + ' XP';
+    row.appendChild(t);
+    row.appendChild(xp);
+    row.addEventListener('click', function () {
+      closeMissionPopup();
+      selectMission(m.id, false, true);
+    });
+    ul.appendChild(row);
+  });
+  var hint = document.createElement('p');
+  hint.className = 'mission-popup-desc';
+  hint.textContent = 'PARA MOVER TU CASA: MANTÉN PRESIONADO EL MAPA EN EL NUEVO LUGAR Y TOCA ESTABLECER CASA AQUÍ.';
+  box.appendChild(head);
+  box.appendChild(title);
+  box.appendChild(desc);
+  box.appendChild(ul);
+  box.appendChild(hint);
+  currentPopup = new mapboxgl.Popup({ offset: 15, maxWidth: '300px', closeButton: true })
+    .setLngLat(homeLocation)
+    .setDOMContent(box)
+    .addTo(map);
+  currentPopup.on('close', function () { currentPopup = null; });
+}
+
+/* Listado colapsable de misiones sin lugar sobre el mapa (0.5.0): arriba
+   a la izquierda, donde no tapa los controles (que están a la derecha y
+   abajo a la izquierda). Colapsado es solo el encabezado con el conteo;
+   desplegado muestra título + XP por misión; tocar una abre su detalle.
+   Solo existe si hay misiones sin lugar. */
+function renderPlacelessPanel() {
+  var panel = $('placeless-panel');
+  if (!panel) return;
+  var list = placelessMissions();
+  panel.hidden = list.length === 0;
+  if (!list.length) return;
+  var count = $('placeless-count');
+  if (count) count.textContent = String(list.length);
+  var chev = $('placeless-chevron');
+  if (chev) chev.textContent = placelessOpen ? '▴' : '▾';
+  var ul = $('placeless-list');
+  if (!ul) return;
+  ul.hidden = !placelessOpen;
+  ul.innerHTML = '';
+  list.forEach(function (m) {
+    var li = document.createElement('li');
+    var btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'placeless-row';
+    var t = document.createElement('span');
+    t.className = 'placeless-row-title';
+    t.textContent = m.title;
+    var xp = document.createElement('span');
+    xp.className = 'placeless-row-xp';
+    xp.textContent = '+' + (m.xp || XP_PER_MISSION) + ' XP';
+    btn.appendChild(t);
+    btn.appendChild(xp);
+    btn.addEventListener('click', function () { selectMission(m.id, false, true); });
+    li.appendChild(btn);
+    ul.appendChild(li);
+  });
+}
+
+/* Geocodificación inversa: nombre real del punto tocado en el mapa
+   (calle / lugar), nunca inventado; sin resultado se usa la coordenada. */
+function reverseGeocode(lng, lat, callback) {
+  var token = getMapboxKey();
+  if (!token) { callback(null); return; }
+  var url = 'https://api.mapbox.com/geocoding/v5/mapbox.places/' +
+    lng + ',' + lat + '.json?access_token=' + token + '&language=es&limit=1';
+  fetch(url).then(function (r) { return r.json(); }).then(function (data) {
+    var f = (data.features || [])[0];
+    callback(f ? (f.place_name || f.text || null) : null);
+  }).catch(function () { callback(null); });
+}
+
+/* Abre el formulario con un lugar ya puesto (punto tocado en el mapa o
+   resultado de la lupa): el nombre viene de la API o es la coordenada;
+   las coordenadas son las reales del punto. Muestra ESTABLECER CASA AQUÍ
+   para fijar la casa en ese punto. */
+function openFormWithPlace(name, lat, lng) {
+  openForm(null);
+  var label = name || (lat.toFixed(5) + ', ' + lng.toFixed(5));
+  $('form-place').value = label;
+  placePick = { name: label, lat: lat, lng: lng };
+  var b = $('btn-set-home');
+  if (b) b.hidden = false;
+}
+
+/* Fija la casa en el lugar del formulario (punto tocado o resultado de
+   búsqueda) y cierra el formulario. */
+function setHomeFromForm() {
+  if (!placePick || placePick.lat == null || placePick.lng == null) return;
+  homeLocation = [placePick.lng, placePick.lat];
+  saveHome();
+  closeForm();
+  renderMarkers();
+  renderPlacelessPanel();
+  flash('CASA ESTABLECIDA AQUÍ');
+}
+
+/* Crear tocando el mapa (0.5.0): mantener presionado 600 ms un punto
+   VACÍO del mapa abre el formulario con ese lugar ya puesto. No se
+   dispara al arrastrar (movimiento > 12 px cancela), ni al tocar un
+   pin, un POI, una tarjeta o un control (el objetivo del toque lo
+   descarta), ni mientras se navega. */
+function attachLongPressCreate() {
+  if (!map) return;
+  var container = null;
+  try { container = map.getContainer(); } catch (e) { container = null; }
+  if (!container || container.__longPressAttached) return;
+  container.__longPressAttached = true;
+  function onEmptyTarget(t) {
+    if (!t || !t.closest) return true;
+    return !t.closest('.map-pin, .poi-marker, .map-card, .mapboxgl-ctrl, .mapboxgl-popup, button, a, input, select, textarea');
+  }
+  function cancel() {
+    if (longPressTimer) { clearTimeout(longPressTimer); longPressTimer = null; }
+    longPressStart = null;
+  }
+  function start(e) {
+    if (navActive) return;
+    if (!onEmptyTarget(e.target)) return;
+    var pt = null;
+    if (e.touches && e.touches[0]) pt = { x: e.touches[0].clientX, y: e.touches[0].clientY };
+    else if (e.clientX != null) pt = { x: e.clientX, y: e.clientY };
+    if (!pt) return;
+    longPressStart = pt;
+    longPressTimer = setTimeout(function () {
+      longPressTimer = null;
+      var s = longPressStart;
+      longPressStart = null;
+      if (!s || !map) return;
+      var rect = container.getBoundingClientRect();
+      var ll = null;
+      try { ll = map.unproject([s.x - rect.left, s.y - rect.top]); } catch (ex) { ll = null; }
+      if (!ll) return;
+      var lng = ll.lng, lat = ll.lat;
+      flash('CREANDO MISIÓN AQUÍ…');
+      reverseGeocode(lng, lat, function (name) {
+        openFormWithPlace(name, lat, lng);
+      });
+    }, LONG_PRESS_MS);
+  }
+  function move(e) {
+    if (!longPressStart) return;
+    var pt = null;
+    if (e.touches && e.touches[0]) pt = { x: e.touches[0].clientX, y: e.touches[0].clientY };
+    else if (e.clientX != null) pt = { x: e.clientX, y: e.clientY };
+    if (!pt) return;
+    if (Math.max(Math.abs(pt.x - longPressStart.x), Math.abs(pt.y - longPressStart.y)) > LONG_PRESS_MOVE_PX) cancel();
+  }
+  container.addEventListener('touchstart', start, { passive: true });
+  container.addEventListener('touchmove', move, { passive: true });
+  container.addEventListener('touchend', cancel, { passive: true });
+  container.addEventListener('touchcancel', cancel, { passive: true });
+  container.addEventListener('mousedown', start);
+  container.addEventListener('mousemove', move);
+  container.addEventListener('mouseup', cancel);
+  container.addEventListener('mouseleave', cancel);
+}
+
+/* Lupa de búsqueda (0.5.0): busca un lugar (negocios reales primero,
+   geocodificador después, igual que el formulario) y al elegir un
+   resultado el mapa vuela hasta él y abre el formulario con el lugar. */
+function openPlaceSearch() {
+  var p = $('place-search');
+  if (!p) return;
+  p.hidden = false;
+  var input = $('place-search-input');
+  if (input) { input.value = ''; input.focus(); }
+  var ul = $('place-search-results');
+  if (ul) ul.innerHTML = '';
+}
+
+function closePlaceSearch() {
+  var p = $('place-search');
+  if (p) p.hidden = true;
+  var ul = $('place-search-results');
+  if (ul) ul.innerHTML = '';
+}
+
+function placeSearchResultItem(title, sub, onPick) {
+  var li = document.createElement('li');
+  li.innerHTML = esc(title) + (sub ? '<small>' + esc(sub) + '</small>' : '');
+  li.addEventListener('click', onPick);
+  return li;
+}
+
+function flyToPlaceAndCreate(name, lat, lng) {
+  closePlaceSearch();
+  if (map) {
+    try { map.flyTo({ center: [lng, lat], zoom: Math.max(map.getZoom(), 15) }); } catch (e) { /* Sin mapa: seguir. */ }
+  }
+  openFormWithPlace(name, lat, lng);
+}
+
+function onPlaceSearchInput() {
+  var q = $('place-search-input').value.trim();
+  var ul = $('place-search-results');
+  clearTimeout(placeSearchDebounce);
+  if (q.length < 3) { ul.innerHTML = ''; return; }
+  placeSearchDebounce = setTimeout(function () {
+    if ($('place-search').hidden) return; /* Se cerró mientras se esperaba. */
+    searchPlaces(q, function (results) {
+      ul.innerHTML = '';
+      if (!results.length) {
+        /* Sin negocios: probar el geocodificador (direcciones de la zona). */
+        geocode(q, function (geoResults) {
+          ul.innerHTML = '';
+          if (!geoResults.length) {
+            ul.innerHTML = '<li>Sin resultados reales a menos de 30 km para "' + esc(q) + '".</li>';
+            return;
+          }
+          geoResults.forEach(function (r) {
+            ul.appendChild(placeSearchResultItem(r.short, r.name, function () {
+              flyToPlaceAndCreate(r.name, r.lat, r.lng);
+            }));
+          });
+        });
+        return;
+      }
+      results.forEach(function (r) {
+        ul.appendChild(placeSearchResultItem(r.name, r.address, function () {
+          ul.innerHTML = '<li>Ubicando "' + esc(r.name) + '"…</li>';
+          retrievePlace(r.mapbox_id, function (place) {
+            if (place) flyToPlaceAndCreate(place.name + ', ' + place.address, place.lat, place.lng);
+            else { ul.innerHTML = ''; showNotice('NO SE PUDO UBICAR "' + r.name + '". ELIGE OTRO LUGAR.'); }
+          });
+        }));
+      });
+    });
+  }, 350);
+}
+
 /* ---------------- Render: lista ---------------- */
 function filteredMissions() {
-  if (filter === 'todas') return missions.slice();
-  return missions.filter(function (m) { return m.type === filter; });
+  /* 0.5.0: las misiones de una categoría oculta no aparecen en la lista
+     (ni en OCULTAS): ocultar la categoría oculta a todo el grupo. */
+  var base = filter === 'todas'
+    ? missions.slice()
+    : missions.filter(function (m) { return m.type === filter; });
+  return base.filter(function (m) { return !isCategoryHidden(m.type); });
 }
 
 /* XP ganado por las misiones completadas de la lista (misma cuenta que
@@ -1737,15 +2121,16 @@ function appendMissionRow(list, m) {
 function renderFilters() {
   var nav = $('filters');
   if (!nav) return;
-  /* Si el filtro activo ya no existe (no debería pasar: las categorías
-     no se borran), volver a "todas". */
-  if (filter !== 'todas' && !categoryById(filter)) filter = 'todas';
+  /* Si el filtro activo ya no existe (categoría eliminada u oculta),
+     volver a "todas". */
+  if (filter !== 'todas' && (!categoryById(filter) || isCategoryHidden(filter))) filter = 'todas';
   nav.innerHTML = '';
   function countActive(catId) {
     var n = 0;
     missions.forEach(function (m) {
-      /* 0.4.0: las ocultas no cuentan en la leyenda. */
-      if (!m.hidden && !m.completed && (catId === 'todas' || m.type === catId)) n++;
+      /* 0.4.0: las ocultas no cuentan en la leyenda. 0.5.0: tampoco las
+         de una categoría oculta. */
+      if (!m.hidden && !m.completed && !isCategoryHidden(m.type) && (catId === 'todas' || m.type === catId)) n++;
     });
     return n;
   }
@@ -1773,6 +2158,8 @@ function renderFilters() {
   }
   row('todas', ICON_ALL, 'TODAS LAS MISIONES', 'Todas las misiones');
   categories.forEach(function (c) {
+    /* 0.5.0: las categorías ocultas no aparecen en la leyenda/filtros. */
+    if (c.hidden) return;
     row(c.id, categoryIcon(c.id), c.name.toUpperCase(), 'Misiones de ' + c.name);
   });
   if (!nav._delegated) {
@@ -1934,7 +2321,47 @@ function renderCategorySettings() {
   var list = $('cat-list');
   if (!list) return;
   list.innerHTML = '';
-  categories.forEach(function (c, idx) {
+  var hiddenBox = $('cat-hidden');
+  var hiddenList = $('cat-hidden-list');
+  if (hiddenList) hiddenList.innerHTML = '';
+  /* 0.5.0: las ocultas van en su propia sección OCULTAS, con MOSTRAR
+     por fila; las visibles llevan ojo (ocultar) y ✕ (eliminar, solo
+     no-base) junto a las flechas ↑/↓. */
+  var visible = categories.filter(function (c) { return !c.hidden; });
+  var hiddenCount = 0;
+  categories.forEach(function (c) {
+    if (c.hidden) {
+      hiddenCount++;
+      if (!hiddenList) return;
+      var hrow = document.createElement('div');
+      hrow.className = 'cat-row';
+      hrow.setAttribute('data-category-id', c.id);
+      var hmain = document.createElement('div');
+      hmain.className = 'cat-row-main';
+      hmain.innerHTML = '<span class="cat-row-icon">' + categoryIcon(c.id) + '</span>' +
+        '<span class="cat-row-name">' + esc(c.name) + '</span>' +
+        '<span class="cat-row-color" style="background:' + esc(c.color) + '"></span>';
+      hrow.appendChild(hmain);
+      var show = document.createElement('button');
+      show.type = 'button';
+      show.className = 'btn btn-hidden-show';
+      show.textContent = 'MOSTRAR';
+      show.setAttribute('aria-label', 'Mostrar ' + c.name);
+      show.addEventListener('click', function () { unhideCategory(c.id); });
+      hrow.appendChild(show);
+      if (!c.base) {
+        var hdel = document.createElement('button');
+        hdel.type = 'button';
+        hdel.className = 'cat-tool-btn cat-del-btn';
+        hdel.textContent = '✕';
+        hdel.setAttribute('aria-label', 'Eliminar ' + c.name);
+        hdel.addEventListener('click', function () { deleteCategory(c.id); });
+        hrow.appendChild(hdel);
+      }
+      hiddenList.appendChild(hrow);
+      return;
+    }
+    var vIdx = visible.indexOf(c);
     var row = document.createElement('div');
     row.className = 'cat-row';
     row.setAttribute('data-category-id', c.id);
@@ -1953,20 +2380,42 @@ function renderCategorySettings() {
     up.className = 'cat-order-btn';
     up.textContent = '↑';
     up.setAttribute('aria-label', 'Subir ' + c.name);
-    up.disabled = idx === 0;
+    up.disabled = vIdx === 0;
     up.addEventListener('click', function () { moveCategory(c.id, -1); });
     var down = document.createElement('button');
     down.type = 'button';
     down.className = 'cat-order-btn';
     down.textContent = '↓';
     down.setAttribute('aria-label', 'Bajar ' + c.name);
-    down.disabled = idx === categories.length - 1;
+    down.disabled = vIdx === visible.length - 1;
     down.addEventListener('click', function () { moveCategory(c.id, 1); });
     order.appendChild(up);
     order.appendChild(down);
     row.appendChild(order);
+    var tools = document.createElement('div');
+    tools.className = 'cat-row-tools';
+    var eye = document.createElement('button');
+    eye.type = 'button';
+    eye.className = 'cat-tool-btn';
+    eye.innerHTML = ICON_EYE;
+    eye.setAttribute('aria-label', 'Ocultar ' + c.name);
+    eye.title = 'Ocultar categoría';
+    eye.addEventListener('click', function () { hideCategory(c.id); });
+    tools.appendChild(eye);
+    if (!c.base) {
+      var del = document.createElement('button');
+      del.type = 'button';
+      del.className = 'cat-tool-btn cat-del-btn';
+      del.textContent = '✕';
+      del.setAttribute('aria-label', 'Eliminar ' + c.name);
+      del.title = 'Eliminar categoría';
+      del.addEventListener('click', function () { deleteCategory(c.id); });
+      tools.appendChild(del);
+    }
+    row.appendChild(tools);
     list.appendChild(row);
   });
+  if (hiddenBox) hiddenBox.hidden = hiddenCount === 0;
 }
 
 /* Mover una categoría un lugar arriba (dir -1) o abajo (dir +1) y
@@ -1975,7 +2424,10 @@ function moveCategory(id, dir) {
   var i = -1;
   for (var j = 0; j < categories.length; j++) { if (categories[j].id === id) { i = j; break; } }
   if (i < 0) return;
+  /* 0.5.0: saltar las ocultas al mover: subir/bajar mueve entre las
+     categorías visibles, no entre huecos invisibles. */
   var k = i + dir;
+  while (k >= 0 && k < categories.length && categories[k].hidden) k += dir;
   if (k < 0 || k >= categories.length) return;
   var tmp = categories[i];
   categories[i] = categories[k];
@@ -1983,6 +2435,71 @@ function moveCategory(id, dir) {
   saveCategories();
   renderCategorySettings();
   renderAll();
+}
+
+/* ---------------- Gestión de categorías: ocultar / eliminar (0.5.0) ----------------
+ * (8 dic 2026, aclaración de Alex: al pedir "editar misiones para
+ * ocultarlas o eliminarlas" se refería a las CATEGORÍAS; la gestión de
+ * misiones de la 0.4.0 queda como está y se añade esta.)
+ * Control elegido, el más simple sin librerías: un botón de ojo por
+ * fila para ocultar/mostrar y una ✕ para eliminar, junto a las flechas
+ * ↑/↓ de la 0.4.0. Ocultar quita la categoría de la leyenda/filtros y
+ * del selector del formulario, y sus misiones de la lista, el mapa y
+ * los conteos (como ocultar una misión, pero a todo el grupo); se
+ * restaura desde la sección OCULTAS. Eliminar (con confirmación) mueve
+ * sus misiones a Misiones Principales y guarda el slug en eliminadas
+ * para que la importación no la recree. Las 4 base NO se pueden
+ * eliminar (siempre existen); solo se pueden ocultar. */
+var ICON_EYE = ICON_OPEN + '<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="3"/>' + ICON_CLOSE;
+var ICON_EYE_OFF = ICON_OPEN + '<path d="M9.9 4.2A9.5 9.5 0 0 1 12 4c6.5 0 10 8 10 8a17 17 0 0 1-2.2 3.2M6 6.5A16.6 16.6 0 0 0 2 12s3.5 8 10 8c1.4 0 2.7-.4 3.9-1"/><path d="m3 3 18 18"/>' + ICON_CLOSE;
+
+function hideCategory(id) {
+  var c = categoryById(id);
+  if (!c || c.hidden) return;
+  c.hidden = true;
+  saveCategories();
+  /* Si era el filtro activo, volver a "todas" (la fila ya no existe). */
+  if (filter === id) filter = 'todas';
+  renderCategorySettings();
+  renderAll();
+  flash('CATEGORÍA "' + c.name.toUpperCase() + '" OCULTA. SUS MISIONES TAMPOCO SE VEN.');
+}
+
+function unhideCategory(id) {
+  var c = categoryById(id);
+  if (!c || !c.hidden) return;
+  c.hidden = false;
+  saveCategories();
+  renderCategorySettings();
+  renderAll();
+  flash('CATEGORÍA "' + c.name.toUpperCase() + '" VISIBLE OTRA VEZ.');
+}
+
+function deleteCategory(id) {
+  var c = categoryById(id);
+  if (!c) return;
+  /* Las 4 base no se eliminan: son el invariante de siempre (siempre
+     existen, con o sin sesión); solo se pueden ocultar. */
+  if (c.base) { flash('LAS 4 CATEGORÍAS BASE NO SE PUEDEN ELIMINAR. SOLO SE PUEDEN OCULTAR.'); return; }
+  if (!window.confirm('¿Eliminar la categoría "' + c.name + '"? Sus misiones pasarán a Misiones Principales y la importación no la volverá a crear.')) return;
+  missions.forEach(function (m) { if (m.type === id) m.type = 'misiones-principales'; });
+  saveMissions();
+  categories = categories.filter(function (x) { return x.id !== id; });
+  if (!isCategoryDeleted(id)) { deletedCategories.push(id); saveDeletedCategories(); }
+  if (filter === id) filter = 'todas';
+  saveCategories();
+  renderCategorySettings();
+  renderAll();
+  flash('CATEGORÍA "' + c.name.toUpperCase() + '" ELIMINADA. SUS MISIONES PASARON A PRINCIPALES.');
+}
+
+/* Categoría para una misión importada (0.5.0): si la categoría de la
+   lista de Tasks o del calendario fue eliminada, NO se recrea: la
+   misión va a Misiones Principales. */
+function categoryIdForImport(name) {
+  var id = slugifyCategory(name);
+  if (isCategoryDeleted(id)) return 'misiones-principales';
+  return ensureCategory(name).id;
 }
 
 /* Selector de icono (rejilla de los 20) para una categoría. El cambio
@@ -2021,6 +2538,10 @@ function addCategoryFromInput() {
   var name = (input.value || '').trim();
   if (!name) { flash('ESCRIBE EL NOMBRE DE LA CATEGORÍA'); return; }
   var c = ensureCategory(name);
+  /* 0.5.0: recrearla a mano la quita de eliminadas: la importación
+     podrá volver a crearla si hace falta. */
+  var di = deletedCategories.indexOf(c.id);
+  if (di !== -1) { deletedCategories.splice(di, 1); saveDeletedCategories(); }
   input.value = '';
   renderCategorySettings();
   renderAll();
@@ -2475,6 +2996,7 @@ function initMap() {
   geoControl = geo; /* 0.0.20: referencia para re-encender el seguimiento si el toque lo apagó. */
   attachGpsButtonFix(); /* 0.0.20: el botón GPS debe centrar siempre al tocarlo (ver abajo). */
   attachPoiTapDelegation(); /* 0.0.21: toques en marcadores POI por delegación en el contenedor. */
+  attachLongPressCreate(); /* 0.5.0: mantener presionado un punto vacío crea una misión ahí. */
   geo.on('geolocate', function (e) {
     /* Misma entrada que la petición directa de init() (0.0.18): al
        llegar el GPS se vuelve a pedir los POIs alrededor del usuario. */
@@ -2625,8 +3147,10 @@ function renderMarkers() {
   });
   markers = {};
   missions.forEach(function (m) {
-    /* 0.4.0: las ocultas no tienen pin. */
+    /* 0.4.0: las ocultas no tienen pin. 0.5.0: tampoco las de una
+       categoría oculta. */
     if (m.hidden) return;
+    if (isCategoryHidden(m.type)) return;
     if (m.lat == null || m.lng == null) return;
     /* 0.1.1: la leyenda filtra también el mapa: con una categoría
        seleccionada, solo sus misiones tienen pin (y tarjeta). */
@@ -2642,6 +3166,7 @@ function renderMarkers() {
       .addTo(map);
     markers[m.id] = marker;
   });
+  renderHomeMarker(); /* 0.5.0: el pin Casa va con los pines (sobrevive al cambio de estilo). */
   renderMapCards();
   markersRendered = true;
 }
@@ -2667,8 +3192,10 @@ function renderMapCards() {
   try { zoom = map.getZoom(); } catch (e) { zoom = MIN_CARD_ZOOM; }
   if (zoom < MIN_CARD_ZOOM) return; /* Alejado: sin tarjetas (0.0.17). */
   missions.forEach(function (m) {
-    /* 0.4.0: las ocultas no tienen tarjeta. */
+    /* 0.4.0: las ocultas no tienen tarjeta. 0.5.0: tampoco las de una
+       categoría oculta. */
     if (m.hidden || m.completed || m.lat == null || m.lng == null) return;
+    if (isCategoryHidden(m.type)) return;
     /* 0.1.1: la leyenda filtra también el mapa (igual que los pines). */
     if (filter !== 'todas' && m.type !== filter) return;
     if (bounds && !bounds.contains([m.lng, m.lat])) return;
@@ -2737,6 +3264,7 @@ function positionMapCards() {
     var m = getMission(id);
     var el = mapCards[id];
     if (!m || m.hidden || m.completed || m.lat == null || m.lng == null) { el.style.display = 'none'; return; }
+    if (isCategoryHidden(m.type)) { el.style.display = 'none'; return; }
     /* Al alejar (zoom < 12) o fuera de la zona visible, la tarjeta se
        oculta (0.0.17): antes se quedaba puesta aunque el pin ya no se
        viera, y al alejar mucho se seguían viendo todas. */
@@ -3306,6 +3834,8 @@ function renderFormTypeOptions() {
   var sel = $('form-type');
   sel.innerHTML = '';
   categories.forEach(function (c) {
+    /* 0.5.0: las categorías ocultas no aparecen en el selector del formulario. */
+    if (c.hidden) return;
     var opt = document.createElement('option');
     opt.value = c.id;
     opt.textContent = c.name.toUpperCase();
@@ -3315,6 +3845,8 @@ function renderFormTypeOptions() {
 
 function openForm(m) {
   placePick = null;
+  var sh0 = $('btn-set-home');
+  if (sh0) sh0.hidden = true; /* 0.5.0: solo se muestra al crear desde el mapa o la lupa. */
   $('place-suggestions').innerHTML = '';
   renderFormTypeOptions();
   if (m) {
@@ -3543,6 +4075,7 @@ function fetchGoogleProfile(done) {
         try { localStorage.setItem('misiones:profile', JSON.stringify(profile)); } catch (e) { /* Ignorar. */ }
         loadMissions();
         loadDismissedTitles(); /* 0.4.0: descartados del usuario que entra. */
+        loadHome(); /* 0.5.0: casa del usuario que entra. */
         renderUserBox();
         renderAll();
         preloadSuggestions(); /* 0.2.0: insignias de importar con el conteo real. */
@@ -3561,6 +4094,7 @@ function setLoggedOut(msg) {
   try { localStorage.removeItem('misiones:profile'); } catch (e) { /* Ignorar. */ }
   loadMissions();
   loadDismissedTitles(); /* 0.4.0: descartados del invitado. */
+  loadHome(); /* 0.5.0: casa del invitado. */
   renderUserBox();
   renderAll();
   $('mission-panel').hidden = true;
@@ -3854,7 +4388,9 @@ function fetchCalendarEvents(silent) {
       var failed = [];
       calendars.forEach(function (cal) {
         var calName = cal.summary || 'Calendario sin nombre';
-        ensureCategory(calName); /* 0.1.0: el calendario crea su categoría si falta. */
+        /* 0.5.0: si la categoría del calendario fue eliminada, NO se
+           recrea al leer calendarios (sus eventos van a Principales). */
+        if (!isCategoryDeleted(slugifyCategory(calName))) ensureCategory(calName); /* 0.1.0: el calendario crea su categoría si falta. */
         var url = 'https://www.googleapis.com/calendar/v3/calendars/' + encodeURIComponent(cal.id) + '/events' +
           '?timeMin=' + encodeURIComponent(now.toISOString()) +
           '&timeMax=' + encodeURIComponent(max.toISOString()) +
@@ -3968,8 +4504,9 @@ function addMissionFromEvent(ev) {
     title: ev.summary || 'Evento sin título',
     /* 0.1.0: cada evento toma el tipo del nombre de su calendario
        (decidido 8 dic 2026); el calendario crea su categoría si falta.
-       Sin nombre de calendario, a Misiones Secundarias. */
-    type: ensureCategory(ev.calendarName || 'Misiones Secundarias').id,
+       Sin nombre de calendario, a Misiones Secundarias. 0.5.0: si esa
+       categoría fue eliminada, el evento va a Misiones Principales. */
+    type: categoryIdForImport(ev.calendarName || 'Misiones Secundarias'),
     xp: XP_PER_MISSION,
     place: ev.location || '',
     lat: null,
@@ -4032,7 +4569,9 @@ function fetchTaskLists(silent) {
          las 4 base). Las de compras/súper no crean categoría aparte:
          sus tareas van al botín de "Hacer el súper". */
       lists.forEach(function (l) {
-        if (!isShoppingList(l.title || '')) ensureCategory(l.title || 'Lista sin nombre');
+        /* 0.5.0: si la categoría de la lista fue eliminada, NO se recrea
+           al leer listas (sus tareas van a Principales). */
+        if (!isShoppingList(l.title || '') && !isCategoryDeleted(slugifyCategory(l.title || 'Lista sin nombre'))) ensureCategory(l.title || 'Lista sin nombre');
       });
       renderFilters();
       if (!lists.length) {
@@ -4125,8 +4664,9 @@ function addTaskAsMission(task, listTitle) {
     id: uid(),
     title: title,
     /* 0.1.0: cada tarea va al tipo de su lista (la lista crea su
-       categoría si falta). Las de compras ya se fueron al súper. */
-    type: ensureCategory(listTitle).id,
+       categoría si falta). Las de compras ya se fueron al súper.
+       0.5.0: si esa categoría fue eliminada, la tarea va a Principales. */
+    type: categoryIdForImport(listTitle),
     xp: XP_PER_MISSION,
     place: '',
     lat: null,
@@ -4292,6 +4832,7 @@ function renderAll() {
   renderFilters();
   renderList();
   renderMarkers();
+  renderPlacelessPanel(); /* 0.5.0: listado de misiones sin lugar sobre el mapa. */
   updateSuggestionBadges(); /* 0.2.0: borrar/completar una misión puede volver a dejar su sugerencia pendiente. */
 }
 
@@ -4328,9 +4869,11 @@ function init() {
 
   restoreSession();
   loadCategories(); /* 0.1.0: antes de las misiones, para migrar sus tipos. */
+  loadDeletedCategories(); /* 0.5.0: antes de las misiones, para no recrear categorías eliminadas al migrar. */
   renderCategorySettings(); /* 0.4.0 (bug 0.3.0): la lista de categorías del cajón se dibuja desde el arranque; antes solo se llamaba desde openSettings(), sin llamadores, y nacía vacía. */
   loadMissions();
   loadDismissedTitles(); /* 0.4.0: títulos descartados al borrar, por usuario. */
+  loadHome(); /* 0.5.0: casa del usuario que entra (invitado o sesión). */
   /* Misiones con lugar pero sin coordenadas (creadas antes del
      geocodificado, o con geocodificado fallido): ubicarlas en
      secuencia para que tengan pin y tarjeta en el mapa. */
@@ -4369,6 +4912,27 @@ function init() {
   var retryStyleBtn = $('btn-retry-style');
   if (retryStyleBtn) retryStyleBtn.addEventListener('click', function () { retryStyleNow(); });
   updateGpsDiag('init');
+
+  /* Lupa de búsqueda (0.5.0): botón en el mapa que abre la barra de
+     búsqueda de lugares; al elegir un resultado el mapa vuela hasta él
+     y abre el formulario con el lugar. */
+  var searchBtn = $('btn-search-place');
+  if (searchBtn) searchBtn.addEventListener('click', openPlaceSearch);
+  var searchCloseBtn = $('btn-place-search-close');
+  if (searchCloseBtn) searchCloseBtn.addEventListener('click', closePlaceSearch);
+  var searchInput = $('place-search-input');
+  if (searchInput) searchInput.addEventListener('input', onPlaceSearchInput);
+  /* Listado de misiones sin lugar (0.5.0): el encabezado colapsa y
+     despliega la lista sobre el mapa. */
+  var placelessToggle = $('btn-placeless-toggle');
+  if (placelessToggle) placelessToggle.addEventListener('click', function () {
+    placelessOpen = !placelessOpen;
+    renderPlacelessPanel();
+  });
+  /* Establecer casa (0.5.0): fija la casa en el lugar del formulario
+     (punto tocado en el mapa o resultado de la lupa). */
+  var setHomeBtn = $('btn-set-home');
+  if (setHomeBtn) setHomeBtn.addEventListener('click', setHomeFromForm);
 
   /* Selector de estilo del mapa (oscuro / calles / satélite): el estilo
      elegido se guarda y se recuerda al reabrir. El botón de capas
