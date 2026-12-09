@@ -554,9 +554,96 @@ function flash(msg) {
       t.textContent = m;
     }
   } else f.textContent = msg;
+  /* 0.7.0: un aviso nuevo quita cualquier resto de un descarte anterior
+     (transform de arrastre o salida) y cancela su temporizador. */
+  f.style.transform = '';
+  f.classList.remove('flash-dragging');
+  clearTimeout(flash._dismissT);
   f.hidden = false;
   clearTimeout(flash._t);
-  flash._t = setTimeout(function () { f.hidden = true; }, 4000);
+  flash._t = setTimeout(hideFlash, 4000);
+}
+
+/* Oculta el aviso flash y cancela su auto-ocultado (0.7.0): lo usan
+   el botón ✕, el descarte por arrastre y el temporizador de 4 s. */
+function hideFlash() {
+  var f = $('flash');
+  if (!f) return;
+  clearTimeout(flash._t);
+  clearTimeout(flash._dismissT);
+  f.hidden = true;
+  f.style.transform = '';
+  f.classList.remove('flash-dragging');
+}
+
+/* Descartar el aviso flash (0.7.0): botón ✕ y deslizar con el dedo
+   (o con el ratón) hacia abajo o hacia los lados. Un arrastre corto
+   que no llega al umbral vuelve a su sitio; hacia arriba también
+   vuelve (no se descarta). El gesto sobre el flash no mueve el mapa
+   ni dispara el mantener-presionado de crear: el flash no vive dentro
+   del contenedor del mapa y el toque se detiene aquí. */
+var FLASH_SWIPE_PX = 60;
+function attachFlashDismiss() {
+  var f = $('flash');
+  if (!f || f.__dismissAttached) return;
+  f.__dismissAttached = true;
+  var close = $('flash-close');
+  if (close) close.addEventListener('click', function (e) {
+    e.stopPropagation();
+    hideFlash();
+  });
+  var startX = 0, startY = 0, dx = 0, dy = 0, dragging = false, mouseDown = false;
+  function isCloseBtn(t) { return t && t.closest && t.closest('#flash-close'); }
+  function onStart(x, y, t) {
+    if (isCloseBtn(t)) return;
+    startX = x; startY = y; dx = 0; dy = 0; dragging = true;
+    f.classList.add('flash-dragging');
+  }
+  function onMove(x, y) {
+    if (!dragging) return;
+    dx = x - startX; dy = y - startY;
+    f.style.transform = 'translate(' + dx + 'px,' + dy + 'px)';
+  }
+  function onEnd() {
+    if (!dragging) return;
+    dragging = false;
+    f.classList.remove('flash-dragging');
+    /* Se descarta hacia abajo o hacia los lados; hacia arriba vuelve. */
+    var dismiss = Math.abs(dx) > FLASH_SWIPE_PX || dy > FLASH_SWIPE_PX;
+    if (dismiss) {
+      var dirX = Math.abs(dx) > FLASH_SWIPE_PX ? (dx > 0 ? 1 : -1) : 0;
+      var dirY = dy > FLASH_SWIPE_PX ? 1 : 0;
+      f.style.transform = 'translate(' + (dirX * (f.offsetWidth + 48)) + 'px,' + (dirY * (f.offsetHeight + 48)) + 'px)';
+      clearTimeout(flash._dismissT);
+      flash._dismissT = setTimeout(hideFlash, 180);
+    } else {
+      f.style.transform = '';
+    }
+  }
+  f.addEventListener('touchstart', function (e) {
+    e.stopPropagation();
+    var t = e.touches && e.touches[0];
+    if (t) onStart(t.clientX, t.clientY, e.target);
+  }, { passive: true });
+  f.addEventListener('touchmove', function (e) {
+    if (!dragging) return;
+    e.preventDefault();
+    e.stopPropagation();
+    var t = e.touches && e.touches[0];
+    if (t) onMove(t.clientX, t.clientY);
+  }, { passive: false });
+  f.addEventListener('touchend', function (e) { e.stopPropagation(); onEnd(); });
+  f.addEventListener('touchcancel', function (e) { e.stopPropagation(); onEnd(); });
+  f.addEventListener('mousedown', function (e) {
+    e.stopPropagation();
+    mouseDown = true;
+    onStart(e.clientX, e.clientY, e.target);
+  });
+  f.addEventListener('mousemove', function (e) {
+    if (mouseDown) onMove(e.clientX, e.clientY);
+  });
+  f.addEventListener('mouseup', function (e) { e.stopPropagation(); mouseDown = false; onEnd(); });
+  f.addEventListener('mouseleave', function () { mouseDown = false; onEnd(); });
 }
 
 /* ---------------- Persistencia por usuario ---------------- */
@@ -5034,6 +5121,7 @@ function init() {
   loadCategories(); /* 0.1.0: antes de las misiones, para migrar sus tipos. */
   loadDeletedCategories(); /* 0.5.0: antes de las misiones, para no recrear categorías eliminadas al migrar. */
   renderCategorySettings(); /* 0.4.0 (bug 0.3.0): la lista de categorías del cajón se dibuja desde el arranque; antes solo se llamaba desde openSettings(), sin llamadores, y nacía vacía. */
+  attachFlashDismiss(); /* 0.7.0: botón ✕ y deslizar para descartar el aviso flash (DOM, sin mapa). */
   loadMissions();
   loadDismissedTitles(); /* 0.4.0: títulos descartados al borrar, por usuario. */
   loadHome(); /* 0.5.0: casa del usuario que entra (invitado o sesión). */

@@ -101,7 +101,7 @@ button { cursor: pointer; }
   display: flex;
   align-items: center;
   gap: 12px;
-  background: rgba(11, 8, 18, 0.96);
+  background: rgba(11, 8, 18, 0.80);
   border: 1px solid var(--line);
   border-radius: 14px;
   padding: 14px 16px;
@@ -109,7 +109,34 @@ button { cursor: pointer; }
   font-size: 15px;
   font-weight: 400;
   box-shadow: 0 4px 16px rgba(0, 0, 0, 0.7);
+  /* 0.7.0: fondo más transparente (antes 0.96) para ver lo de atrás;
+     el gesto de descarte mueve el flash con transform, así que la
+     transición vive aquí y se apaga mientras se arrastra. */
+  transition: transform 0.18s ease-out;
+  touch-action: none;
 }
+
+.flash.flash-dragging { transition: none; }
+
+/* Botón ✕ para cerrar el aviso (0.7.0): pequeño, a la derecha, sin
+   fondo; al tocarlo el aviso se oculta de inmediato. */
+.flash-close {
+  flex: none;
+  width: 32px;
+  height: 32px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: transparent;
+  border: none;
+  border-radius: 50%;
+  color: #fff;
+  font-size: 18px;
+  line-height: 1;
+  padding: 0;
+}
+
+.flash-close:active { background: rgba(255, 255, 255, 0.14); }
 
 #app[data-view="mapa"] .flash { bottom: calc(148px + env(safe-area-inset-bottom, 0px)); }
 

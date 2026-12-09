@@ -5,7 +5,7 @@
 
 'use strict';
 
-var CACHE_NAME = 'misiones-v0.6.0'; /* 0.6.0 (8 dic 2026): modo invitado (Google solo al importar, sin botón grande en PERFIL) y editor de categoría (nombre y color). */
+var CACHE_NAME = 'misiones-v0.7.0'; /* 0.7.0 (8 dic 2026): avisos flash descartables (fondo más transparente, botón ✕ y deslizar para descartar). */
 var APP_SHELL = [
   './',
   './index.html',
