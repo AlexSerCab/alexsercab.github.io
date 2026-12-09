@@ -353,6 +353,13 @@ button { cursor: pointer; }
   display: block;
 }
 
+/* 0.10.0: pin de misión programada a 2 días o menos: gris oscuro, con
+   el mismo icono de su categoría pero atenuado; el fondo gris se pone
+   en línea en renderMarkers (el fondo de color también va en línea). */
+.map-pin.scheduled-soon svg {
+  opacity: 0.75;
+}
+
 /* ---------- Tarjetas de misión sobre el mapa (foto de Jess Yin) ---------- */
 /* Botón propio para centrar en mi ubicación (0.0.21, pedido de Alex):
    redondo, estilo GTA, bajo el botón de capas (arriba a la derecha:
@@ -794,6 +801,26 @@ button { cursor: pointer; }
   font-size: 11px;
   color: var(--muted);
   white-space: nowrap;
+}
+
+/* 0.10.0: hora de la misión del día en su tarjeta del mapa. */
+.map-card-time {
+  font-size: 11px;
+  color: var(--text);
+  font-weight: 900;
+  white-space: nowrap;
+}
+
+/* 0.10.0: aviso de bloqueo en la tarjeta gris de una misión programada.
+   Sin nowrap: "BLOQUEADA HASTA EL 2026-12-11 09:30" no cabe en una
+   sola línea de la tarjeta (170 px en móvil) y se salía por la derecha,
+   tapado por el botón de la lupa; ahora parte en dos líneas dentro de
+   la tarjeta (la fila .map-card-meta ya envuelve). */
+.map-card-blocked {
+  font-size: 10px;
+  color: #9a9a9a;
+  font-weight: 900;
+  letter-spacing: 0.03em;
 }
 
 .map-card-xp {
@@ -1721,6 +1748,7 @@ button { cursor: pointer; }
 .form-wrap input[type="text"],
 .form-wrap input[type="number"],
 .form-wrap input[type="date"],
+.form-wrap input[type="time"],
 .form-wrap textarea,
 .form-wrap select {
   display: block;

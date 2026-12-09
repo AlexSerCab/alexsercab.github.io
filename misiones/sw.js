@@ -5,7 +5,7 @@
 
 'use strict';
 
-var CACHE_NAME = 'misiones-v0.9.0'; /* 0.9.0 (9 dic 2026): el panel de misión no deja que la lista de atrás haga scroll (reporte de Alex con video). */
+var CACHE_NAME = 'misiones-v0.10.0'; /* 0.10.0 (9 dic 2026): misiones programadas (primera versión de la serie demo autorizada por Alex). */
 var APP_SHELL = [
   './',
   './index.html',

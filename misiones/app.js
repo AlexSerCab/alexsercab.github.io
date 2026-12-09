@@ -823,6 +823,44 @@ function isNewMission(m) {
   return !!m.createdAt && (Date.now() - m.createdAt < 24 * 3600 * 1000);
 }
 
+/* ---------------- Misiones programadas (0.10.0) ----------------
+ * Una misión con fecha (due 'YYYY-MM-DD', que ya existía) y hora
+ * opcional (dueTime 'HH:MM', '' si no hay hora) vive en tres estados
+ * según la fecha/hora LOCAL del dispositivo. Los días se cuentan de
+ * medianoche a medianoche, así el estado cambia al amanecer del día
+ * de la misión, no a su hora exacta:
+ *   'none'  — sin fecha: se comporta exactamente como hoy (siempre
+ *             visible y completable).
+ *   'far'   — faltan 3 días o más: vive SOLO en la lista; sin pin, sin
+ *             tarjeta y sin aparecer en SIN LUGAR ni en el pin Casa.
+ *   'soon'  — faltan 1 o 2 días: pin GRIS OSCURO y tarjeta gris,
+ *             bloqueada por temporalidad (no se puede completar antes
+ *             de su día).
+ *   'today' — es el día de la misión (00:00 local) o la fecha ya pasó:
+ *             una misión vencida se trata como de hoy —su día ya llegó,
+ *             así que sigue visible y completable—; pin a todo color.
+ * `now` es opcional y solo existe para poder probar los estados con
+ * fechas simuladas; en uso normal es la hora real del dispositivo. */
+function missionScheduleState(m, now) {
+  if (!m.due) return 'none';
+  var p = String(m.due).split('-');
+  if (p.length !== 3) return 'none';
+  var day = new Date(+p[0], +p[1] - 1, +p[2]);
+  if (isNaN(day.getTime())) return 'none';
+  var n = now || new Date();
+  var today = new Date(n.getFullYear(), n.getMonth(), n.getDate());
+  var diffDays = Math.round((day.getTime() - today.getTime()) / 86400000);
+  if (diffDays <= 0) return 'today';
+  if (diffDays <= 2) return 'soon';
+  return 'far';
+}
+
+/* Fecha + hora para mostrar ('2026-12-11 15:00' o solo la fecha). */
+function missionDueLabel(m) {
+  if (!m.due) return '';
+  return m.due + (m.dueTime ? ' ' + m.dueTime : '');
+}
+
 /* ---------------- Semillas: NO HAY ----------------
  * Decisión de privacidad (8 dic 2026): esta app es pública y su código
  * lo puede leer cualquiera, así que NO lleva misiones semilla de nadie
@@ -1925,6 +1963,9 @@ function placelessMissions() {
        listado de misiones sin lugar. */
     if (isCategoryHidden(m.type)) return false;
     if (filter !== 'todas' && m.type !== filter) return false;
+    /* 0.10.0: una misión programada a más de 2 días vive SOLO en la
+       lista: tampoco aparece en SIN LUGAR ni en el pin Casa. */
+    if (missionScheduleState(m) === 'far') return false;
     return true;
   });
 }
@@ -2287,7 +2328,13 @@ function appendMissionRow(list, m) {
   var metaParts = [];
   var dist = missionDistanceText(m);
   if (dist) metaParts.push(dist);
-  if (m.due) metaParts.push('LÍMITE ' + m.due);
+  /* 0.10.0: el LÍMITE muestra fecha y hora si la hay; las programadas
+     llevan su marca para que se vean en la lista aunque aún no estén
+     en el mapa. */
+  if (m.due) metaParts.push('LÍMITE ' + missionDueLabel(m));
+  var schedRow = missionScheduleState(m);
+  if (schedRow === 'far') metaParts.push('PROGRAMADA');
+  if (schedRow === 'soon') metaParts.push('BLOQUEADA HASTA SU DÍA');
   if (m.place) metaParts.push(m.place);
   if (m.sourceCalendar) metaParts.push(m.sourceCalendar);
   if (m.example) metaParts.push('EJEMPLO');
@@ -3000,15 +3047,28 @@ function selectMission(id, centerMap, scrollToPanel) {
      como en la lista y en la tarjeta del mapa; la distancia aparece
      cuando la misión tiene coordenadas y hay GPS. Sin emoji. */
   var dist = missionDistanceText(m);
+  /* 0.10.0: la meta muestra fecha y hora del LÍMITE; si la misión está
+     programada y aún no es su día, lo dice en la meta. */
+  var schedPanel = missionScheduleState(m);
   var meta = categoryLabel(m.type) + ' · +' + (m.xp || XP_PER_MISSION) + ' XP' +
     (dist ? ' · ' + dist : '') +
-    (m.due ? ' · LÍMITE ' + m.due : '') + (m.completed ? ' · COMPLETADA' : '');
+    (m.due ? ' · LÍMITE ' + missionDueLabel(m) : '') + (m.completed ? ' · COMPLETADA' : '') +
+    (schedPanel === 'soon' ? ' · BLOQUEADA HASTA SU DÍA' : '');
   $('panel-meta').textContent = meta;
   var pd = $('panel-desc');
   if (m.desc) { pd.textContent = m.desc; pd.hidden = false; } else { pd.hidden = true; }
   $('panel-place').textContent = m.place ? m.place : 'Sin lugar asignado.';
-  $('btn-complete').disabled = false;
-  $('btn-complete').textContent = m.completed ? 'MISIÓN COMPLETADA' : 'COMPLETAR MISIÓN · +' + (m.xp || XP_PER_MISSION) + ' XP';
+  /* 0.10.0: una misión programada no se puede completar antes de su
+     día: el botón lo dice claro y queda deshabilitado (no un botón que
+     falla en silencio). El guardia de completeMission() cubre además
+     la ficha del pin y cualquier otra vía. */
+  if (schedPanel === 'soon') {
+    $('btn-complete').disabled = true;
+    $('btn-complete').textContent = 'BLOQUEADA HASTA EL ' + m.due;
+  } else {
+    $('btn-complete').disabled = false;
+    $('btn-complete').textContent = m.completed ? 'MISIÓN COMPLETADA' : 'COMPLETAR MISIÓN · +' + (m.xp || XP_PER_MISSION) + ' XP';
+  }
   renderLoot(m);
   renderPlaceSuggestions(m);
   renderList();
@@ -3168,6 +3228,15 @@ function reopenMission(m) {
 
 function completeMission(m) {
   if (m.completed) return;
+  /* 0.10.0: una misión programada no se puede completar antes de su
+     día. Aviso claro con el motivo, nunca en silencio: el botón del
+     detalle ya está deshabilitado, pero la ficha del pin y cualquier
+     otra vía pasan por aquí. */
+  if (missionScheduleState(m) === 'soon') {
+    flash('ESTA MISIÓN ESTÁ BLOQUEADA HASTA SU DÍA: ' + missionDueLabel(m));
+    showNotice('LA MISIÓN "' + m.title.toUpperCase() + '" ESTÁ PROGRAMADA PARA EL ' + missionDueLabel(m) + '. NO SE PUEDE COMPLETAR ANTES DE SU DÍA.');
+    return;
+  }
   if (m.items) {
     var pending = m.items.filter(function (it) { return !it.done; }).length;
     if (pending > 0) {
@@ -3435,17 +3504,24 @@ function renderMarkers() {
     /* 0.4.0: las ocultas no tienen pin. 0.5.0: tampoco las de una
        categoría oculta. 0.8.0: tampoco las completadas (decisión de
        Alex 9 dic 2026: el pin tenue confundía al usuario promedio;
-       al completar, el pin desaparece del mapa por completo). */
+       al completar, el pin desaparece del mapa por completo).
+       0.10.0: tampoco las programadas a más de 2 días: viven solo en
+       la lista hasta que falten 2 días o menos. */
     if (m.hidden) return;
     if (m.completed) return;
     if (isCategoryHidden(m.type)) return;
     if (m.lat == null || m.lng == null) return;
+    var schedPin = missionScheduleState(m);
+    if (schedPin === 'far') return;
     /* 0.1.1: la leyenda filtra también el mapa: con una categoría
        seleccionada, solo sus misiones tienen pin (y tarjeta). */
     if (filter !== 'todas' && m.type !== filter) return;
     var el = document.createElement('div');
-    el.className = 'map-pin';
-    el.style.background = categoryColor(m.type);
+    el.className = 'map-pin' + (schedPin === 'soon' ? ' scheduled-soon' : '');
+    /* 0.10.0: a 2 días o menos el pin es GRIS OSCURO con el mismo
+       icono de su categoría, pero en gris: se ve que existe y que aún
+       está bloqueada por temporalidad. */
+    el.style.background = schedPin === 'soon' ? '#3d3d3d' : categoryColor(m.type);
     el.innerHTML = categoryIcon(m.type);
     el.title = m.title;
     el.addEventListener('click', function () { openMissionPopup(m); });
@@ -3481,21 +3557,25 @@ function renderMapCards() {
   if (zoom < MIN_CARD_ZOOM) return; /* Alejado: sin tarjetas (0.0.17). */
   missions.forEach(function (m) {
     /* 0.4.0: las ocultas no tienen tarjeta. 0.5.0: tampoco las de una
-       categoría oculta. */
+       categoría oculta. 0.10.0: tampoco las programadas a más de 2
+       días: viven solo en la lista. */
     if (m.hidden || m.completed || m.lat == null || m.lng == null) return;
     if (isCategoryHidden(m.type)) return;
+    var schedCard = missionScheduleState(m);
+    if (schedCard === 'far') return;
     /* 0.1.1: la leyenda filtra también el mapa (igual que los pines). */
     if (filter !== 'todas' && m.type !== filter) return;
     if (bounds && !bounds.contains([m.lng, m.lat])) return;
     var el = document.createElement('div');
-    el.className = 'map-card';
-    el.style.borderLeftColor = categoryColor(m.type);
+    el.className = 'map-card' + (schedCard === 'soon' ? ' scheduled-soon' : '');
+    el.style.borderLeftColor = schedCard === 'soon' ? '#3d3d3d' : categoryColor(m.type);
     /* 0.1.1, estética "Misiones activas": la portada de la tarjeta es
        el color de la categoría con el icono blanco del tipo (igual que
-       la tarjeta de la lista), no la inicial del título en negro. */
+       la tarjeta de la lista), no la inicial del título en negro.
+       0.10.0: la tarjeta de una misión bloqueada es gris, como su pin. */
     var icon = document.createElement('span');
     icon.className = 'map-card-icon';
-    icon.style.background = categoryColor(m.type);
+    icon.style.background = schedCard === 'soon' ? '#3d3d3d' : categoryColor(m.type);
     icon.innerHTML = categoryIcon(m.type);
     var body = document.createElement('div');
     body.className = 'map-card-body';
@@ -3517,6 +3597,19 @@ function renderMapCards() {
       tag.className = 'map-card-new';
       tag.textContent = 'NEW QUEST';
       meta.appendChild(tag);
+    }
+    /* 0.10.0: la tarjeta de una misión bloqueada dice hasta cuándo lo
+       está; la del día de la misión muestra su hora si la tiene. */
+    if (schedCard === 'soon') {
+      var blocked = document.createElement('span');
+      blocked.className = 'map-card-blocked';
+      blocked.textContent = 'BLOQUEADA HASTA EL ' + missionDueLabel(m);
+      meta.appendChild(blocked);
+    } else if (m.dueTime) {
+      var tm = document.createElement('span');
+      tm.className = 'map-card-time';
+      tm.textContent = m.dueTime;
+      meta.appendChild(tm);
     }
     /* Distancia desde el usuario, cuando existe (igual que en la lista). */
     var dist = missionDistanceText(m);
@@ -3551,7 +3644,9 @@ function positionMapCards() {
   Object.keys(mapCards).forEach(function (id) {
     var m = getMission(id);
     var el = mapCards[id];
-    if (!m || m.hidden || m.completed || m.lat == null || m.lng == null) { el.style.display = 'none'; return; }
+    /* 0.10.0: una programada a más de 2 días tampoco tiene tarjeta
+       (si su estado cambió desde que se dibujó, se oculta aquí). */
+    if (!m || m.hidden || m.completed || m.lat == null || m.lng == null || missionScheduleState(m) === 'far') { el.style.display = 'none'; return; }
     if (isCategoryHidden(m.type)) { el.style.display = 'none'; return; }
     /* Al alejar (zoom < 12) o fuera de la zona visible, la tarjeta se
        oculta (0.0.17): antes se quedaba puesta aunque el pin ya no se
@@ -3606,7 +3701,10 @@ function openMissionPopup(m) {
   /* 0.1.1: distancia desde el usuario, cuando existe. Sin emoji. */
   var dist = missionDistanceText(m);
   if (dist) metaParts.push(dist);
-  if (m.due) metaParts.push('LÍMITE ' + m.due);
+  /* 0.10.0: el LÍMITE lleva fecha y hora; si está bloqueada por
+     temporalidad, la ficha lo dice. */
+  if (m.due) metaParts.push('LÍMITE ' + missionDueLabel(m));
+  if (missionScheduleState(m) === 'soon') metaParts.push('BLOQUEADA HASTA SU DÍA');
   if (m.sourceCalendar) metaParts.push(m.sourceCalendar);
   if (m.completed) metaParts.push('COMPLETADA');
   meta.textContent = metaParts.join(' · ') || 'Sin lugar asignado.';
@@ -3615,7 +3713,10 @@ function openMissionPopup(m) {
   var btnComplete = document.createElement('button');
   btnComplete.type = 'button';
   btnComplete.className = 'btn btn-primary';
-  btnComplete.textContent = m.completed ? 'MISIÓN COMPLETADA' : 'COMPLETAR · +' + (m.xp || XP_PER_MISSION) + ' XP';
+  /* 0.10.0: el botón de la ficha también dice que está bloqueada; al
+     tocarlo, completeMission() rechaza con el motivo (nunca en silencio). */
+  btnComplete.textContent = missionScheduleState(m) === 'soon' ? 'BLOQUEADA HASTA EL ' + m.due
+    : (m.completed ? 'MISIÓN COMPLETADA' : 'COMPLETAR · +' + (m.xp || XP_PER_MISSION) + ' XP');
   btnComplete.addEventListener('click', function () {
     closeMissionPopup();
     if (m.completed) reopenMission(m); else completeMission(m);
@@ -4143,6 +4244,7 @@ function openForm(m) {
     $('form-type').value = m.type;
     $('form-xp').value = String(m.xp || XP_PER_MISSION);
     $('form-due').value = m.due || '';
+    $('form-due-time').value = m.dueTime || ''; /* 0.10.0: hora de la misión programada. */
     $('form-desc').value = m.desc || '';
     $('form-place').value = m.place || '';
     if (m.lat != null && m.lng != null) {
@@ -4155,6 +4257,7 @@ function openForm(m) {
     $('form-type').value = 'misiones-principales'; /* 0.1.0: las manuales nuevas caen en Misiones Principales. */
     $('form-xp').value = String(XP_PER_MISSION);
     $('form-due').value = '';
+    $('form-due-time').value = ''; /* 0.10.0 */
     $('form-desc').value = '';
     $('form-place').value = '';
   }
@@ -4175,18 +4278,22 @@ function saveForm(e) {
   var xp = parseInt($('form-xp').value, 10);
   if (!xp || xp < 10) xp = XP_PER_MISSION;
   var due = $('form-due').value || '';
+  /* 0.10.0: hora opcional de la misión programada (input nativo
+     type="time"); sin fecha, la hora no se guarda: no significa nada sola. */
+  var dueTime = $('form-due-time').value || '';
+  if (!due) dueTime = '';
   var desc = $('form-desc').value.trim();
   var placeName = $('form-place').value.trim();
   var m = id ? getMission(id) : null;
 
   var finish = function (lat, lng) {
     if (m) {
-      m.title = title; m.type = type; m.xp = xp; m.due = due; m.desc = desc;
+      m.title = title; m.type = type; m.xp = xp; m.due = due; m.dueTime = dueTime; m.desc = desc;
       m.place = placeName; m.lat = lat; m.lng = lng;
     } else {
       m = {
         id: uid(), title: title, type: type, xp: xp, place: placeName,
-        lat: lat, lng: lng, due: due, desc: desc, completed: false,
+        lat: lat, lng: lng, due: due, dueTime: dueTime, desc: desc, completed: false,
         hidden: false, /* 0.4.0: las nuevas nacen visibles. */
         createdAt: Date.now(),
         items: title.toLowerCase() === SUPER_TITLE.toLowerCase() ? [] : null
@@ -4739,7 +4846,8 @@ function renderCalendarSuggestions(events, failedCalendars, silent) {
   events.forEach(function (ev, i) {
     var li = document.createElement('li');
     var start = ev.start && (ev.start.dateTime || ev.start.date);
-    var when = start ? start.slice(0, 10) : 'Sin fecha';
+    /* 0.10.0: la sugerencia muestra fecha y hora si el evento la tiene. */
+    var when = start ? start.slice(0, 10) + (ev.start && ev.start.dateTime ? ' ' + ev.start.dateTime.slice(11, 16) : '') : 'Sin fecha';
     var span = document.createElement('span');
     span.textContent = (ev.summary || 'Evento sin título') + ' · ' + when +
       (ev.location ? ' · ' + ev.location : '') +
@@ -4790,6 +4898,9 @@ function addMissionFromEvent(ev) {
      si se agregó. */
   if (missionWithTitleExists(ev.summary || 'Evento sin título')) return false;
   var start = ev.start && (ev.start.dateTime || ev.start.date);
+  /* 0.10.0: la hora del evento (dateTime) se guarda en dueTime; los
+     eventos de día completo (date) quedan sin hora, como las tareas. */
+  var startTime = ev.start && ev.start.dateTime ? ev.start.dateTime.slice(11, 16) : '';
   var m = {
     id: uid(),
     title: ev.summary || 'Evento sin título',
@@ -4803,6 +4914,7 @@ function addMissionFromEvent(ev) {
     lat: null,
     lng: null,
     due: start ? start.slice(0, 10) : '',
+    dueTime: startTime, /* 0.10.0: hora del evento de calendario, si la tiene. */
     desc: ev.description || '',
     completed: false,
     hidden: false, /* 0.4.0: las importadas nacen visibles. */
@@ -4964,6 +5076,7 @@ function addTaskAsMission(task, listTitle) {
     lat: null,
     lng: null,
     due: task.due ? task.due.slice(0, 10) : '',
+    dueTime: '', /* 0.10.0: Google Tasks solo trae fecha, sin hora. */
     desc: task.notes || '',
     completed: false,
     hidden: false, /* 0.4.0: las importadas nacen visibles. */
@@ -5158,6 +5271,13 @@ function init() {
     if (!map) initMap();
     /* Si el login de Google había fallado, reintentar al volver la red. */
     if (gisState === 'failed' && !profile) retryGoogleSignIn();
+  });
+  /* 0.10.0: al volver a la app se re-evalúan los estados por fecha de
+     las misiones programadas (p. ej. si cambió el día y una misión pasó
+     de "a 2 días" a "hoy", su pin aparece a color). Sin temporizador en
+     vivo: basta con re-renderizar al volver. */
+  document.addEventListener('visibilitychange', function () {
+    if (!document.hidden) renderAll();
   });
 
   restoreSession();
