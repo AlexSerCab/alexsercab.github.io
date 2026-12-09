@@ -189,11 +189,19 @@
           <div class="xp-bar"><div id="perfil-fill" class="xp-fill" style="width:0%"></div></div>
         </div>
         <div id="perfil-stats" class="perfil-stats"></div>
-        <div id="google-btn"><button id="btn-google-login" type="button" class="btn btn-primary">INICIAR SESIÓN CON GOOGLE</button></div>
+        <!-- Modo invitado (0.6.0): el inicio de sesión con Google ya NO es
+             un botón rosa grande en PERFIL. El estado normal es INVITADO
+             (todo funciona sin sesión); Google solo se ofrece aquí como
+             opción discreta para importar, y en los paneles de importar.
+             El id btn-google-login se conserva: el listener es el mismo. -->
+        <div id="google-btn" class="google-guest">
+          <p class="hint">COMO INVITADO PUEDES USAR TODO: MAPA, MISIONES Y LUGARES. GOOGLE SOLO SE USA PARA IMPORTAR DE TU CALENDARIO Y TUS LISTAS.</p>
+          <button id="btn-google-login" type="button" class="google-link">CONECTAR GOOGLE PARA IMPORTAR CALENDARIO Y TASKS</button>
+        </div>
         <div id="user-profile" class="user-profile" hidden>
           <button id="btn-logout" type="button">SALIR</button>
         </div>
-        <p class="footer">TUS DATOS VIVEN SOLO EN ESTE DISPOSITIVO. NADA SE SUBE A UN SERVIDOR. · VERSIÓN 0.5.0</p>
+        <p class="footer">TUS DATOS VIVEN SOLO EN ESTE DISPOSITIVO. NADA SE SUBE A UN SERVIDOR. · VERSIÓN 0.6.0</p>
       </div>
     </section>
   </div>
@@ -227,7 +235,11 @@
     <div class="legend-section">
       <h3>CREAR CATEGORÍA</h3>
       <div class="cat-settings">
-        <p class="hint">TOCA UNA CATEGORÍA PARA CAMBIAR SU ICONO. LAS FLECHAS ↑ ↓ CAMBIAN EL ORDEN. EL OJO LA OCULTA (SUS MISIONES TAMPOCO SE VEN) Y LA ✕ LA ELIMINA; LAS 4 BASE SOLO SE PUEDEN OCULTAR.</p>
+        <!-- Un solo botón EDITAR (0.6.0, corrección de Alex: sin lápiz por
+             fila): pone la lista en modo edición y tocar una categoría
+             abre el editor de nombre y color. -->
+        <button id="btn-cat-edit-mode" type="button" class="btn cat-edit-mode-btn">EDITAR</button>
+        <p class="hint">TOCA UNA CATEGORÍA PARA CAMBIAR SU ICONO. CON EL BOTÓN EDITAR PUEDES CAMBIAR SU NOMBRE Y COLOR. LAS FLECHAS ↑ ↓ CAMBIAN EL ORDEN. EL OJO LA OCULTA (SUS MISIONES TAMPOCO SE VEN) Y LA ✕ LA ELIMINA; LAS 4 BASE SOLO SE PUEDEN OCULTAR.</p>
         <div id="cat-list" class="cat-list"></div>
         <!-- Categorías ocultas (0.5.0): sección propia con MOSTRAR por
              fila para restaurarlas; las no-base también se pueden
@@ -244,6 +256,23 @@
           <h3>ICONO DE <span id="icon-picker-name"></span></h3>
           <div id="icon-grid" class="icon-grid"></div>
           <button id="btn-icon-close" type="button" class="btn">CERRAR</button>
+        </div>
+        <!-- Editor de categoría (0.6.0): renombrar y cambiar de color.
+             El icono se cambia con el selector que ya existe (botón
+             CAMBIAR ICONO abre el picker de arriba para esta categoría).
+             El color y el icono se aplican al tocarlos; el nombre se
+             guarda con GUARDAR. -->
+        <div id="cat-editor" class="cat-editor" hidden>
+          <h3>EDITAR CATEGORÍA</h3>
+          <label class="cat-edit-label" for="cat-edit-name">NOMBRE</label>
+          <input id="cat-edit-name" type="text" maxlength="40" autocomplete="off">
+          <p class="cat-edit-label">COLOR</p>
+          <div id="cat-edit-colors" class="cat-edit-colors"></div>
+          <button id="btn-cat-edit-icon" type="button" class="btn">CAMBIAR ICONO</button>
+          <div class="cat-edit-actions">
+            <button id="btn-cat-edit-save" type="button" class="btn btn-primary">GUARDAR</button>
+            <button id="btn-cat-edit-close" type="button" class="btn">CERRAR</button>
+          </div>
         </div>
       </div>
     </div>
@@ -397,6 +426,13 @@
   <section id="cal-suggestions" class="cal-suggestions sheet" hidden>
     <h2>IMPORTAR DESDE GOOGLE CALENDAR</h2>
     <p class="hint">Se leen todos tus calendarios (principal, Social, Novia, Familia, Trabajo…). Elige cuáles agregar como misiones. Nada se agrega sin que lo confirmes.</p>
+    <!-- Puerta de autorización (0.6.0, modo invitado): sin sesión, el
+         panel explica que hay que autorizar Google y ofrece el inicio
+         de sesión AQUÍ, en vez de un aviso seco. -->
+    <div id="cal-auth-gate" class="import-auth-gate" hidden>
+      <p class="hint">PARA LEER TU CALENDARIO HAY QUE AUTORIZAR GOOGLE (SOLO LECTURA). TUS MISIONES SIGUEN SOLO EN ESTE DISPOSITIVO.</p>
+      <button id="btn-cal-auth" type="button" class="btn btn-primary">INICIAR SESIÓN CON GOOGLE</button>
+    </div>
     <ul id="cal-list"></ul>
     <div class="sug-bulk">
       <button id="btn-cal-all" type="button" class="btn btn-primary">AGREGAR TODAS</button>
@@ -409,6 +445,12 @@
   <section id="tasks-suggestions" class="cal-suggestions sheet" hidden>
     <h2>IMPORTAR DESDE GOOGLE TASKS</h2>
     <p class="hint">Elige cuáles agregar como misiones. Las de una lista de compras o súper van directo al botín de "Hacer el súper". Nada se agrega sin que lo confirmes.</p>
+    <!-- Puerta de autorización (0.6.0, modo invitado): igual que en el
+         calendario, el inicio de sesión se ofrece en este panel. -->
+    <div id="tasks-auth-gate" class="import-auth-gate" hidden>
+      <p class="hint">PARA LEER TUS LISTAS HAY QUE AUTORIZAR GOOGLE (SOLO LECTURA). TUS MISIONES SIGUEN SOLO EN ESTE DISPOSITIVO.</p>
+      <button id="btn-tasks-auth" type="button" class="btn btn-primary">INICIAR SESIÓN CON GOOGLE</button>
+    </div>
     <ul id="tasks-list"></ul>
     <div class="sug-bulk">
       <button id="btn-tasks-all" type="button" class="btn btn-primary">AGREGAR TODAS</button>

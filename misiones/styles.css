@@ -1859,6 +1859,61 @@ button { cursor: pointer; }
 .icon-picker { margin-top: 14px; }
 .icon-picker h3 { font-size: 16px; margin-bottom: 8px; }
 
+/* ---------- Modo invitado (0.6.0) ---------- */
+/* PERFIL: la opción de conectar Google es un enlace discreto, no un
+   botón rosa grande. El estado normal es INVITADO. */
+.google-guest { margin-top: 14px; }
+.google-guest .hint { margin-bottom: 8px; }
+.google-link {
+  background: transparent;
+  border: none;
+  padding: 4px 0;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+/* Puerta de autorización dentro de los paneles de importar (0.6.0):
+   explicación + botón, en vez de un aviso seco. */
+.import-auth-gate { margin: 12px 0; }
+.import-auth-gate .hint { margin-bottom: 10px; }
+
+/* ---------- Editor de categoría (0.6.0) ---------- */
+.cat-edit-mode-btn { margin-bottom: 10px; }
+/* En modo edición la fila principal se marca en rosa, para que se vea
+   que tocarla edita en vez de abrir el selector de icono. */
+.cat-row.editing .cat-row-main { border-color: var(--sunset); }
+.cat-editor { margin-top: 14px; }
+.cat-editor h3 { font-size: 16px; margin-bottom: 8px; }
+.cat-edit-label { display: block; font-size: 12px; font-weight: 900; letter-spacing: 0.06em; color: var(--muted); margin: 10px 0 6px; }
+#cat-edit-name {
+  width: 100%;
+  box-sizing: border-box;
+  background: var(--panel-2);
+  color: var(--text);
+  border: 2px solid var(--line);
+  padding: 10px 12px;
+  font-size: 14px;
+}
+.cat-edit-colors { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
+.cat-color-swatch {
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  border: 2px solid rgba(255, 255, 255, 0.35);
+  padding: 0;
+  cursor: pointer;
+  flex: none;
+}
+.cat-color-swatch.active { border-color: #fff; box-shadow: 0 0 10px rgba(255, 45, 120, 0.5); }
+.cat-edit-actions { display: flex; gap: 8px; margin-top: 10px; }
+.cat-edit-actions .btn { flex: 1; }
+
 .icon-grid {
   display: grid;
   grid-template-columns: repeat(5, 1fr);

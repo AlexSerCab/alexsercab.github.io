@@ -5,7 +5,7 @@
 
 'use strict';
 
-var CACHE_NAME = 'misiones-v0.5.0'; /* 0.5.0 (8 dic 2026): misiones sin lugar (pin Casa + listado), crear tocando el mapa (mantener presionado) y lupa de búsqueda de lugar. */
+var CACHE_NAME = 'misiones-v0.6.0'; /* 0.6.0 (8 dic 2026): modo invitado (Google solo al importar, sin botón grande en PERFIL) y editor de categoría (nombre y color). */
 var APP_SHELL = [
   './',
   './index.html',

@@ -105,23 +105,32 @@ function loadCategories() {
     var b = null;
     BASE_CATEGORIES.forEach(function (x) { if (x.id === s.id) b = x; });
     if (b) {
+      /* 0.6.0: el nombre y el color guardados mandan sobre los valores
+         base (el usuario puede renombrar y cambiar de color también las
+         4 base); el color elegido a mano gana sobre el base. Si nunca se
+         editaron, lo guardado ya es el valor base, así que no cambia
+         nada para nadie. */
       categories.push({
         id: b.id,
-        name: b.name,
+        name: s.name || b.name,
         icon: s.icon || b.icon,
-        color: b.color,
+        color: (s.colorSet && s.color) ? s.color : b.color,
+        colorSet: !!s.colorSet,
         base: true,
         hidden: !!s.hidden /* 0.5.0: la oculta sigue oculta al recargar. */
       });
     } else {
       /* 0.1.1: el color fijo por icono (p. ej. Finanzas morado) gana
-         sobre el guardado, para migrar las creadas en la 0.1.0. */
+         sobre el guardado, para migrar las creadas en la 0.1.0. 0.6.0:
+         si el usuario eligió un color a mano (colorSet), ese gana
+         sobre el fijo por icono. */
       var extraIcon = s.icon || iconForName(s.name);
       categories.push({
         id: s.id,
         name: s.name,
         icon: extraIcon,
-        color: CATEGORY_ICON_COLORS[extraIcon] || s.color || CATEGORY_COLOR_PALETTE[0],
+        color: (s.colorSet && s.color) ? s.color : (CATEGORY_ICON_COLORS[extraIcon] || s.color || CATEGORY_COLOR_PALETTE[0]),
+        colorSet: !!s.colorSet,
         base: false,
         hidden: !!s.hidden /* 0.5.0: la oculta sigue oculta al recargar. */
       });
@@ -210,6 +219,116 @@ function setCategoryIcon(catId, iconId) {
   if (!cat || !CATEGORY_ICONS[iconId]) return;
   cat.icon = iconId;
   saveCategories();
+  renderCategorySettings();
+}
+
+/* ---------------- Editor de categoría: nombre y color (0.6.0) ----------------
+ * Un solo botón EDITAR en la sección (corrección de Alex 8 dic 2026:
+ * sin lápiz por fila) pone la lista en modo edición: tocar una
+ * categoría abre un panel en el cajón con el nombre, una paleta de
+ * colores (los que ya usa la app) y el acceso al selector de icono que
+ * ya existe. El color y el icono se aplican al tocarlos (igual que el
+ * picker de icono); el nombre se guarda con GUARDAR.
+ * Renombrar NO cambia el id: el import busca la categoría por el slug
+ * del nombre de la lista o el calendario (ensureCategory y
+ * categoryIdForImport → categoryById(slug)), y ese slug sigue siendo el
+ * id de la categoría renombrada, así que el import la encuentra, no
+ * crea otra ni restaura el nombre viejo. No hace falta un mapa de
+ * renombres aparte: el id es la clave en todo (misiones, filtros,
+ * eliminadas, orden guardado). */
+var catEditorId = null; /* Categoría que se está editando. */
+/* Colores del editor: los 4 de las base + la paleta de extras. */
+var CATEGORY_EDITOR_COLORS = ['#FF2D78', '#2D7DFF', '#FFD60A', '#85BB65'].concat(CATEGORY_COLOR_PALETTE);
+
+function openCategoryEditor(catId) {
+  var cat = categoryById(catId);
+  if (!cat) return;
+  catEditorId = catId;
+  var input = $('cat-edit-name');
+  if (input) input.value = cat.name;
+  renderCatEditColors();
+  var picker = $('icon-picker');
+  if (picker) picker.hidden = true; /* No dos paneles a la vez. */
+  var ed = $('cat-editor');
+  if (ed) {
+    ed.hidden = false;
+    /* 0.4.0 (bug 0.3.0): el editor vive dentro del cajón con scroll; si
+       está bajo el pliegue, bajar hasta él para que quede visible. */
+    if (ed.scrollIntoView) { try { ed.scrollIntoView({ block: 'nearest' }); } catch (e) { /* Seguir. */ } }
+  }
+}
+
+function renderCatEditColors() {
+  var box = $('cat-edit-colors');
+  if (!box) return;
+  var cat = categoryById(catEditorId);
+  box.innerHTML = '';
+  CATEGORY_EDITOR_COLORS.forEach(function (color) {
+    var b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'cat-color-swatch' + (cat && cat.color === color ? ' active' : '');
+    b.style.background = color;
+    b.setAttribute('aria-label', color);
+    b.title = color;
+    b.addEventListener('click', function () { setCategoryColor(catEditorId, color); });
+    box.appendChild(b);
+  });
+}
+
+/* El color se aplica al tocarlo (igual que el icono en el picker); se
+   marca colorSet para que loadCategories() no lo pise con el color
+   fijo por icono (p. ej. Finanzas morado) al recargar. */
+function setCategoryColor(catId, color) {
+  var cat = categoryById(catId);
+  if (!cat) return;
+  cat.color = color;
+  cat.colorSet = true;
+  saveCategories();
+  renderCatEditColors();
+  renderCategorySettings();
+  renderAll();
+}
+
+function saveCategoryName() {
+  var cat = categoryById(catEditorId);
+  if (!cat) return;
+  var input = $('cat-edit-name');
+  var name = input ? (input.value || '').trim() : '';
+  if (!name) { showNotice('EL NOMBRE NO PUEDE QUEDAR VACÍO.'); return; }
+  var dup = null;
+  categories.forEach(function (x) {
+    if (x.id !== cat.id && normKey(x.name) === normKey(name)) dup = x;
+  });
+  if (dup) { showNotice('YA EXISTE UNA CATEGORÍA CON ESE NOMBRE.'); return; }
+  cat.name = name;
+  saveCategories();
+  closeCategoryEditor();
+  renderCategorySettings();
+  renderAll();
+  flash('CATEGORÍA "' + name.toUpperCase() + '" GUARDADA.');
+}
+
+function closeCategoryEditor() {
+  catEditorId = null;
+  var ed = $('cat-editor');
+  if (ed) ed.hidden = true;
+}
+
+/* Modo edición de categorías (0.6.0, corrección de Alex 8 dic 2026: un
+   solo botón EDITAR, sin lápiz por fila; como el modo Editar de
+   misiones de la 0.4.0). En modo edición, tocar una categoría abre el
+   editor (nombre y color); sin él, tocarla abre el selector de icono
+   como siempre. Cerrar el editor no apaga el modo (se puede editar otra
+   categoría); TERMINAR sí. */
+var categoryEditMode = false;
+function toggleCategoryEditMode() {
+  categoryEditMode = !categoryEditMode;
+  var btn = $('btn-cat-edit-mode');
+  if (btn) {
+    btn.textContent = categoryEditMode ? 'TERMINAR' : 'EDITAR';
+    btn.classList.toggle('btn-primary', categoryEditMode);
+  }
+  if (!categoryEditMode) closeCategoryEditor();
   renderCategorySettings();
 }
 
@@ -2244,6 +2363,35 @@ function openTasksImport() {
   importFromTasks();
 }
 
+/* Puerta de autorización en los paneles de importar (0.6.0, modo
+   invitado): sin sesión, el panel explica que hay que autorizar Google
+   (solo lectura) y ofrece el inicio de sesión AHÍ, en vez de un aviso
+   seco. Al llegar los datos reales, la puerta se esconde y vuelven la
+   lista y los botones de agregar. */
+function showImportAuthGate(src) {
+  var box = src === 'cal' ? $('cal-suggestions') : $('tasks-suggestions');
+  var gate = src === 'cal' ? $('cal-auth-gate') : $('tasks-auth-gate');
+  var list = src === 'cal' ? $('cal-list') : $('tasks-list');
+  if (!box) return;
+  if (gate) gate.hidden = false;
+  if (list) list.hidden = true;
+  var bulk = box.querySelector('.sug-bulk');
+  if (bulk) bulk.hidden = true;
+  box.hidden = false;
+}
+
+function hideImportAuthGate(src) {
+  var box = src === 'cal' ? $('cal-suggestions') : $('tasks-suggestions');
+  var gate = src === 'cal' ? $('cal-auth-gate') : $('tasks-auth-gate');
+  var list = src === 'cal' ? $('cal-list') : $('tasks-list');
+  if (gate) gate.hidden = true;
+  if (list) list.hidden = false;
+  if (box) {
+    var bulk = box.querySelector('.sug-bulk');
+    if (bulk) bulk.hidden = false;
+  }
+}
+
 /* Conteo de pendientes por fuente (0.2.0): lo que se puede importar
    todavía (sin duplicados; en el súper, lo que no está en el botín). */
 function pendingCalendarCount() {
@@ -2334,13 +2482,17 @@ function renderCategorySettings() {
       hiddenCount++;
       if (!hiddenList) return;
       var hrow = document.createElement('div');
-      hrow.className = 'cat-row';
+      hrow.className = 'cat-row' + (categoryEditMode ? ' editing' : '');
       hrow.setAttribute('data-category-id', c.id);
-      var hmain = document.createElement('div');
+      /* 0.6.0: en modo edición la fila oculta también se puede editar: su
+         zona principal es un botón que abre el editor. */
+      var hmain = document.createElement(categoryEditMode ? 'button' : 'div');
+      hmain.type = 'button';
       hmain.className = 'cat-row-main';
       hmain.innerHTML = '<span class="cat-row-icon">' + categoryIcon(c.id) + '</span>' +
         '<span class="cat-row-name">' + esc(c.name) + '</span>' +
         '<span class="cat-row-color" style="background:' + esc(c.color) + '"></span>';
+      if (categoryEditMode) hmain.addEventListener('click', function () { openCategoryEditor(c.id); });
       hrow.appendChild(hmain);
       var show = document.createElement('button');
       show.type = 'button';
@@ -2363,7 +2515,7 @@ function renderCategorySettings() {
     }
     var vIdx = visible.indexOf(c);
     var row = document.createElement('div');
-    row.className = 'cat-row';
+    row.className = 'cat-row' + (categoryEditMode ? ' editing' : '');
     row.setAttribute('data-category-id', c.id);
     var main = document.createElement('button');
     main.type = 'button';
@@ -2371,7 +2523,12 @@ function renderCategorySettings() {
     main.innerHTML = '<span class="cat-row-icon">' + categoryIcon(c.id) + '</span>' +
       '<span class="cat-row-name">' + esc(c.name) + '</span>' +
       '<span class="cat-row-color" style="background:' + esc(c.color) + '"></span>';
-    main.addEventListener('click', function () { openIconPicker(c.id); });
+    /* 0.6.0 (corrección de Alex: sin lápiz por fila): en modo edición,
+       tocar la fila abre el editor (nombre y color); sin modo edición,
+       tocarla abre el selector de icono como siempre. */
+    main.addEventListener('click', function () {
+      if (categoryEditMode) openCategoryEditor(c.id); else openIconPicker(c.id);
+    });
     row.appendChild(main);
     var order = document.createElement('div');
     order.className = 'cat-row-order';
@@ -4133,8 +4290,10 @@ function renderUserBox() {
       if (ai) ai.hidden = false;
     }
   }
-  /* El botón de login se ve cuando NO hay token vigente: sin sesión, o
-     con la sesión caducada (para volver a autorizar sin pelear). */
+  /* La opción de conectar Google se ve cuando NO hay token vigente: sin
+     sesión, o con la sesión caducada (para volver a autorizar sin
+     pelear). 0.6.0: ya no es un botón rosa grande, es un enlace discreto
+     en PERFIL; el id google-btn se conserva. */
   var gb = $('google-btn');
   if (gb) gb.hidden = googleTokenValid();
 }
@@ -4307,7 +4466,9 @@ function initGoogleAuth() {
         pendingGoogleAction = null;
         clearGoogleToken();
         renderUserBox();
-        showNotice('NO SE PUDO AUTORIZAR GOOGLE (CALENDARIO Y TASKS). TOCA "INICIAR SESIÓN CON GOOGLE" PARA VOLVER A AUTORIZAR.');
+        /* 0.6.0: el botón grande ya no existe en PERFIL; la re-autorización
+           se ofrece desde PERFIL (opción discreta) o al importar. */
+        showNotice('NO SE PUDO AUTORIZAR GOOGLE (CALENDARIO Y TASKS). VUELVE A INTENTARLO DESDE PERFIL O AL IMPORTAR.');
         return;
       }
       saveGoogleToken(resp);
@@ -4349,10 +4510,9 @@ function maybeRenewGoogleToken() {
 }
 
 function importFromCalendar() {
-  if (!profile) {
-    showNotice('INICIA SESIÓN CON GOOGLE PRIMERO PARA LEER TU CALENDARIO.');
-    return;
-  }
+  /* 0.6.0 (modo invitado): sin sesión no hay aviso seco; el panel
+     explica y ofrece el inicio de sesión en el propio panel. */
+  if (!profile) { showImportAuthGate('cal'); return; }
   /* Con la sesión persistente, esto ya no pide nada: el token guardado
      sigue vigente y se importa directo. */
   if (googleTokenValid()) { fetchCalendarEvents(); return; }
@@ -4438,6 +4598,7 @@ var calSuggestions = [];
 var taskSuggestions = [];
 
 function renderCalendarSuggestions(events, failedCalendars, silent) {
+  hideImportAuthGate('cal'); /* 0.6.0: llegaron datos reales. */
   var box = $('cal-suggestions');
   var ul = $('cal-list');
   ul.innerHTML = '';
@@ -4529,10 +4690,9 @@ function addMissionFromEvent(ev) {
 
 /* ---------------- Google Tasks (solo lectura) ---------------- */
 function importFromTasks() {
-  if (!profile) {
-    showNotice('INICIA SESIÓN CON GOOGLE PRIMERO PARA LEER TUS TASKS.');
-    return;
-  }
+  /* 0.6.0 (modo invitado): igual que el calendario, la puerta de
+     autorización vive en el propio panel. */
+  if (!profile) { showImportAuthGate('tasks'); return; }
   if (googleTokenValid()) { fetchTaskLists(); return; }
   if (!googleAuthClient) {
     showNotice('EL CLIENTE DE GOOGLE NO ESTÁ LISTO (REVISA LA CONEXIÓN).');
@@ -4551,7 +4711,9 @@ function tasksApiDisabledNotice() {
 function googleTokenRevoked() {
   clearGoogleToken();
   renderUserBox();
-  showNotice('TU AUTORIZACIÓN DE GOOGLE CADUCÓ O FUE REVOCADA: TOCA "INICIAR SESIÓN CON GOOGLE" PARA VOLVER A AUTORIZAR. TUS MISIONES GUARDADAS SIGUEN EN ESTE DISPOSITIVO.');
+  /* 0.6.0: el botón grande ya no existe en PERFIL; la re-autorización
+     se ofrece desde PERFIL (opción discreta) o al importar. */
+  showNotice('TU AUTORIZACIÓN DE GOOGLE CADUCÓ O FUE REVOCADA: VUELVE A CONECTAR GOOGLE DESDE PERFIL O AL IMPORTAR. TUS MISIONES GUARDADAS SIGUEN EN ESTE DISPOSITIVO.');
 }
 
 function fetchTaskLists(silent) {
@@ -4686,6 +4848,7 @@ function addTaskAsMission(task, listTitle) {
 }
 
 function renderTasksSuggestions(listsWithTasks, silent) {
+  hideImportAuthGate('tasks'); /* 0.6.0: llegaron datos reales. */
   var box = $('tasks-suggestions');
   var ul = $('tasks-list');
   ul.innerHTML = '';
@@ -4975,6 +5138,24 @@ function init() {
   $('btn-google-login').addEventListener('click', function () {
     requestGoogleAccess({ prompt: 'consent' }, null);
   });
+
+  /* Puertas de autorización en los paneles de importar (0.6.0, modo
+     invitado): mismo flujo de autorización, con la importación
+     pendiente para que al autorizar se lea esa fuente. */
+  $('btn-cal-auth').addEventListener('click', function () {
+    requestGoogleAccess({ prompt: 'consent' }, 'calendar');
+  });
+  $('btn-tasks-auth').addEventListener('click', function () {
+    requestGoogleAccess({ prompt: 'consent' }, 'tasks');
+  });
+
+  /* Editor de categoría (0.6.0): nombre y color; el icono se cambia con
+     el selector que ya existe. Un solo botón EDITAR (sin lápiz por fila)
+     pone la lista en modo edición. */
+  $('btn-cat-edit-mode').addEventListener('click', toggleCategoryEditMode);
+  $('btn-cat-edit-icon').addEventListener('click', function () { if (catEditorId) openIconPicker(catEditorId); });
+  $('btn-cat-edit-save').addEventListener('click', saveCategoryName);
+  $('btn-cat-edit-close').addEventListener('click', closeCategoryEditor);
 
   /* Llave de Mapbox (0.2.1: la llave vive en la sección API KEY del cajón). */
   $('btn-nokey-add').addEventListener('click', showKeyPrompt);
