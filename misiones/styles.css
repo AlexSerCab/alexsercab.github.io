@@ -2223,6 +2223,7 @@ button { cursor: pointer; }
 }
 
 .perfil-avatar-wrap {
+  position: relative;
   width: 84px;
   height: 84px;
   margin: 0 auto 10px;
@@ -2369,3 +2370,169 @@ button { cursor: pointer; }
 }
 .panel-photo-actions { display: flex; gap: 8px; }
 .panel-photo-actions .btn { flex: 1; text-align: center; }
+
+/* ---------- 0.13.0: modo demo, descubrimiento, equipos, economía ---------- */
+/* Interruptores del modo demo y por pieza (cajón): filas con casilla. */
+.demo-toggle-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 13px;
+  font-weight: 900;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  padding: 8px 0;
+  cursor: pointer;
+}
+.demo-toggle-row input[type="checkbox"] {
+  width: 20px;
+  height: 20px;
+  accent-color: #ff2d78;
+  cursor: pointer;
+  flex: none;
+}
+.demo-toggle-row input[type="checkbox"]:disabled + span { opacity: 0.45; }
+
+/* Descubrimiento: fila por evento (costo, título, lugar/fechas, descripción). */
+.discovery-list { display: flex; flex-direction: column; gap: 10px; }
+.discovery-row {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 10px;
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+}
+.discovery-cost {
+  flex: none;
+  font-weight: 900;
+  color: #000;
+  background: var(--sunset);
+  border-radius: 6px;
+  padding: 4px 8px;
+  font-size: 12px;
+}
+.discovery-info { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.discovery-name { font-weight: 900; text-transform: uppercase; font-size: 13px; }
+.discovery-meta { font-size: 11px; color: var(--muted); text-transform: uppercase; }
+.discovery-desc { font-size: 12px; color: var(--text); }
+.discovery-row .mission-popup-actions { margin-top: 8px; }
+
+/* Equipos: tabla de posiciones y tarjetas con miembros y asignación. */
+.teams-list { display: flex; flex-direction: column; gap: 10px; }
+.teams-table { border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+.teams-table-head {
+  font-size: 12px;
+  font-weight: 900;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  padding: 8px 10px;
+  background: var(--sunset);
+  color: #000;
+}
+.teams-table-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  padding: 8px 10px;
+  border-top: 1px solid var(--line);
+  font-size: 13px;
+}
+.teams-pos { font-weight: 900; color: var(--sunset); flex: none; width: 24px; }
+.teams-name { flex: 1; font-weight: 700; text-transform: uppercase; }
+.teams-xp { font-weight: 900; color: var(--xp); }
+.team-card { border: 1px solid var(--line); border-radius: 10px; padding: 10px; }
+.team-card-head { display: flex; gap: 8px; align-items: center; }
+.team-card-name { font-weight: 900; text-transform: uppercase; font-size: 13px; }
+.team-principal {
+  font-size: 10px;
+  font-weight: 900;
+  color: #000;
+  background: var(--sunset);
+  border-radius: 4px;
+  padding: 2px 6px;
+}
+.team-card-meta { font-size: 12px; color: var(--muted); margin: 6px 0; text-transform: uppercase; }
+.team-assign-select {
+  width: 100%;
+  margin: 6px 0;
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 8px;
+  font-size: 13px;
+}
+.team-suggestions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.team-suggest { font-size: 11px; padding: 6px 8px; }
+
+/* Tienda (vista RANGOS): fila por objeto con su botón de compra/equipar. */
+.shop-list { display: flex; flex-direction: column; gap: 8px; }
+.shop-row {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 10px;
+}
+.shop-info { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.shop-name { font-weight: 900; text-transform: uppercase; font-size: 13px; }
+.shop-meta { font-size: 11px; color: var(--muted); text-transform: uppercase; }
+.shop-row .btn { flex: none; }
+
+/* Pins de eventos descubiertos: píldora oscura con el costo en rosa. */
+.event-pin {
+  background: rgba(11, 8, 18, 0.95);
+  border: 2px solid var(--sunset);
+  color: var(--sunset);
+  font-weight: 900;
+  font-size: 11px;
+  border-radius: 999px;
+  padding: 4px 8px;
+  cursor: pointer;
+  touch-action: manipulation;
+  white-space: nowrap;
+}
+
+/* Encargo de élite en la ficha del lugar: mismo bloque que encargo/reto. */
+.place-popup-elite {
+  border-top: 1px solid var(--line);
+  padding-top: 10px;
+  margin-top: 10px;
+}
+.place-popup-elite .place-popup-offer-title { color: #ffd60a; }
+
+/* Avatar comprado y título en PERFIL. */
+.perfil-avatar-badge {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: var(--sunset);
+  color: #000;
+  font-weight: 900;
+  font-size: 14px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 2px solid #0b0812;
+}
+.perfil-title {
+  font-size: 12px;
+  font-weight: 900;
+  color: var(--sunset);
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  margin-top: 4px;
+}
+
+/* Skins de pin compradas en la tienda (sin degradados: colores sólidos). */
+#app[data-pin-skin="pin-dorado"] .map-pin { background: #ffd60a !important; color: #000; }
+#app[data-pin-skin="pin-neon"] .map-pin { background: #ff2d78 !important; box-shadow: 0 0 0 3px rgba(255, 45, 120, 0.45), 0 2px 8px rgba(0, 0, 0, 0.7); }
+
+/* Marcos de perfil comprados en la tienda. */
+#app[data-frame="marco-rosa"] .perfil-card { border: 2px solid var(--sunset); }
+#app[data-frame="marco-dorado"] .perfil-card { border: 2px solid #ffd60a; }

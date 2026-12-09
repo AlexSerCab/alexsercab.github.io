@@ -714,7 +714,9 @@ function totalXP() {
   var t = 0;
   for (var i = 0; i < missions.length; i++) {
     var m = missions[i];
-    if (m.completed) t += (m.xp || XP_PER_MISSION);
+    /* 0.13.0: una misión completada con el boost de XP activo cuenta
+       +50% de su XP (bandera m.boosted, puesta al completarla). */
+    if (m.completed) t += (m.xp || XP_PER_MISSION) + (m.boosted ? Math.round((m.xp || XP_PER_MISSION) / 2) : 0);
     if (m.items) {
       for (var j = 0; j < m.items.length; j++) {
         if (m.items[j].done) t += XP_PER_ITEM;
@@ -725,7 +727,52 @@ function totalXP() {
   return t;
 }
 
-function levelFor(xp) { return Math.floor(xp / 100) + 1; }
+function levelForLinear(xp) { return Math.floor(xp / 100) + 1; }
+
+/* ---------------- Curva de nivel exigente (0.13.0) ----------------
+ * Coste del paso de nivel N a N+1 (XP que cuesta subir): 1→2: 100,
+ * 2→3: 250, 3→4: 450, 4→5: 700, 5→6: 1.000, 6→7: 1.350, 7→8: 1.750,
+ * 8→9: 2.200, 9→10: 2.700, 10→11: 3.000, 11→12: 3.500, 12→13: 4.000
+ * y +500 por nivel a partir de ahí. Llegar al nivel 10 exige 10.500 XP
+ * acumulados: con misiones de 10–50 XP son meses, no días. La curva
+ * solo aplica con el modo demo encendido y su interruptor encendido;
+ * con demo apagado los niveles siguen la fórmula lineal anterior
+ * (XP/100 + 1), sin cambiar nada de lo que existe hoy. Los rangos
+ * (NOVATO 1, APRENDIZ 2, CALLEJERO 4, VETERANO 6, ÉLITE 8, MAESTRO 10,
+ * LEYENDA 12) siguen como hitos con nombre sobre el nivel. */
+var XP_LEVEL_STEPS = [100, 250, 450, 700, 1000, 1350, 1750, 2200, 2700, 3000, 3500, 4000];
+function xpStepCost(level) {
+  if (level < 1) level = 1;
+  if (level <= XP_LEVEL_STEPS.length) return XP_LEVEL_STEPS[level - 1];
+  return 4000 + 500 * (level - XP_LEVEL_STEPS.length);
+}
+function xpThresholdForLevel(level) {
+  var t = 0;
+  for (var i = 1; i < level; i++) t += xpStepCost(i);
+  return t;
+}
+function levelForCurve(xp) {
+  var lvl = 1;
+  while (xp >= xpThresholdForLevel(lvl + 1)) lvl++;
+  return lvl;
+}
+function levelFor(xp) {
+  return (typeof demoModeOn !== 'undefined' && demoModeOn && typeof economyConfig !== 'undefined' && economyConfig && economyConfig.xpCurve) ? levelForCurve(xp) : levelForLinear(xp);
+}
+/* Progreso dentro del nivel actual, con la fórmula que esté activa
+   (curva con demo, lineal sin demo): { level, into, step }. */
+function levelProgress(xp) {
+  var lvl = levelFor(xp);
+  if (typeof demoModeOn !== 'undefined' && demoModeOn && typeof economyConfig !== 'undefined' && economyConfig && economyConfig.xpCurve) {
+    return { level: lvl, into: xp - xpThresholdForLevel(lvl), step: xpStepCost(lvl) };
+  }
+  return { level: lvl, into: xp % 100, step: 100 };
+}
+/* XP que faltan para llegar a un nivel objetivo, con la fórmula activa. */
+function xpToLevel(targetLevel) {
+  if (typeof demoModeOn !== 'undefined' && demoModeOn && typeof economyConfig !== 'undefined' && economyConfig && economyConfig.xpCurve) return xpThresholdForLevel(targetLevel);
+  return (targetLevel - 1) * 100;
+}
 
 /* Rangos (0.2.0, vista RANGOS): nombres por nivel, con datos reales
    de la app (XP total y nivel). Sin inventar progreso: el siguiente
@@ -774,11 +821,17 @@ function renderPerfilStats(active, done) {
   if (!box) return;
   var total = missions.length;
   var xp = totalXP();
-  box.innerHTML =
+  var html =
     '<div class="perfil-stat"><div class="perfil-stat-num">' + active + '</div><div class="perfil-stat-label">ACTIVAS</div></div>' +
     '<div class="perfil-stat"><div class="perfil-stat-num">' + done + '</div><div class="perfil-stat-label">COMPLETADAS</div></div>' +
     '<div class="perfil-stat"><div class="perfil-stat-num">' + total + '</div><div class="perfil-stat-label">TOTAL</div></div>' +
     '<div class="perfil-stat"><div class="perfil-stat-num">' + xp + '</div><div class="perfil-stat-label">XP TOTAL</div></div>';
+  /* 0.13.0: el saldo de dinero se ve en PERFIL, solo con demo encendido. */
+  if (typeof demoModeOn !== 'undefined' && demoModeOn && typeof economyConfig !== 'undefined' && economyConfig && economyConfig.money && typeof economy !== 'undefined' && economy) {
+    html += '<div class="perfil-stat"><div class="perfil-stat-num">$' + economy.money + '</div><div class="perfil-stat-label">DINERO</div></div>' +
+      '<div class="perfil-stat"><div class="perfil-stat-num">' + economy.streak.count + '</div><div class="perfil-stat-label">RACHA (DÍAS)</div></div>';
+  }
+  box.innerHTML = html;
 }
 
 /* El HUD viejo (nivel y XP en la barra superior) ya no existe (0.2.0,
@@ -796,7 +849,9 @@ function renderHUD() {
     if (isCategoryHidden(missions[i].type)) continue;
     if (missions[i].completed) done++; else active++;
   }
-  var pct = xp % 100;
+  var pct = 0;
+  var prog = levelProgress(xp);
+  pct = prog.step > 0 ? Math.round(100 * prog.into / prog.step) : 0;
   setText('rangos-level', String(lvl));
   setText('rangos-rank', rank.name);
   setText('rangos-xp', String(xp));
@@ -806,8 +861,11 @@ function renderHUD() {
   for (var i = 0; i < RANKS.length; i++) {
     if (RANKS[i].level > lvl) { next = RANKS[i]; break; }
   }
-  setText('rangos-next', next ? ('TE FALTAN ' + ((next.level - 1) * 100 - xp) + ' XP PARA ' + next.name) : 'RANGO MÁXIMO ALCANZADO');
+  setText('rangos-next', next ? ('TE FALTAN ' + Math.max(0, xpToLevel(next.level) - xp) + ' XP PARA ' + next.name) : 'RANGO MÁXIMO ALCANZADO');
   setText('rangos-counts', active + '/' + (active + done) + ' activas · ' + done + ' completadas');
+  /* 0.13.0: dinero y racha en RANGOS (solo con demo encendido). */
+  var econReady = (typeof economy !== 'undefined' && economy && typeof demoModeOn !== 'undefined' && demoModeOn && typeof economyConfig !== 'undefined' && economyConfig && economyConfig.money);
+  setText('rangos-money', econReady ? ('DINERO $' + economy.money + ' · RACHA ' + economy.streak.count + ' DÍA' + (economy.streak.count === 1 ? '' : 'S') + ' · NIVEL ' + lvl + ' (' + prog.into + '/' + prog.step + ' XP)') : '');
   setText('perfil-level', String(lvl));
   setText('perfil-xp', String(xp));
   var pf = $('perfil-fill');
@@ -815,6 +873,12 @@ function renderHUD() {
   setText('user-name', profile ? profile.name : 'INVITADO');
   renderRankList(lvl);
   renderPerfilStats(active, done);
+  renderShop();
+  renderAchievements();
+  renderDemoSection();
+  renderDiscoveryList();
+  renderTeams();
+  applyEquipped();
 }
 
 /* NEW QUEST (foto de Jess Yin que inspiró la app): misión creada hace
@@ -1822,6 +1886,7 @@ function openPlacePopup(p) {
      por el flujo real: encargo con ACEPTAR / RECHAZAR y reto bonus. */
   box.appendChild(placeErrandBlock(p));
   box.appendChild(placeChallengeBlock(p));
+  box.appendChild(placeEliteBlock(p)); /* 0.13.0: encargo de élite (nivel 8+). */
   var actions = document.createElement('div');
   actions.className = 'mission-popup-actions';
   var errLine = document.createElement('p');
@@ -2277,11 +2342,24 @@ function placeErrandBlock(p) {
 }
 
 /* Bloque del reto bonus en la ficha del lugar (prototipo premium).
-   Sin interruptor encendido no se muestra; la 0.13.0 lo conectará al
-   modo demo (con candado "Premium" cuando esté apagado). */
+   Con el modo demo APAGADO el reto aparece con candado "Premium" (sin
+   botones): nada de lo que existe se bloquea, pero el reto es premium
+   y solo se prueba con el demo encendido. Con demo encendido y su
+   interruptor propio apagado no se muestra, como en la 0.12.0. */
 function placeChallengeBlock(p) {
   var wrap = document.createElement('div');
   wrap.className = 'place-popup-challenge';
+  if (typeof demoModeOn === 'undefined' || !demoModeOn) {
+    var lockTitle = document.createElement('p');
+    lockTitle.className = 'place-popup-offer-title';
+    lockTitle.textContent = 'RETO BONUS · PREMIUM';
+    var lockDesc = document.createElement('p');
+    lockDesc.className = 'mission-popup-desc';
+    lockDesc.textContent = 'LOS RETOS BONUS SON PREMIUM. ACTIVA EL MODO DEMO EN EL MENÚ PARA PROBARLOS.';
+    wrap.appendChild(lockTitle);
+    wrap.appendChild(lockDesc);
+    return wrap;
+  }
   if (!bonusChallengesOn) return wrap;
   var ch = challengeFor(p);
   if (!ch) return wrap;
@@ -2362,6 +2440,16 @@ function attachMissionPhoto(m, dataUrl) {
   }
   m.photoRef = true;
   saveMissions();
+  /* 0.13.0: la foto es la verificación del encargo: adjuntarla a un
+     encargo o reto ya completado paga +$25 de bonus, una sola vez. */
+  if (m.catalogRef && m.completed && typeof economyPieceOn === 'function' &&
+      economyPieceOn('money') && typeof economy !== 'undefined' && economy &&
+      !economy.photoBonus[m.id]) {
+    economy.photoBonus[m.id] = true;
+    economy.money += 25;
+    saveEconomy();
+    flash('FOTO VERIFICADA: +$25 · SALDO $' + economy.money);
+  }
   return true;
 }
 function removeMissionPhoto(m) {
@@ -2417,12 +2505,818 @@ function renderPhotoSection(m) {
   if (input) input.value = '';
 }
 
-/* Gancho para la economía (0.13.0): los encargos dan dinero según la
-   economía aprobada, pero la economía llega en la 0.13.0. Aquí se
-   conectará el pago en dinero sin rehacer los encargos. Por ahora el
-   encargo da solo su XP (como cualquier misión). */
+/* ================ 0.13.0: MODO DEMO + DESCUBRIMIENTO + GRUPOS + ECONOMÍA ================
+ * Segundo paquete por afinidad de la serie demo (decisión de Alex 9 dic
+ * 2026, 13:07). Todo es prototipo LOCAL con datos de prueba: el gating
+ * real será en servidor más adelante. Con el modo demo APAGADO la app es
+ * la versión gratuita (todo lo de hoy sigue gratis y sin cambios, y nada
+ * de lo que existe se bloquea jamás); con él ENCENDIDO se desbloquean
+ * los prototipos premium. Cada pieza de economía tiene además su propio
+ * interruptor (misiones:economy-config), para que Alex decida después
+ * qué va encendido en gratuita, premium o demo. Sin niebla, pagos
+ * reales, sincronización entre dispositivos, push real ni búsqueda de
+ * eventos con IA. */
+var demoModeOn = false; /* Interruptor local en el menú; APAGADO por defecto. */
+var economyConfig = { xpCurve: true, money: true, shop: true, eliteErrands: true };
+var economy = null; /* Se carga en loadEconomy(); null hasta entonces. */
+var teams = [];
+var events = [];
+var eventsLoaded = false;
+var eventsLoading = false;
+var eventById = {};
+var rejectedEvents = [];
+var eventMarkers = {};
+function economyKey() { return 'misiones:economy:' + userId; }
+function defaultEconomy() {
+  return { money: 0, owned: {}, equipped: { avatar: null, title: null, pinSkin: null, frame: null },
+    consumables: { streakShield: 0 }, streak: { lastDay: '', count: 0 },
+    paid: {}, photoBonus: {}, achievements: [], xpBoostUntil: 0 };
+}
+function loadEconomy() {
+  economy = defaultEconomy();
+  try {
+    var raw = localStorage.getItem(economyKey());
+    if (raw) {
+      var s = JSON.parse(raw);
+      if (s && typeof s === 'object') {
+        if (typeof s.money === 'number') economy.money = s.money;
+        if (s.owned && typeof s.owned === 'object') economy.owned = s.owned;
+        if (s.equipped && typeof s.equipped === 'object') economy.equipped = s.equipped;
+        if (s.consumables && typeof s.consumables === 'object') economy.consumables = s.consumables;
+        if (s.streak && typeof s.streak === 'object') economy.streak = s.streak;
+        if (s.paid && typeof s.paid === 'object') economy.paid = s.paid;
+        if (s.photoBonus && typeof s.photoBonus === 'object') economy.photoBonus = s.photoBonus;
+        if (Array.isArray(s.achievements)) economy.achievements = s.achievements;
+        if (typeof s.xpBoostUntil === 'number') economy.xpBoostUntil = s.xpBoostUntil;
+      }
+    }
+  } catch (e) { /* Empezar desde cero. */ }
+}
+function saveEconomy() {
+  if (!economy) return;
+  try { localStorage.setItem(economyKey(), JSON.stringify(economy)); } catch (e) { /* Ignorar. */ }
+}
+function loadDemoMode() {
+  try { demoModeOn = localStorage.getItem('misiones:demo-mode') === '1'; } catch (e) { demoModeOn = false; }
+  try {
+    var raw = localStorage.getItem('misiones:economy-config');
+    if (raw) {
+      var c = JSON.parse(raw);
+      if (c && typeof c === 'object') {
+        for (var k in economyConfig) { if (typeof c[k] === 'boolean') economyConfig[k] = c[k]; }
+      }
+    }
+  } catch (e) { /* Config por defecto. */ }
+  loadBonusChallenges();
+}
+function setDemoMode(on) {
+  demoModeOn = !!on;
+  try { localStorage.setItem('misiones:demo-mode', demoModeOn ? '1' : '0'); } catch (e) { /* Ignorar. */ }
+  if (demoModeOn) {
+    setBonusChallenges(true); /* Al encender el demo, los retos se desbloquean. */
+    loadTeams();
+    seedDemoTeams();
+  }
+  renderAll();
+}
+/* Una pieza de economía solo está activa con el modo demo encendido Y
+   su interruptor encendido: así Alex decide después qué va en gratuita,
+   premium o demo, pieza por pieza. */
+function economyPieceOn(key) {
+  return demoModeOn && economyConfig[key] === true;
+}
+function setEconomyPiece(key, on) {
+  if (!(key in economyConfig)) return false;
+  economyConfig[key] = !!on;
+  try { localStorage.setItem('misiones:economy-config', JSON.stringify(economyConfig)); } catch (e) { /* Ignorar. */ }
+  renderAll();
+  return true;
+}
+function renderDemoSection() {
+  var t = $('demo-toggle');
+  if (t) t.checked = demoModeOn;
+  var keys = ['xpCurve', 'money', 'shop', 'eliteErrands'];
+  for (var i = 0; i < keys.length; i++) {
+    var el = $('cfg-' + keys[i]);
+    if (el) { el.checked = economyConfig[keys[i]]; el.disabled = !demoModeOn; }
+  }
+}
+
+/* ---------------- Dinero (0.13.0) ----------------
+ * Reparto decidido en esta versión (ver spec, ítem 78): el encargo da
+ * su XP de misión (150) más 50–150 de dinero (determinista por lugar y
+ * plantilla); el reto bonus de X XP (100–300) da X XP y la mitad de X
+ * en dinero (50–150); el encargo de élite da 300 XP y 150–300 de
+ * dinero; el evento descubierto da solo su XP (150), sin dinero.
+ * Anti-farmer: cada misión paga UNA sola vez (economy.paid): reabrir y
+ * volver a completar un encargo no vuelve a pagar. */
+function errandTemplateById(id) {
+  for (var t in ERRAND_TEMPLATES) {
+    var list = ERRAND_TEMPLATES[t];
+    for (var i = 0; i < list.length; i++) { if (list[i].id === id) return list[i]; }
+  }
+  return null;
+}
+function challengeById(id) {
+  for (var t in BONUS_CHALLENGES) {
+    var list = BONUS_CHALLENGES[t];
+    for (var i = 0; i < list.length; i++) { if (list[i].id === id) return list[i]; }
+  }
+  return null;
+}
+function errandMoneyFor(place, template) { return 50 + (hashStr(place.id + ':' + template.id) % 101); }
+function challengeMoneyFor(ch) { return Math.round((ch.xp || 100) / 2); }
+function eliteMoneyFor(place) { return 150 + (hashStr((place.id || 'x') + ':elite') % 151); }
+
+/* Gancho de dinero (0.12.0 → 0.13.0): los encargos dan dinero según la
+   economía aprobada, conectado aquí sin rehacer los encargos. Se llama
+   desde completeMission() cuando la misión tiene catalogRef. */
 function onErrandComplete(m) {
-  /* 0.12.0: sin economía todavía; la 0.13.0 implementa el pago aquí. */
+  if (!economyPieceOn('money') || !economy) return;
+  var c = m.catalogRef;
+  if (!c) return;
+  if (economy.paid[m.id]) return; /* Anti-farmer: cada misión paga una sola vez. */
+  var amount = 0;
+  if (c.kind === 'errand') {
+    var p = placeById[c.placeId];
+    var tpl = p ? errandTemplateFor(p) : errandTemplateById(c.templateId);
+    amount = (p && tpl) ? errandMoneyFor(p, tpl) : 100;
+  } else if (c.kind === 'challenge') {
+    var ch = challengeById(c.templateId);
+    amount = ch ? challengeMoneyFor(ch) : 50;
+  } else if (c.kind === 'elite') {
+    amount = eliteMoneyFor(placeById[c.placeId] || { id: c.placeId });
+  } else {
+    return; /* Evento descubierto: solo XP, sin dinero. */
+  }
+  if (amount > 0) {
+    economy.paid[m.id] = true;
+    economy.money += amount;
+    saveEconomy();
+    flash('+' + amount + ' DE DINERO POR EL ENCARGO · SALDO $' + economy.money);
+  }
+}
+
+/* ---------------- Racha y boost (0.13.0) ---------------- */
+function dayStr(d) {
+  return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+}
+function dayDiffDays(fromStr, toStr) {
+  var a = fromStr.split('-'), b = toStr.split('-');
+  var da = new Date(+a[0], +a[1] - 1, +a[2]).getTime();
+  var db = new Date(+b[0], +b[1] - 1, +b[2]).getTime();
+  return Math.round((db - da) / 86400000);
+}
+function economyOnMissionComplete(m) {
+  if (!demoModeOn || !economy) return;
+  /* Boost de XP 24 h: la misión completada con boost activo marca
+     m.boosted y totalXP() le suma +50% de su XP. */
+  if (economyConfig.money && economy.xpBoostUntil && Date.now() < economy.xpBoostUntil) {
+    m.boosted = true;
+    saveMissions();
+  }
+  var today = dayStr(new Date());
+  if (economy.streak.lastDay !== today) {
+    if (!economy.streak.lastDay) {
+      economy.streak.count = 1;
+    } else {
+      var diff = dayDiffDays(economy.streak.lastDay, today);
+      if (diff === 1) {
+        economy.streak.count++;
+      } else if (diff === 2 && economy.consumables.streakShield > 0) {
+        /* Hueco de un día exacto con escudo: se consume un escudo y la
+           racha sigue. Sin escudo, la racha se reinicia. */
+        economy.consumables.streakShield--;
+        economy.streak.count++;
+        flash('PROTECCIÓN DE RACHA USADA: TU RACHA SIGUE.');
+      } else {
+        economy.streak.count = 1;
+      }
+    }
+    economy.streak.lastDay = today;
+  }
+  saveEconomy();
+  checkAchievements();
+}
+
+/* ---------------- Logros / insignias (0.13.0) ---------------- */
+var ACHIEVEMENTS = [
+  { id: 'primera', name: 'Primera misión', test: function () { return missions.some(function (m) { return m.completed; }); } },
+  { id: 'diez', name: '10 misiones completadas', test: function () { var n = 0; missions.forEach(function (m) { if (m.completed) n++; }); return n >= 10; } },
+  { id: 'nivel5', name: 'Nivel 5', test: function () { return levelFor(totalXP()) >= 5; } },
+  { id: 'primer-encargo', name: 'Primer encargo', test: function () { return missions.some(function (m) { return m.completed && m.catalogRef && m.catalogRef.kind === 'errand'; }); } },
+  { id: 'primer-reto', name: 'Primer reto', test: function () { return missions.some(function (m) { return m.completed && m.catalogRef && m.catalogRef.kind === 'challenge'; }); } },
+  { id: 'racha7', name: 'Racha de 7 días', test: function () { return economy && economy.streak.count >= 7; } },
+  { id: 'rico', name: '$1.000 de dinero', test: function () { return economy && economy.money >= 1000; } }
+];
+function checkAchievements() {
+  if (!economy) return;
+  ACHIEVEMENTS.forEach(function (a) {
+    if (economy.achievements.indexOf(a.id) === -1) {
+      var ok = false;
+      try { ok = !!a.test(); } catch (e) { ok = false; }
+      if (ok) {
+        economy.achievements.push(a.id);
+        flash('LOGRO DESBLOQUEADO: ' + a.name.toUpperCase());
+      }
+    }
+  });
+  saveEconomy();
+}
+function renderAchievements() {
+  var ul = $('achievements-list');
+  if (!ul) return;
+  ul.innerHTML = '';
+  ACHIEVEMENTS.forEach(function (a) {
+    var got = economy && economy.achievements.indexOf(a.id) !== -1;
+    var li = document.createElement('li');
+    li.className = 'rank-row' + (got ? ' current' : ' locked');
+    li.innerHTML = '<span class="rank-row-name">' + esc(a.name) + '</span>' +
+      '<span class="rank-row-state">' + (got ? 'ALCANZADO' : 'BLOQUEADO') + '</span>';
+    ul.appendChild(li);
+  });
+}
+
+/* ---------------- Tienda (0.13.0) ----------------
+ * Los avatares se DESBLOQUEAN por nivel pero se COMPRAN con dinero;
+ * los cosméticos (skins de pin, marcos, títulos) igual. Los
+ * consumibles se acumulan y se compran con dinero del juego, NUNCA con
+ * dinero real. Comprar equipa el objeto (salvo los consumibles). */
+var SHOP_ITEMS = [
+  { id: 'avatar-novato', kind: 'avatar', name: 'Avatar Novato', level: 1, price: 0, icon: 'N' },
+  { id: 'avatar-callejero', kind: 'avatar', name: 'Avatar Callejero', level: 4, price: 200, icon: 'C' },
+  { id: 'avatar-veterano', kind: 'avatar', name: 'Avatar Veterano', level: 6, price: 500, icon: 'V' },
+  { id: 'avatar-elite', kind: 'avatar', name: 'Avatar Élite', level: 8, price: 1000, icon: 'É' },
+  { id: 'avatar-maestro', kind: 'avatar', name: 'Avatar Maestro', level: 10, price: 2000, icon: 'M' },
+  { id: 'avatar-leyenda', kind: 'avatar', name: 'Avatar Leyenda', level: 12, price: 4000, icon: 'L' },
+  { id: 'pin-dorado', kind: 'pin', name: 'Pin dorado', level: 6, price: 300 },
+  { id: 'pin-neon', kind: 'pin', name: 'Pin rosa neón', level: 8, price: 600 },
+  { id: 'marco-rosa', kind: 'frame', name: 'Marco rosa', level: 2, price: 150 },
+  { id: 'marco-dorado', kind: 'frame', name: 'Marco dorado', level: 8, price: 800 },
+  { id: 'titulo-aprendiz', kind: 'title', name: 'Título: Aprendiz', level: 2, price: 100 },
+  { id: 'titulo-explorador', kind: 'title', name: 'Título: Explorador', level: 4, price: 250 },
+  { id: 'titulo-leyenda', kind: 'title', name: 'Título: Leyenda de la ciudad', level: 10, price: 1500 },
+  { id: 'consumible-escudo', kind: 'consumable', name: 'Protección de racha', level: 1, price: 150, repeatable: true },
+  { id: 'consumible-boost', kind: 'consumable', name: 'Boost de XP 24 h', level: 1, price: 200, repeatable: true }
+];
+var SHOP_KIND_LABELS = { avatar: 'AVATAR', pin: 'SKIN DE PIN', frame: 'MARCO', title: 'TÍTULO', consumable: 'CONSUMIBLE' };
+function shopItemById(id) {
+  for (var i = 0; i < SHOP_ITEMS.length; i++) { if (SHOP_ITEMS[i].id === id) return SHOP_ITEMS[i]; }
+  return null;
+}
+function buyShopItem(id) {
+  var item = shopItemById(id);
+  if (!item || !economy) return false;
+  if (!economyPieceOn('shop')) { flash('LA TIENDA ES PREMIUM: ACTIVA EL MODO DEMO.'); return false; }
+  var lvl = levelFor(totalXP());
+  if (lvl < item.level) { flash('NECESITAS NIVEL ' + item.level + ' PARA ESTO. VAS EN NIVEL ' + lvl + '.'); return false; }
+  if (item.kind === 'consumable') {
+    if (economy.money < item.price) { flash('NO TIENES SUFICIENTE DINERO PARA ESTO.'); return false; }
+    economy.money -= item.price;
+    if (item.id === 'consumible-escudo') economy.consumables.streakShield++;
+    if (item.id === 'consumible-boost') economy.xpBoostUntil = Date.now() + 24 * 3600 * 1000;
+    saveEconomy();
+    renderAll();
+    flash('COMPRADO: ' + item.name.toUpperCase());
+    return true;
+  }
+  if (economy.owned[id]) { equipShopItem(id); return true; }
+  if (economy.money < item.price) { flash('NO TIENES SUFICIENTE DINERO PARA ESTO.'); return false; }
+  economy.money -= item.price;
+  economy.owned[id] = true;
+  saveEconomy();
+  equipShopItem(id);
+  renderAll();
+  flash('COMPRADO: ' + item.name.toUpperCase());
+  return true;
+}
+function equipShopItem(id) {
+  var item = shopItemById(id);
+  if (!item || !economy || !economy.owned[id]) return false;
+  if (item.kind === 'consumable') return false;
+  economy.equipped[item.kind] = id;
+  saveEconomy();
+  applyEquipped();
+  renderAll();
+  return true;
+}
+function applyEquipped() {
+  var app = document.getElementById('app');
+  if (app && economy) {
+    app.setAttribute('data-pin-skin', economy.equipped.pinSkin || '');
+    app.setAttribute('data-frame', economy.equipped.frame || '');
+  }
+  var badge = $('perfil-avatar-badge');
+  if (badge && economy) {
+    var av = economy.equipped.avatar ? shopItemById(economy.equipped.avatar) : null;
+    badge.textContent = av ? (av.icon || 'N') : 'N';
+  }
+  var titleEl = $('perfil-title');
+  if (titleEl && economy) {
+    var t = economy.equipped.title ? shopItemById(economy.equipped.title) : null;
+    titleEl.textContent = t ? t.name.replace('Título: ', '').toUpperCase() : '';
+    titleEl.hidden = !t;
+  }
+}
+function renderShop() {
+  var box = $('shop-list');
+  if (!box || !economy) return;
+  box.innerHTML = '';
+  if (!economyPieceOn('shop')) {
+    var lock = document.createElement('p');
+    lock.className = 'hint';
+    lock.textContent = 'TIENDA PREMIUM · ACTIVA EL MODO DEMO EN EL MENÚ PARA PROBARLA.';
+    box.appendChild(lock);
+    return;
+  }
+  var lvl = levelFor(totalXP());
+  SHOP_ITEMS.forEach(function (item) {
+    var row = document.createElement('div');
+    row.className = 'shop-row';
+    var owned = !!economy.owned[item.id];
+    var equipped = economy.equipped[item.kind] === item.id;
+    var count = '';
+    if (item.kind === 'consumable') {
+      count = item.id === 'consumible-escudo' ? (' · TIENES ' + economy.consumables.streakShield) :
+        (economy.xpBoostUntil && Date.now() < economy.xpBoostUntil ? ' · ACTIVO' : '');
+    }
+    var info = document.createElement('div');
+    info.className = 'shop-info';
+    info.innerHTML = '<span class="shop-name">' + esc(item.name) + '</span>' +
+      '<span class="shop-meta">' + SHOP_KIND_LABELS[item.kind] + ' · NIVEL ' + item.level + ' · $' + item.price + count + '</span>';
+    var btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'btn' + (equipped ? ' btn-primary' : '');
+    btn.setAttribute('data-shop-item', item.id);
+    btn.setAttribute('data-shop-act', equipped ? 'equipped' : (owned ? 'equip' : 'buy'));
+    btn.textContent = equipped ? 'EQUIPADO' : (owned ? 'EQUIPAR' : (item.kind === 'consumable' ? 'COMPRAR' : 'COMPRAR $' + item.price));
+    btn.disabled = (lvl < item.level) || equipped;
+    row.appendChild(info);
+    row.appendChild(btn);
+    box.appendChild(row);
+  });
+}
+
+/* ---------------- Encargos de élite (0.13.0) ----------------
+ * Solo desde nivel 8 y solo con demo + interruptor de élite. Una
+ * plantilla por tipo de lugar, 300 XP y 150–300 de dinero. Se aceptan
+ * con el mismo flujo (catalogRef.kind: 'elite') y se pagan por el
+ * gancho onErrandComplete. */
+var ELITE_MIN_LEVEL = 8;
+var ELITE_ERRANDS = {
+  monumento: [{ id: 'elite-portada', title: 'Foto al amanecer para portada', desc: 'Saca la foto del monumento al amanecer para la portada del cliente.', xp: 300 }],
+  estatua: [{ id: 'elite-pose', title: 'Serie de fotos de la estatua', desc: 'Una serie de fotos de la estatua desde todos los ángulos.', xp: 300 }],
+  parque: [{ id: 'elite-amanecer', title: 'Amanecer en el parque', desc: 'Fotografía el amanecer en el parque y manda la mejor toma.', xp: 300 }],
+  cancha: [{ id: 'elite-torneo', title: 'Torneo en la cancha', desc: 'Organiza un torneo relámpago en la cancha y reporta el resultado.', xp: 300 }],
+  gimnasio: [{ id: 'elite-rutina', title: 'Rutina de élite', desc: 'Completa la rutina de élite del gimnasio y anota tus marcas.', xp: 300 }]
+};
+function eliteTemplateFor(place) {
+  var list = ELITE_ERRANDS[place.type] || [];
+  if (!list.length) return null;
+  return list[hashStr(place.id + ':elite') % list.length];
+}
+function placeEliteBlock(p) {
+  var wrap = document.createElement('div');
+  wrap.className = 'place-popup-elite';
+  if (!economyPieceOn('eliteErrands')) return wrap;
+  var tpl = eliteTemplateFor(p);
+  if (!tpl) return wrap;
+  var lvl = levelFor(totalXP());
+  var title = document.createElement('p');
+  title.className = 'place-popup-offer-title';
+  title.textContent = 'ENCARGO DE ÉLITE · +' + tpl.xp + ' XP';
+  wrap.appendChild(title);
+  if (lvl < ELITE_MIN_LEVEL) {
+    var lock = document.createElement('p');
+    lock.className = 'mission-popup-desc';
+    lock.textContent = 'BLOQUEADO: NECESITAS NIVEL ' + ELITE_MIN_LEVEL + ' (VAS EN NIVEL ' + lvl + ').';
+    wrap.appendChild(lock);
+    return wrap;
+  }
+  var desc = document.createElement('p');
+  desc.className = 'mission-popup-desc';
+  desc.textContent = tpl.title.replace('{name}', p.name) + ' · ' + tpl.desc;
+  wrap.appendChild(desc);
+  if (hasErrandMission(p.id, tpl.id)) {
+    var done = document.createElement('p');
+    done.className = 'mission-popup-meta';
+    done.textContent = 'ENCARGO DE ÉLITE ACEPTADO: YA ESTÁ EN TUS MISIONES.';
+    wrap.appendChild(done);
+  } else if (isErrandRejected(p.id, tpl.id)) {
+    var rej = document.createElement('p');
+    rej.className = 'mission-popup-meta';
+    rej.textContent = 'ENCARGO DE ÉLITE RECHAZADO.';
+    wrap.appendChild(rej);
+    var again = document.createElement('button');
+    again.type = 'button';
+    again.className = 'btn';
+    again.textContent = 'VOLVER A OFRECER';
+    again.addEventListener('click', function () {
+      unrejectErrandKey(p.id, tpl.id);
+      closeMissionPopup();
+      flash('EL ENCARGO DE ÉLITE DE ' + p.name.toUpperCase() + ' SE VOLVERÁ A OFRECER');
+    });
+    wrap.appendChild(again);
+  } else {
+    var row = document.createElement('div');
+    row.className = 'mission-popup-actions';
+    var ok = document.createElement('button');
+    ok.type = 'button';
+    ok.className = 'btn btn-primary';
+    ok.textContent = 'ACEPTAR ÉLITE';
+    ok.addEventListener('click', function () {
+      createCatalogMission(p, tpl, 'elite');
+      closeMissionPopup();
+    });
+    var no = document.createElement('button');
+    no.type = 'button';
+    no.className = 'btn';
+    no.textContent = 'RECHAZAR';
+    no.addEventListener('click', function () {
+      rejectCatalogItem(p, tpl);
+      closeMissionPopup();
+    });
+    row.appendChild(ok);
+    row.appendChild(no);
+    wrap.appendChild(row);
+  }
+  return wrap;
+}
+
+/* ---------------- Descubrimiento de eventos (0.13.0) ----------------
+ * JSON de ejemplo (events.json, local, sin llamadas por usuario): la
+ * búsqueda real con IA es backend y no se finge. Cada evento lleva id,
+ * título, lugar, coordenadas, inicio y fin COMO CAMPOS REALES, costo
+ * (GRATIS/$/$$/$$$) y descripción. Aceptar COPIA la misión con
+ * referencia al original (catalogRef.kind: 'event'); rechazar registra
+ * el rechazo y no se vuelve a ofrecer. Limpieza diaria: al cargar, los
+ * eventos cuya fecha de fin ya pasó se eliminan de la lista (a la
+ * mañana siguiente, no en el instante exacto). El refresco por ciudad
+ * con tiempo de vida (24–72 h) es backend: pendiente documentado. */
+function rejectedEventsKey() { return 'misiones:rejected-events:' + userId; }
+function loadRejectedEvents() {
+  try {
+    var raw = localStorage.getItem(rejectedEventsKey());
+    rejectedEvents = raw ? JSON.parse(raw) : [];
+    if (!Array.isArray(rejectedEvents)) rejectedEvents = [];
+  } catch (e) { rejectedEvents = []; }
+}
+function saveRejectedEvents() {
+  try { localStorage.setItem(rejectedEventsKey(), JSON.stringify(rejectedEvents)); } catch (e) { /* Ignorar. */ }
+}
+function isEventRejected(id) { return rejectedEvents.indexOf(id) !== -1; }
+function rejectEventId(id) {
+  if (rejectedEvents.indexOf(id) === -1) { rejectedEvents.push(id); saveRejectedEvents(); }
+}
+function loadEvents() {
+  if (eventsLoaded || eventsLoading) return;
+  eventsLoading = true;
+  fetch('events.json').then(function (r) {
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    return r.json();
+  }).then(function (data) {
+    var arr = (data && data.events) || data || [];
+    events = [];
+    eventById = {};
+    arr.forEach(function (ev) {
+      if (!ev || !ev.id || !ev.title || ev.lat == null || ev.lng == null || !ev.start || !ev.end) return;
+      if (eventById[ev.id]) return;
+      events.push(ev);
+      eventById[ev.id] = ev;
+    });
+    pruneExpiredEvents();
+    eventsLoaded = true;
+    eventsLoading = false;
+    renderDiscoveryList();
+    renderEventMarkers();
+  }).catch(function () {
+    eventsLoading = false;
+    renderDiscoveryList();
+  });
+}
+function eventEndMs(ev) {
+  var t = Date.parse(ev.end);
+  return isNaN(t) ? 0 : t;
+}
+function pruneExpiredEvents(now) {
+  var today = new Date(now || Date.now());
+  today.setHours(0, 0, 0, 0);
+  var before = events.length;
+  events = events.filter(function (ev) { return eventEndMs(ev) >= today.getTime(); });
+  eventById = {};
+  events.forEach(function (ev) { eventById[ev.id] = ev; });
+  try { localStorage.setItem('misiones:events-cleaned:' + userId, dayStr(new Date(now || Date.now()))); } catch (e) { /* Ignorar. */ }
+  return before - events.length;
+}
+function hasEventMission(id) {
+  for (var i = 0; i < missions.length; i++) {
+    var c = missions[i].catalogRef;
+    if (c && c.kind === 'event' && c.placeId === id) return true;
+  }
+  return false;
+}
+function visibleEvents() {
+  return events.filter(function (ev) { return !isEventRejected(ev.id) && !hasEventMission(ev.id); });
+}
+function eventDateLabel(ev) {
+  var s = String(ev.start || '').slice(0, 10);
+  var e = String(ev.end || '').slice(0, 10);
+  return s === e ? s : (s + ' – ' + e);
+}
+function acceptEvent(ev) {
+  if (!ev || hasEventMission(ev.id)) return null;
+  var m = {
+    id: 'v' + Date.now().toString(36) + Math.floor(Math.random() * 100000).toString(36),
+    title: ev.title,
+    type: 'misiones-secundarias',
+    xp: XP_PER_MISSION,
+    place: ev.place,
+    lat: ev.lat, lng: ev.lng,
+    due: String(ev.start || '').slice(0, 10), dueTime: String(ev.start || '').slice(11, 16) || '',
+    desc: ev.desc || '',
+    completed: false, createdAt: Date.now(), items: null,
+    catalogRef: { placeId: ev.id, templateId: 'event', kind: 'event' }
+  };
+  missions.push(m);
+  saveMissions();
+  renderAll();
+  selectMission(m.id, false);
+  flash('EVENTO ACEPTADO · +' + m.xp + ' XP AL COMPLETARLO');
+  return m;
+}
+function rejectEvent(ev) {
+  if (!ev) return;
+  rejectEventId(ev.id);
+  renderDiscoveryList();
+  renderEventMarkers();
+  flash('EVENTO RECHAZADO: NO SE VOLVERÁ A OFRECER');
+}
+function renderDiscoveryList() {
+  var box = $('discovery-list');
+  if (!box) return;
+  box.innerHTML = '';
+  var hint = $('discovery-hint');
+  if (!demoModeOn) {
+    if (hint) hint.textContent = 'DESCUBRIMIENTO PREMIUM · ACTIVA EL MODO DEMO EN EL MENÚ PARA PROBARLO.';
+    var lock = document.createElement('p');
+    lock.className = 'hint';
+    lock.textContent = 'LOS EVENTOS CERCA DE TI SON PREMIUM (PROTOTIPO).';
+    box.appendChild(lock);
+    return;
+  }
+  if (hint) hint.textContent = eventsLoaded ? (visibleEvents().length + ' EVENTOS CERCA DE TI (50 KM).') : 'CARGANDO EVENTOS…';
+  visibleEvents().forEach(function (ev) {
+    var row = document.createElement('div');
+    row.className = 'discovery-row';
+    row.innerHTML = '<span class="discovery-cost">' + esc(ev.cost || 'GRATIS') + '</span>' +
+      '<div class="discovery-info"><span class="discovery-name">' + esc(ev.title) + '</span>' +
+      '<span class="discovery-meta">' + esc(ev.place) + ' · ' + esc(eventDateLabel(ev)) + '</span>' +
+      '<span class="discovery-desc">' + esc(ev.desc || '') + '</span></div>';
+    var actions = document.createElement('div');
+    actions.className = 'mission-popup-actions';
+    var ok = document.createElement('button');
+    ok.type = 'button';
+    ok.className = 'btn btn-primary';
+    ok.textContent = 'SÍ, VOY';
+    ok.addEventListener('click', function () { acceptEvent(ev); });
+    var no = document.createElement('button');
+    no.type = 'button';
+    no.className = 'btn';
+    no.textContent = 'NO ME INTERESA';
+    no.addEventListener('click', function () { rejectEvent(ev); });
+    actions.appendChild(ok);
+    actions.appendChild(no);
+    row.appendChild(actions);
+    box.appendChild(row);
+  });
+  if (eventsLoaded && !visibleEvents().length) {
+    var empty = document.createElement('p');
+    empty.className = 'hint';
+    empty.textContent = 'NO HAY EVENTOS PENDIENTES CERCA DE TI.';
+    box.appendChild(empty);
+  }
+}
+function renderEventMarkers() {
+  if (!map || !eventsLoaded) return;
+  Object.keys(eventMarkers).forEach(function (id) {
+    if (eventMarkers[id]) eventMarkers[id].remove();
+  });
+  eventMarkers = {};
+  if (!demoModeOn) return;
+  visibleEvents().forEach(function (ev) {
+    var el = document.createElement('div');
+    el.className = 'event-pin';
+    el.textContent = ev.cost || 'GRATIS';
+    el.title = ev.title;
+    el.addEventListener('click', function () { openEventPopup(ev); });
+    var marker = new mapboxgl.Marker({ element: el })
+      .setLngLat([ev.lng, ev.lat])
+      .addTo(map);
+    eventMarkers[ev.id] = marker;
+  });
+}
+function openEventPopup(ev) {
+  if (!map || !ev) return;
+  closeMissionPopup();
+  var box = document.createElement('div');
+  box.className = 'mission-popup place-popup';
+  var head = document.createElement('div');
+  head.className = 'mission-popup-head';
+  var typeEl = document.createElement('span');
+  typeEl.className = 'mission-popup-type';
+  typeEl.textContent = 'EVENTO';
+  typeEl.style.background = '#FF2D78';
+  var costEl = document.createElement('span');
+  costEl.className = 'mission-popup-xp';
+  costEl.textContent = ev.cost || 'GRATIS';
+  head.appendChild(typeEl);
+  head.appendChild(costEl);
+  var title = document.createElement('h3');
+  title.textContent = ev.title;
+  box.appendChild(head);
+  box.appendChild(title);
+  var desc = document.createElement('p');
+  desc.className = 'mission-popup-desc';
+  desc.textContent = ev.desc || 'SIN DESCRIPCIÓN REGISTRADA.';
+  box.appendChild(desc);
+  var meta = document.createElement('p');
+  meta.className = 'mission-popup-meta';
+  meta.textContent = ev.place + ' · ' + eventDateLabel(ev);
+  box.appendChild(meta);
+  var q = document.createElement('p');
+  q.className = 'place-popup-offer-title';
+  q.textContent = '¿VAS A ASISTIR?';
+  box.appendChild(q);
+  var actions = document.createElement('div');
+  actions.className = 'mission-popup-actions';
+  var ok = document.createElement('button');
+  ok.type = 'button';
+  ok.className = 'btn btn-primary';
+  ok.textContent = 'SÍ, VOY';
+  ok.addEventListener('click', function () {
+    acceptEvent(ev);
+    closeMissionPopup();
+  });
+  var no = document.createElement('button');
+  no.type = 'button';
+  no.className = 'btn';
+  no.textContent = 'NO, GRACIAS';
+  no.addEventListener('click', function () {
+    rejectEvent(ev);
+    closeMissionPopup();
+  });
+  actions.appendChild(ok);
+  actions.appendChild(no);
+  box.appendChild(actions);
+  currentPopup = new mapboxgl.Popup({ offset: 15, maxWidth: '300px', closeButton: true })
+    .setLngLat([ev.lng, ev.lat])
+    .setDOMContent(box)
+    .addTo(map);
+  currentPopup.on('close', function () { currentPopup = null; });
+}
+
+/* ---------------- Grupos / equipos (0.13.0) ----------------
+ * Solo interfaz con datos de prueba (lo real es backend). Un Equipo
+ * principal (el del Plan Familiar, uno por usuario, marcado
+ * "PRINCIPAL") y el resto solo equipos. Nombre libre con sugerencias.
+ * Miembros de prueba ficticios con XP de prueba; asignación de
+ * misiones activas a un equipo y tabla de posiciones por XP del
+ * equipo. Las misiones compartidas reales entre dos personas quedan
+ * FUERA (backend). */
+var TEAM_NAME_SUGGESTIONS = ['Herencia en Disputa', 'Operación: Carne Asada', 'Equipo de casa', 'Equipo de calle', 'Los Madrugadores', 'Escuadrón Rosa'];
+function teamsKey() { return 'misiones:teams:' + userId; }
+function loadTeams() {
+  try {
+    var raw = localStorage.getItem(teamsKey());
+    teams = raw ? JSON.parse(raw) : [];
+    if (!Array.isArray(teams)) teams = [];
+  } catch (e) { teams = []; }
+}
+function saveTeams() {
+  try { localStorage.setItem(teamsKey(), JSON.stringify(teams)); } catch (e) { /* Ignorar. */ }
+}
+function seedDemoTeams() {
+  if (teams.length) return;
+  teams = [
+    { id: 'team-casa', name: 'Equipo de casa', principal: true,
+      members: [{ name: 'Ana', xp: 420 }, { name: 'Luis', xp: 310 }, { name: 'Sofía', xp: 180 }], missions: [] },
+    { id: 'team-asada', name: 'Operación: Carne Asada', principal: false,
+      members: [{ name: 'Diego', xp: 260 }, { name: 'Marta', xp: 150 }], missions: [] }
+  ];
+  saveTeams();
+}
+function createTeam(name) {
+  var n = String(name || '').trim();
+  if (!n) return null;
+  var t = { id: 't' + Date.now().toString(36) + Math.floor(Math.random() * 100000).toString(36),
+    name: n, principal: teams.length === 0, members: [], missions: [] };
+  teams.push(t);
+  saveTeams();
+  renderTeams();
+  return t;
+}
+function teamById(id) {
+  for (var i = 0; i < teams.length; i++) { if (teams[i].id === id) return teams[i]; }
+  return null;
+}
+function teamXP(t) {
+  var x = 0;
+  (t.members || []).forEach(function (mb) { x += mb.xp || 0; });
+  (t.missions || []).forEach(function (mid) {
+    var m = getMission(mid);
+    if (m && m.completed) x += (m.xp || XP_PER_MISSION);
+  });
+  return x;
+}
+function assignMissionToTeam(missionId, teamId) {
+  var t = teamById(teamId);
+  var m = getMission(missionId);
+  if (!t || !m) return false;
+  teams.forEach(function (ot) {
+    var i = (ot.missions || []).indexOf(missionId);
+    if (i !== -1) ot.missions.splice(i, 1);
+  });
+  if (t.missions.indexOf(missionId) === -1) t.missions.push(missionId);
+  saveTeams();
+  renderTeams();
+  flash('MISIÓN ASIGNADA A ' + t.name.toUpperCase());
+  return true;
+}
+function renderTeams() {
+  var box = $('teams-list');
+  if (!box) return;
+  box.innerHTML = '';
+  if (!demoModeOn) {
+    var lock = document.createElement('p');
+    lock.className = 'hint';
+    lock.textContent = 'EQUIPOS PREMIUM · ACTIVA EL MODO DEMO EN EL MENÚ PARA PROBARLOS.';
+    box.appendChild(lock);
+    return;
+  }
+  var sorted = teams.slice().sort(function (a, b) {
+    if (a.principal && !b.principal) return -1;
+    if (b.principal && !a.principal) return 1;
+    return teamXP(b) - teamXP(a);
+  });
+  var table = document.createElement('div');
+  table.className = 'teams-table';
+  var head = document.createElement('div');
+  head.className = 'teams-table-head';
+  head.textContent = 'TABLA DE POSICIONES';
+  table.appendChild(head);
+  sorted.forEach(function (t, idx) {
+    var row = document.createElement('div');
+    row.className = 'teams-table-row';
+    row.innerHTML = '<span class="teams-pos">' + (idx + 1) + 'º</span>' +
+      '<span class="teams-name">' + esc(t.name) + (t.principal ? ' · PRINCIPAL' : '') + '</span>' +
+      '<span class="teams-xp">' + teamXP(t) + ' XP</span>';
+    table.appendChild(row);
+  });
+  box.appendChild(table);
+  sorted.forEach(function (t) {
+    var card = document.createElement('div');
+    card.className = 'team-card';
+    var members = (t.members || []).map(function (mb) { return esc(mb.name) + ' (' + (mb.xp || 0) + ' XP)'; }).join(' · ') || 'SIN MIEMBROS (PRUEBA)';
+    var assigned = (t.missions || []).map(function (mid) {
+      var m = getMission(mid);
+      return m ? esc(m.title) : null;
+    }).filter(Boolean).join(' · ') || 'SIN MISIONES ASIGNADAS';
+    card.innerHTML = '<div class="team-card-head"><span class="team-card-name">' + esc(t.name) + '</span>' +
+      (t.principal ? '<span class="team-principal">PRINCIPAL</span>' : '') + '</div>' +
+      '<p class="team-card-meta">MIEMBROS DE PRUEBA: ' + members + '</p>' +
+      '<p class="team-card-meta">MISIONES: ' + assigned + '</p>';
+    var actives = missions.filter(function (m) { return !m.completed && !m.hidden; });
+    if (actives.length) {
+      var sel = document.createElement('select');
+      sel.className = 'team-assign-select';
+      sel.setAttribute('data-team', t.id);
+      actives.forEach(function (m) {
+        var opt = document.createElement('option');
+        opt.value = m.id;
+        opt.textContent = m.title;
+        sel.appendChild(opt);
+      });
+      var btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'btn';
+      btn.setAttribute('data-assign-team', t.id);
+      btn.textContent = 'ASIGNAR MISIÓN';
+      card.appendChild(sel);
+      card.appendChild(btn);
+    }
+    box.appendChild(card);
+  });
+  var sugg = $('team-suggestions');
+  if (sugg && !sugg.children.length) {
+    TEAM_NAME_SUGGESTIONS.forEach(function (name) {
+      var b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'btn team-suggest';
+      b.setAttribute('data-suggest', name);
+      b.textContent = name;
+      sugg.appendChild(b);
+    });
+  }
 }
 
 /* Carga los POIs de las categorías activas. Se vuelve a cargar solo si
@@ -4190,6 +5084,7 @@ function completeMission(m) {
   m.completed = true;
   saveMissions();
   if (m.catalogRef) onErrandComplete(m); /* 0.12.0: gancho de dinero para la 0.13.0. */
+  economyOnMissionComplete(m); /* 0.13.0: racha, boost de XP y logros. */
   renderAll();
   selectMission(m.id, false);
   flash('MISIÓN COMPLETADA +' + (m.xp || XP_PER_MISSION) + ' XP · ¡NIVEL ' + levelFor(totalXP()) + '!');
@@ -4479,6 +5374,7 @@ function renderMarkers() {
     markers[m.id] = marker;
   });
   renderHomeMarker(); /* 0.5.0: el pin Casa va con los pines (sobrevive al cambio de estilo). */
+  renderEventMarkers(); /* 0.13.0: pins de eventos descubiertos (solo con demo). */
   renderMapCards();
   markersRendered = true;
 }
@@ -6238,6 +7134,10 @@ function init() {
   loadMissions();
   loadDismissedTitles(); /* 0.4.0: títulos descartados al borrar, por usuario. */
   loadErrandState(); /* 0.12.0: ofertas y rechazos de encargos, por usuario. */
+  loadDemoMode(); /* 0.13.0: modo demo + interruptores por pieza de economía. */
+  loadEconomy(); /* 0.13.0: dinero, tienda, racha y logros, por usuario. */
+  loadTeams(); /* 0.13.0: equipos de prueba, por usuario. */
+  loadRejectedEvents(); /* 0.13.0: eventos descubiertos rechazados, por usuario. */
   loadHome(); /* 0.5.0: casa del usuario que entra (invitado o sesión). */
   /* Misiones con lugar pero sin coordenadas (creadas antes del
      geocodificado, o con geocodificado fallido): ubicarlas en
@@ -6246,6 +7146,8 @@ function init() {
   loadPoiEnabled();
   renderPoiToggles();
   loadPlaces(); /* 0.11.0: catálogo local, sin llave ni red externa. */
+  loadEvents(); /* 0.13.0: eventos de ejemplo (JSON local, sin IA). */
+  if (demoModeOn) seedDemoTeams(); /* 0.13.0: equipos de prueba al arrancar con demo. */
   /* Buscador del catálogo (0.11.0): filtra la lista del drawer por texto. */
   var placesSearchInput = $('places-search');
   if (placesSearchInput) {
@@ -6378,6 +7280,50 @@ function init() {
     clearMapboxKey();
   });
   $('btn-settings-close').addEventListener('click', function () { setLegendOpen(false); });
+
+  /* Modo demo + interruptores por pieza (0.13.0): el interruptor del
+     menú y los cuatro de economía (curva, dinero, tienda, élite). */
+  var demoToggle = $('demo-toggle');
+  if (demoToggle) demoToggle.addEventListener('change', function () { setDemoMode(demoToggle.checked); });
+  ['xpCurve', 'money', 'shop', 'eliteErrands'].forEach(function (key) {
+    var el = $('cfg-' + key);
+    if (el) el.addEventListener('change', function () { setEconomyPiece(key, el.checked); });
+  });
+  /* Tienda (0.13.0): delegación en la lista (se re-dibuja en cada render). */
+  var shopList = $('shop-list');
+  if (shopList) shopList.addEventListener('click', function (ev) {
+    var btn = ev.target && ev.target.closest ? ev.target.closest('[data-shop-item]') : null;
+    if (!btn || btn.disabled) return;
+    var act = btn.getAttribute('data-shop-act');
+    var id = btn.getAttribute('data-shop-item');
+    if (act === 'buy') buyShopItem(id);
+    else if (act === 'equip') equipShopItem(id);
+  });
+  /* Equipos (0.13.0): crear con nombre libre o sugerencia, y asignar
+     misiones desde cada tarjeta (delegación: la lista se re-dibuja). */
+  var teamAddBtn = $('btn-team-add');
+  if (teamAddBtn) teamAddBtn.addEventListener('click', function () {
+    var input = $('team-new-name');
+    var t = createTeam(input ? input.value : '');
+    if (t && input) input.value = '';
+    else if (!t) flash('ESCRIBE UN NOMBRE PARA EL EQUIPO.');
+  });
+  var teamSugg = $('team-suggestions');
+  if (teamSugg) teamSugg.addEventListener('click', function (ev) {
+    var b = ev.target && ev.target.closest ? ev.target.closest('[data-suggest]') : null;
+    if (!b) return;
+    var input = $('team-new-name');
+    if (input) { input.value = b.getAttribute('data-suggest'); input.focus(); }
+  });
+  var teamsList = $('teams-list');
+  if (teamsList) teamsList.addEventListener('click', function (ev) {
+    var btn = ev.target && ev.target.closest ? ev.target.closest('[data-assign-team]') : null;
+    if (!btn) return;
+    var teamId = btn.getAttribute('data-assign-team');
+    var card = btn.parentElement;
+    var sel = card ? card.querySelector('.team-assign-select') : null;
+    if (sel && sel.value) assignMissionToTeam(sel.value, teamId);
+  });
 
   /* Menú hamburguesa (0.2.0): abre/cierra el cajón; el scrim cierra
      al tocar fuera. */

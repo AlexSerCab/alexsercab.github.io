@@ -5,13 +5,14 @@
 
 'use strict';
 
-var CACHE_NAME = 'misiones-v0.12.0'; /* 0.12.0 (9 dic 2026): encargos por cercanía + retos bonus (primer paquete por afinidad de la serie demo). */
+var CACHE_NAME = 'misiones-v0.13.0'; /* 0.13.0 (9 dic 2026): modo demo + descubrimiento + grupos + economía (segundo paquete por afinidad de la serie demo). */
 var APP_SHELL = [
   './',
   './index.html',
   './styles.css',
   './app.js',
   './places.json',
+  './events.json',
   './manifest.webmanifest',
   './icon.svg'
 ];

@@ -185,6 +185,12 @@
         <h3 class="view-sub">TODOS LOS RANGOS</h3>
         <ul id="rank-list" class="rank-list"></ul>
         <p id="rangos-counts" class="rango-counts"></p>
+        <!-- Economía (0.13.0): dinero y racha con el modo demo encendido. -->
+        <p id="rangos-money" class="rango-counts"></p>
+        <h3 class="view-sub">TIENDA</h3>
+        <div id="shop-list" class="shop-list"></div>
+        <h3 class="view-sub">INSIGNIAS</h3>
+        <ul id="achievements-list" class="rank-list"></ul>
       </div>
     </section>
 
@@ -196,8 +202,11 @@
           <span class="perfil-avatar-wrap">
             <img id="user-photo" alt="" referrerpolicy="no-referrer" hidden>
             <svg id="perfil-avatar-fallback" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="8" r="4"/><path d="M4 21c1.5-4 4.5-6 8-6s6.5 2 8 6"/></svg>
+            <!-- Avatar comprado en la tienda (0.13.0): letra del avatar equipado. -->
+            <span id="perfil-avatar-badge" class="perfil-avatar-badge">N</span>
           </span>
           <div id="user-name" class="perfil-name">INVITADO</div>
+          <div id="perfil-title" class="perfil-title" hidden></div>
           <div class="perfil-level">NIVEL <span id="perfil-level">1</span> · <span id="perfil-xp">0</span> XP</div>
           <div class="xp-bar"><div id="perfil-fill" class="xp-fill" style="width:0%"></div></div>
         </div>
@@ -214,7 +223,7 @@
         <div id="user-profile" class="user-profile" hidden>
           <button id="btn-logout" type="button">SALIR</button>
         </div>
-        <p class="footer">TUS DATOS VIVEN SOLO EN ESTE DISPOSITIVO. NADA SE SUBE A UN SERVIDOR. · VERSIÓN 0.12.0</p>
+        <p class="footer">TUS DATOS VIVEN SOLO EN ESTE DISPOSITIVO. NADA SE SUBE A UN SERVIDOR. · VERSIÓN 0.13.0</p>
       </div>
     </section>
   </div>
@@ -253,6 +262,27 @@
         <div id="places-list" class="places-list"></div>
         <p id="places-count" class="hint">CARGANDO LUGARES…</p>
       </div>
+    </div>
+    <!-- Descubrimiento de eventos (0.13.0, prototipo premium con datos
+         de ejemplo en events.json; la búsqueda real con IA es backend):
+         pins en el mapa y lista aquí, con la pregunta de asistir. -->
+    <div class="legend-section">
+      <h3>DESCUBRIMIENTO</h3>
+      <p id="discovery-hint" class="hint">EVENTOS CERCA DE TI (50 KM).</p>
+      <div id="discovery-list" class="discovery-list"></div>
+    </div>
+    <!-- Equipos (0.13.0, prototipo de interfaz con datos de prueba; lo
+         real es backend): un Equipo principal y el resto solo equipos,
+         con tabla de posiciones y asignación de misiones. -->
+    <div class="legend-section">
+      <h3>EQUIPOS</h3>
+      <div id="teams-list" class="teams-list"></div>
+      <div class="cat-add">
+        <input id="team-new-name" type="text" placeholder="Nombre del equipo" maxlength="40">
+        <button id="btn-team-add" type="button" class="btn">AGREGAR EQUIPO</button>
+      </div>
+      <div id="team-suggestions" class="team-suggestions"></div>
+      <p class="hint">SUGERENCIAS DE NOMBRE: TOCA UNA PARA USARLA. LOS MIEMBROS SON DE PRUEBA.</p>
     </div>
     <!-- CREAR CATEGORÍA (0.2.1): sección propia con el formulario para
          agregar categoría manual. La lista de categorías para cambiar
@@ -340,6 +370,35 @@
         </div>
         <p class="hint">¿NO TIENES LLAVE? CRÉALA GRATIS EN <a href="https://www.mapbox.com" target="_blank" rel="noopener">MAPBOX.COM</a> → ACCOUNT → ACCESS TOKENS.</p>
       </section>
+    </div>
+    <!-- Modo demo (0.13.0, prototipo premium local; el gating real será
+         en servidor): APAGADO por defecto. Con él encendido se
+         desbloquean los prototipos premium con datos de prueba. Cada
+         pieza de economía tiene su propio interruptor, para decidir
+         después qué va encendido en gratuita, premium o demo. -->
+    <div class="legend-section">
+      <h3>MODO DEMO (PROTOTIPO PREMIUM)</h3>
+      <label class="demo-toggle-row">
+        <input id="demo-toggle" type="checkbox">
+        <span>MODO DEMO (PROTOTIPO PREMIUM)</span>
+      </label>
+      <p class="hint">APAGADO: LA APP ES LA VERSIÓN GRATUITA (TODO LO DE HOY SIGUE GRATIS). ENCENDIDO: SE DESBLOQUEAN LOS PROTOTIPOS PREMIUM CON DATOS DE PRUEBA. EL GATING REAL SERÁ EN SERVIDOR.</p>
+      <label class="demo-toggle-row">
+        <input id="cfg-xpCurve" type="checkbox" checked>
+        <span>CURVA XP EXIGENTE</span>
+      </label>
+      <label class="demo-toggle-row">
+        <input id="cfg-money" type="checkbox" checked>
+        <span>DINERO DE ENCARGOS</span>
+      </label>
+      <label class="demo-toggle-row">
+        <input id="cfg-shop" type="checkbox" checked>
+        <span>TIENDA</span>
+      </label>
+      <label class="demo-toggle-row">
+        <input id="cfg-eliteErrands" type="checkbox" checked>
+        <span>ENCARGOS DE ÉLITE</span>
+      </label>
     </div>
     <!-- Diagnóstico GPS en vivo (0.0.21, conservado en el menú 0.2.1):
          estado del botón GPS de Mapbox, de la ubicación y del mapa,
