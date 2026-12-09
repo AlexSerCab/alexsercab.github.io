@@ -2813,6 +2813,22 @@ function saveForm(e) {
 }
 
 /* Búsqueda de lugar en vivo mientras se escribe (negocios reales de la zona). */
+/* Hace visible la lista de sugerencias dentro de la hoja (0.2.1,
+   reporte de Alex: la lista "se va por debajo de los menús"): la hoja
+   del formulario tiene max-height + overflow-y:auto y el campo de lugar
+   está cerca del fondo del formulario, así que al llenarse la lista
+   sus últimos elementos quedaban por debajo del área visible de la
+   hoja, en la zona de la barra inferior (medido: con 3 sugerencias, la
+   tercera caía fuera de la hoja y el hit-test daba la barra inferior,
+   no el elemento). scrollIntoView desplaza SOLO la hoja (su ancestro
+   con scroll); la página no tiene scroll en la 0.2.0, así que no mueve
+   nada más. Junto con la hoja a z-index 960 (ver .sheet), la lista
+   queda por encima de todos los menús y tocable. */
+function revealPlaceSuggestions() {
+  var ul = $('place-suggestions');
+  if (!ul || !ul.children.length) return;
+  try { ul.scrollIntoView({ block: 'nearest' }); } catch (e) { /* Sin scroll si el navegador no lo soporta. */ }
+}
 var placeDebounce = null;
 function onPlaceInput() {
   var q = $('form-place').value.trim();
@@ -2828,6 +2844,7 @@ function onPlaceInput() {
           ul.innerHTML = '';
           if (!geoResults.length) {
             ul.innerHTML = '<li>Sin resultados reales a menos de 30 km para "' + esc(q) + '".</li>';
+            revealPlaceSuggestions();
             return;
           }
           geoResults.forEach(function (r) {
@@ -2840,6 +2857,7 @@ function onPlaceInput() {
             });
             ul.appendChild(li);
           });
+          revealPlaceSuggestions();
         });
         return;
       }
@@ -2861,6 +2879,7 @@ function onPlaceInput() {
         });
         ul.appendChild(li);
       });
+      revealPlaceSuggestions();
     });
   }, 350);
 }
@@ -3791,12 +3810,12 @@ function init() {
   $('btn-menu').addEventListener('click', function () { setLegendOpen(true); });
   $('btn-legend-close').addEventListener('click', function () { setLegendOpen(false); });
   $('drawer-scrim').addEventListener('click', function () { setLegendOpen(false); });
-  /* Importar (0.2.0): dos entradas por fuente, en el menú y en la
-     leyenda; cada una abre su propio panel. */
+  /* Importar (0.2.0): UNA entrada por fuente, en el menú (las filas
+     prominentes de arriba). La segunda copia que vivía en la sección
+     de la leyenda se quitó en la 0.2.1 (reporte de Alex: "solo se
+     ocupa uno"); cada una abre su propio panel. */
   $('btn-import-cal-top').addEventListener('click', openCalendarImport);
   $('btn-import-tasks-top').addEventListener('click', openTasksImport);
-  $('btn-import-cal').addEventListener('click', openCalendarImport);
-  $('btn-import-tasks').addEventListener('click', openTasksImport);
 
   /* Categorías (0.1.0): agregar manual y selector de icono. Los
      filtros son delegados (ver renderFilters), no se enganchan aquí. */

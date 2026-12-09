@@ -5,7 +5,7 @@
 
 'use strict';
 
-var CACHE_NAME = 'misiones-v0.2.0'; /* 0.2.0 (8 dic 2026): pantalla principal tal cual el render de Alex — mapa a pantalla completa, barra superior con hamburguesa + logo MISIONES + avatar, botón rosa + NUEVA MISIÓN, barra inferior MAPA / MISIÓNES / RANGOS / PERFIL, importar detrás del menú con dos entradas exactas (IMPORTAR DESDE GOOGLE CALENDAR / IMPORTAR DESDE GOOGLE TASKS) con insignia de pendientes por fuente. */
+var CACHE_NAME = 'misiones-v0.2.1'; /* 0.2.1 (8 dic 2026): controles inferiores de Mapbox por encima del botón rosa; IMPORTAR una sola vez por fuente en el cajón; #place-suggestions por encima de todos los menús y visible dentro de la hoja. */
 var APP_SHELL = [
   './',
   './index.html',

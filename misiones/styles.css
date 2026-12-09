@@ -268,6 +268,22 @@ button { cursor: pointer; }
 /* ---------- Mapa ---------- */
 #map-wrap { position: relative; flex: 1; min-height: 0; margin-top: 0; }
 
+/* Controles inferiores de Mapbox por encima del botón rosa (0.2.1,
+   reporte de Alex 8 dic 2026: "Hay botones abajo de ese?"): la brújula
+   (NavigationControl, bottom-left) y la atribución "i" (bottom-right)
+   viven en las esquinas inferiores del mapa, justo en la banda de
+   68 px que ocupa el botón + NUEVA MISIÓN (12 px de margen + 56 px
+   de alto), y el contenedor de controles de Mapbox (z-index 2) queda
+   POR DEBAJO del botón (z-index 5), así que el botón los tapaba y no
+   se podían tocar. Arreglo de raíz, no un parche de píxeles: las dos
+   esquinas inferiores suben a 80 px del fondo del mapa (68 px de la
+   banda del botón + 12 px de separación), y el contenedor de controles
+   sube a z-index 6, por encima del botón. La barra inferior y el aviso
+   flash NO se tocan (están bien, confirmado por Alex). */
+.mapboxgl-ctrl-bottom-left,
+.mapboxgl-ctrl-bottom-right { bottom: 80px; }
+.mapboxgl-control-container { z-index: 6; }
+
 #map {
   width: 100%;
   /* 0.2.0: el mapa es el protagonista a pantalla completa (render);
@@ -1107,14 +1123,22 @@ button { cursor: pointer; }
 
 /* ---------- Hojas fijas (0.2.0) ----------
  * Panel de misión, formulario, llave de Mapbox e importar se abren
- * como hojas fijas sobre la vista actual (por encima de la barra
- * inferior, por debajo del aviso flash). */
+ * como hojas fijas sobre la vista actual. Orden de capas (0.2.1):
+ * las hojas van POR ENCIMA de la barra inferior (900), del scrim
+ * (940) y del cajón del menú (950), y POR DEBAJO del aviso flash
+ * (999). El cambio de la 0.2.1 es necesario porque #place-suggestions
+ * vive DENTRO del contexto de apilamiento de la hoja del formulario:
+ * un z-index propio en la lista no puede sacarla de ahí (la hoja es
+ * position:fixed con z-index, así que crea su propio contexto), así
+ * que la única forma de que la lista pinte por encima de los menús
+ * es subir la hoja que la contiene. Sin esto, la lista quedaba por
+ * debajo del cajón y de la barra inferior. */
 .sheet {
   position: fixed;
   left: 0;
   right: 0;
   bottom: calc(68px + env(safe-area-inset-bottom, 0px));
-  z-index: 850;
+  z-index: 960;
   max-width: 720px;
   margin: 0 auto;
   max-height: calc(100dvh - 68px - 90px);
@@ -1305,6 +1329,10 @@ button { cursor: pointer; }
   padding: 0;
   background: #000;
   border: 1px solid var(--line);
+  /* 0.2.1: capa propia dentro de la hoja (la hoja, a z-index 960, es
+     la que la pone por encima de los menús; ver .sheet). Al llenarse,
+     revealPlaceSuggestions() la desplaza a la vista dentro de la hoja. */
+  position: relative;
 }
 
 .place-suggestions li {
