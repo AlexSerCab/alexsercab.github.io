@@ -29,17 +29,10 @@
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
   </button>
 
-  <!-- Aviso de errores / estado -->
-  <div id="notice" class="notice" hidden></div>
-  <button id="btn-gis-retry" type="button" class="btn" style="margin-top:10px" hidden>REINTENTAR INICIO DE SESIÓN</button>
-  <!-- Reintento manual del estilo del mapa (0.0.21): se muestra cuando
-       la carga del estilo falla con 429; vuelve a pedir el estilo. -->
-  <button id="btn-retry-style" type="button" class="btn" style="margin-top:10px" hidden>REINTENTAR CARGAR EL MAPA</button>
-  <!-- Aviso flash exacto al render (0.2.0): barra oscura ancha con
-       franja rosa GRUESA a la izquierda, icono de mira y texto "GPS:"
-       en negrita + resto en peso normal y minúsculas; el texto vive en
-       #flash-text para que flash() no borre el icono ni la franja. -->
-  <div id="flash" class="flash" hidden><span class="flash-bar"></span><span class="flash-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="6.5"/><circle cx="12" cy="12" r="1.6" fill="currentColor" stroke="none"/><path d="M12 2v3.5M12 18.5V22M2 12h3.5M18.5 12H22"/></svg></span><span id="flash-text"></span><button id="flash-close" type="button" class="flash-close" aria-label="Cerrar aviso">✕</button></div>
+  <!-- 0.15.1: sin pastillas toast (los avisos flotantes de antes
+       están eliminados): los errores van inline en la vista o panel
+       donde ocurren (ver .inline-note / #map-error), nunca flotando
+       sobre el mapa. -->
 
   <!-- Barra superior (0.2.0, render de Alex): hamburguesa a la
        izquierda, logo MISIONES al centro, avatar a la derecha. Sin
@@ -59,6 +52,14 @@
   <div id="views">
     <!-- Vista MAPA: mapa oscuro a pantalla completa, protagonista. -->
     <section id="view-mapa" class="view">
+      <!-- Aviso inline de errores del mapa (0.15.1): en flujo, encima
+           del mapa, nunca como pastilla flotante. El botón de reintento
+           del estilo (0.0.21) vive aquí dentro y solo se muestra cuando
+           la carga del estilo falla con 429. -->
+      <div id="map-error" class="map-error" hidden>
+        <span id="map-error-text"></span>
+        <button id="btn-retry-style" type="button" class="btn" hidden>REINTENTAR CARGAR EL MAPA</button>
+      </div>
       <div id="map-wrap">
         <div id="map"></div>
         <div id="map-cards" class="map-cards"></div>
@@ -159,10 +160,10 @@
         </div>
         <div id="map-offline" class="map-offline" hidden>SIN CONEXIÓN: EL MAPA NO CARGA, PERO TUS MISIONES GUARDADAS SÍ ESTÁN AQUÍ.</div>
       </div>
-      <!-- Botón rosa grande (0.2.0, render): vuelve el botón que la
-           0.1.1 quitó en favor de la ★; la ★ de la barra inferior se
-           quita y este botón es la vía de crear. -->
-      <button id="btn-new-mission" type="button" class="btn-new-mission">+ NUEVA MISIÓN</button>
+      <!-- Botón rosa circular (0.15.1, sustituye a la píldora ancha
+           "+ NUEVA MISIÓN" de la 0.2.0): mismo acto (abrir el
+           formulario), abajo a la derecha en todos los viewports. -->
+      <button id="btn-new-mission" type="button" class="btn-new-mission" aria-label="Nueva misión" title="Nueva misión">+</button>
     </section>
 
     <!-- Vista MISIÓNES: la lista de misiones actual. Modo Editar
@@ -170,6 +171,7 @@
          y barra de acciones (OCULTAR / ELIMINAR). -->
     <section id="view-misiones" class="view" hidden>
       <div class="view-scroll">
+        <p id="note-misiones" class="inline-note" hidden></p>
         <div class="misiones-head">
           <h2 id="filter-title" class="filter-title">TODAS LAS MISIONES</h2>
           <button id="btn-edit-mode" type="button" class="btn btn-edit-mode">EDITAR</button>
@@ -188,11 +190,12 @@
       </div>
     </section>
 
-    <!-- Vista RANGOS (0.2.0): nivel, XP y rangos con datos reales. -->
+    <!-- Vista RECOMPENSAS (0.2.0, renombre 0.15.1: antes RANGOS): nivel, XP y rangos con datos reales. -->
     <section id="view-rangos" class="view" hidden>
       <div class="view-scroll">
+        <p id="note-rangos" class="inline-note" hidden></p>
         <div class="view-head">
-          <h2 class="view-title">RANGOS</h2>
+          <h2 class="view-title">RECOMPENSAS</h2>
           <button id="btn-collapse-rangos" type="button" class="view-collapse" aria-label="Contraer panel" title="Contraer panel">✕</button>
         </div>
         <div class="rango-hero">
@@ -202,12 +205,13 @@
           <div class="xp-bar"><div id="rangos-fill" class="xp-fill" style="width:0%"></div></div>
           <div id="rangos-next" class="rango-next"></div>
         </div>
-        <h3 class="view-sub">TODOS LOS RANGOS</h3>
+        <h3 class="view-sub">TODOS LOS NIVELES</h3>
         <ul id="rank-list" class="rank-list"></ul>
         <p id="rangos-counts" class="rango-counts"></p>
         <!-- Economía (0.13.0): dinero y racha con el modo demo encendido. -->
         <p id="rangos-money" class="rango-counts"></p>
         <h3 class="view-sub">TIENDA</h3>
+        <p id="note-shop" class="inline-note" hidden></p>
         <div id="shop-list" class="shop-list"></div>
         <h3 class="view-sub">INSIGNIAS</h3>
         <ul id="achievements-list" class="rank-list"></ul>
@@ -217,6 +221,7 @@
     <!-- Vista PERFIL (0.2.0): usuario, nivel, XP y estadísticas reales. -->
     <section id="view-perfil" class="view" hidden>
       <div class="view-scroll">
+        <p id="note-perfil" class="inline-note" hidden></p>
         <div class="view-head">
           <h2 class="view-title">PERFIL</h2>
           <button id="btn-collapse-perfil" type="button" class="view-collapse" aria-label="Contraer panel" title="Contraer panel">✕</button>
@@ -241,12 +246,14 @@
              El id btn-google-login se conserva: el listener es el mismo. -->
         <div id="google-btn" class="google-guest">
           <p class="hint">COMO INVITADO PUEDES USAR TODO: MAPA, MISIONES Y LUGARES. GOOGLE SOLO SE USA PARA IMPORTAR DE TU CALENDARIO Y TUS LISTAS.</p>
+          <p id="note-google" class="inline-note" hidden></p>
           <button id="btn-google-login" type="button" class="google-link">CONECTAR GOOGLE PARA IMPORTAR CALENDARIO Y TASKS</button>
+          <button id="btn-gis-retry" type="button" class="btn" hidden>REINTENTAR INICIO DE SESIÓN</button>
         </div>
         <div id="user-profile" class="user-profile" hidden>
           <button id="btn-logout" type="button">SALIR</button>
         </div>
-        <p class="footer">TUS DATOS VIVEN SOLO EN ESTE DISPOSITIVO. NADA SE SUBE A UN SERVIDOR. · VERSIÓN 0.15.0</p>
+        <p class="footer">TUS DATOS VIVEN SOLO EN ESTE DISPOSITIVO. NADA SE SUBE A UN SERVIDOR. · VERSIÓN 0.15.1</p>
       </div>
     </section>
   </div>
@@ -309,6 +316,7 @@
         <button id="btn-team-add" type="button" class="btn">AGREGAR EQUIPO</button>
       </div>
       <div id="team-suggestions" class="team-suggestions"></div>
+      <p id="note-team" class="inline-note" hidden></p>
       <p class="hint">SUGERENCIAS DE NOMBRE: TOCA UNA PARA USARLA. LOS MIEMBROS SON DE PRUEBA.</p>
     </div>
     <!-- CREAR CATEGORÍA (0.2.1): sección propia con el formulario para
@@ -323,6 +331,7 @@
              abre el editor de nombre y color. -->
         <button id="btn-cat-edit-mode" type="button" class="btn cat-edit-mode-btn">EDITAR</button>
         <p class="hint">TOCA UNA CATEGORÍA PARA CAMBIAR SU ICONO. CON EL BOTÓN EDITAR PUEDES CAMBIAR SU NOMBRE Y COLOR. LAS FLECHAS ↑ ↓ CAMBIAN EL ORDEN. EL OJO LA OCULTA (SUS MISIONES TAMPOCO SE VEN) Y LA ✕ LA ELIMINA; LAS 4 BASE SOLO SE PUEDEN OCULTAR.</p>
+        <p id="note-cat" class="inline-note" hidden></p>
         <div id="cat-list" class="cat-list"></div>
         <!-- Categorías ocultas (0.5.0): sección propia con MOSTRAR por
              fila para restaurarlas; las no-base también se pueden
@@ -405,6 +414,7 @@
       <h3>DIAGNÓSTICO GPS</h3>
       <div class="gps-diag">
         <p id="gps-diag-text" class="panel-meta">SIN DATOS AÚN.</p>
+        <p id="note-gps" class="inline-note" hidden></p>
         <p class="hint">SI EL BOTÓN GPS NO RESPONDE, LEE ESTO Y MÁNDAME CAPTURA.</p>
       </div>
     </div>
@@ -464,6 +474,7 @@
     <button id="btn-close-panel" type="button" class="panel-close" aria-label="Cerrar panel">✕</button>
     <h2 id="panel-title"></h2>
     <div id="panel-meta" class="panel-meta"></div>
+    <p id="note-panel" class="inline-note" hidden></p>
     <p id="panel-desc" class="panel-desc" hidden></p>
     <p id="panel-place" class="panel-place"></p>
     <!-- Los botones van ARRIBA del panel, justo debajo del lugar, para
@@ -527,18 +538,33 @@
           <!-- Opciones desde las categorías (0.1.0), las pone openForm. -->
         </select>
       </label>
-      <label>XP
-        <input id="form-xp" type="number" min="10" max="1000" step="10" value="150">
-      </label>
+      <!-- XP del sistema (0.15.1): el usuario nunca escribe el XP; la
+           app lo calcula (base por tipo + distancia + novedad) y lo
+           muestra no editable. El desglose vive en #form-xp-detail. -->
+      <p class="form-xp-line">XP DE LA MISIÓN: <span id="form-xp-value">—</span></p>
+      <p id="form-xp-detail" class="hint form-xp-detail"></p>
       <label>FECHA LÍMITE (OPCIONAL)
         <input id="form-due" type="date">
       </label>
       <label>HORA (OPCIONAL)
         <input id="form-due-time" type="time">
       </label>
-      <label>DESCRIPCIÓN (OPCIONAL)
+      <label id="form-desc-label">DESCRIPCIÓN (OPCIONAL)
         <textarea id="form-desc" rows="2" maxlength="280" placeholder="Detalles de la misión…"></textarea>
       </label>
+      <!-- Editor de lista de compras (0.15.1): al elegir Lista de
+           Compras sustituye a la descripción: casillas marcables por
+           artículo, barra de progreso y añadir artículos al Botín. -->
+      <div id="form-loot" class="form-loot" hidden>
+        <div class="loot-head"><span>LISTA DE COMPRAS</span><span id="form-loot-count"></span></div>
+        <div class="xp-bar loot-bar"><div id="form-loot-fill" class="xp-fill" style="width:0%"></div></div>
+        <ul id="form-loot-list" class="loot-list"></ul>
+        <div class="loot-add">
+          <input id="form-loot-new" type="text" placeholder="Agregar artículo al botín" maxlength="120">
+          <button id="btn-form-loot-add" type="button" class="btn">AGREGAR</button>
+        </div>
+      </div>
+      <p id="note-form" class="inline-note" hidden></p>
       <label>BUSCAR LUGAR
         <input id="form-place" type="text" autocomplete="off" maxlength="200" placeholder="Escribe un lugar: tienda, oficina, plaza…">
       </label>
@@ -555,6 +581,7 @@
   <section id="cal-suggestions" class="cal-suggestions sheet" hidden>
     <h2>IMPORTAR DESDE GOOGLE CALENDAR</h2>
     <p class="hint">Se leen todos tus calendarios (principal, Social, Novia, Familia, Trabajo…). Elige cuáles agregar como misiones. Nada se agrega sin que lo confirmes.</p>
+    <p id="note-cal" class="inline-note" hidden></p>
     <!-- Puerta de autorización (0.6.0, modo invitado): sin sesión, el
          panel explica que hay que autorizar Google y ofrece el inicio
          de sesión AQUÍ, en vez de un aviso seco. -->
@@ -574,6 +601,7 @@
   <section id="tasks-suggestions" class="cal-suggestions sheet" hidden>
     <h2>IMPORTAR DESDE GOOGLE TASKS</h2>
     <p class="hint">Elige cuáles agregar como misiones. Las de una lista de compras o súper van directo al botín de "Hacer el súper". Nada se agrega sin que lo confirmes.</p>
+    <p id="note-tasks" class="inline-note" hidden></p>
     <!-- Puerta de autorización (0.6.0, modo invitado): igual que en el
          calendario, el inicio de sesión se ofrece en este panel. -->
     <div id="tasks-auth-gate" class="import-auth-gate" hidden>
@@ -588,9 +616,9 @@
     <button id="btn-close-tasks" type="button" class="btn">CERRAR</button>
   </section>
 
-  <!-- Barra inferior (0.2.0, render de Alex): Mapa, MisióNES, Rangos y
+  <!-- Barra inferior (0.2.0, render de Alex): Mapa, MisióNES, Recompensas y
        Perfil, las 4 secciones reales. Sin ★ (la vía de crear es el
-       botón rosa + NUEVA MISIÓN) y sin Ajustes (vive en el menú). -->
+       botón rosa circular "+" desde la 0.15.1) y sin Ajustes (vive en el menú). -->
   <nav id="bottom-nav" class="bottom-nav" aria-label="Navegación principal">
     <div class="bottom-nav-inner">
       <!-- Rail lateral (0.15.0, solo ≥ 768 px): en escritorio y iPad la
@@ -612,7 +640,7 @@
       </button>
       <button id="btn-nav-rangos" type="button" class="bottom-nav-item">
         <span class="bottom-nav-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 21h8M12 17v4M7 4h10v5a5 5 0 0 1-10 0V4z"/><path d="M7 6H4a1 1 0 0 0-1 1c0 2 1.5 3 4 3M17 6h3a1 1 0 0 1 1 1c0 2-1.5 3-4 3"/></svg></span>
-        <span>RANGOS</span>
+        <span>RECOMPENSAS</span>
       </button>
       <button id="btn-nav-perfil" type="button" class="bottom-nav-item">
         <span class="bottom-nav-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="8" r="4"/><path d="M4 21c1.5-4 4.5-6 8-6s6.5 2 8 6"/></svg></span>

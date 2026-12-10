@@ -154,7 +154,7 @@ function saveCategories() {
   try {
     localStorage.setItem(CATEGORIES_STORAGE, JSON.stringify(categories));
   } catch (e) {
-    showNotice('NO SE PUDIERON GUARDAR LAS CATEGORÍAS EN ESTE DISPOSITIVO (ALMACENAMIENTO LLENO O BLOQUEADO).');
+    noteInline('note-cat', 'NO SE PUDIERON GUARDAR LAS CATEGORÍAS EN ESTE DISPOSITIVO (ALMACENAMIENTO LLENO O BLOQUEADO).');
   }
 }
 
@@ -294,18 +294,18 @@ function saveCategoryName() {
   if (!cat) return;
   var input = $('cat-edit-name');
   var name = input ? (input.value || '').trim() : '';
-  if (!name) { showNotice('EL NOMBRE NO PUEDE QUEDAR VACÍO.'); return; }
+  if (!name) { noteInline('note-cat', 'EL NOMBRE NO PUEDE QUEDAR VACÍO.'); return; }
   var dup = null;
   categories.forEach(function (x) {
     if (x.id !== cat.id && normKey(x.name) === normKey(name)) dup = x;
   });
-  if (dup) { showNotice('YA EXISTE UNA CATEGORÍA CON ESE NOMBRE.'); return; }
+  if (dup) { noteInline('note-cat', 'YA EXISTE UNA CATEGORÍA CON ESE NOMBRE.'); return; }
   cat.name = name;
   saveCategories();
   closeCategoryEditor();
   renderCategorySettings();
   renderAll();
-  flash('CATEGORÍA "' + name.toUpperCase() + '" GUARDADA.');
+
 }
 
 function closeCategoryEditor() {
@@ -503,14 +503,14 @@ function saveKeyFrom(inputEl, errorEl) {
   try {
     localStorage.setItem(MAPBOX_KEY_STORAGE, k);
   } catch (e) {
-    showNotice('NO SE PUDO GUARDAR LA LLAVE EN ESTE NAVEGADOR (ALMACENAMIENTO BLOQUEADO).');
+    noteInline('settings-key-error', 'NO SE PUDO GUARDAR LA LLAVE EN ESTE NAVEGADOR (ALMACENAMIENTO BLOQUEADO).');
     return;
   }
   $('key-prompt').hidden = true;
   setLegendOpen(false); /* 0.2.1: la llave vive en el cajón del menú (sección API KEY). */
   inputEl.value = '';
   renderKeyState();
-  flash('LLAVE DE MAPBOX GUARDADA');
+
   initMap();
   /* Geocodificar las misiones pendientes ahora que hay llave (el bucle
      viejo miraba needsGeocode, que nunca se marcaba: no hacía nada). */
@@ -523,7 +523,7 @@ function clearMapboxKey() {
   mapboxKey = '';
   if (map) { try { map.remove(); } catch (e) { /* Ignorar. */ } map = null; markers = {}; }
   renderKeyState();
-  flash('LLAVE DE MAPBOX BORRADA DE ESTE NAVEGADOR');
+
 }
 
 /* ---------------- Utilidades ---------------- */
@@ -539,122 +539,43 @@ function esc(s) {
     .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 }
 
-function showNotice(msg) {
-  var n = $('notice');
-  n.textContent = msg;
-  n.hidden = false;
+/* Avisos inline (0.15.1): sin pastillas flotantes sobre el mapa (ni
+   el aviso de antes ni el flash con su icono GPS). noteInline(id, msg)
+   escribe el mensaje en la línea inline de la vista, el panel o la
+   sección indicada (o la limpia con msg vacío); noteMap es el aviso en
+   flujo encima del mapa (con el botón de reintento del estilo cuando
+   aplica); noteCurrentView escribe en la nota de la vista activa;
+   notePopup usa la línea de error del popup abierto. */
+function noteInline(id, msg) {
+  var el = $(id);
+  if (!el) return;
+  el.textContent = msg || '';
+  el.hidden = !msg;
 }
-
-/* Aviso flash exacto al render (0.2.0): "GPS:" en negrita y el resto
-   en peso normal y minúsculas; el texto va en #flash-text para no
-   borrar el icono de mira ni la franja rosa al escribir. */
-function flash(msg) {
-  var f = $('flash');
-  var t = $('flash-text');
-  if (t) {
-    var m = String(msg || '');
-    if (m.indexOf('GPS:') === 0) {
-      t.innerHTML = '<b>GPS:</b> ' + esc(m.slice(4).trim());
-    } else {
-      t.textContent = m;
-    }
-  } else f.textContent = msg;
-  /* 0.7.0: un aviso nuevo quita cualquier resto de un descarte anterior
-     (transform de arrastre o salida) y cancela su temporizador. */
-  f.style.transform = '';
-  f.classList.remove('flash-dragging');
-  clearTimeout(flash._dismissT);
-  f.hidden = false;
-  clearTimeout(flash._t);
-  flash._t = setTimeout(hideFlash, 4000);
+function noteMap(msg, showRetry) {
+  noteInline('map-error-text', msg);
+  var box = $('map-error');
+  if (box) box.hidden = !msg;
+  var rb = $('btn-retry-style');
+  if (rb) rb.hidden = !showRetry;
 }
-
-/* Oculta el aviso flash y cancela su auto-ocultado (0.7.0): lo usan
-   el botón ✕, el descarte por arrastre y el temporizador de 4 s. */
-function hideFlash() {
-  var f = $('flash');
-  if (!f) return;
-  clearTimeout(flash._t);
-  clearTimeout(flash._dismissT);
-  f.hidden = true;
-  f.style.transform = '';
-  f.classList.remove('flash-dragging');
+function noteCurrentView(msg) {
+  if (currentView === 'mapa') { noteMap(msg, false); return; }
+  noteInline('note-' + currentView, msg);
 }
-
-/* Descartar el aviso flash (0.7.0): botón ✕ y deslizar con el dedo
-   (o con el ratón) hacia abajo o hacia los lados. Un arrastre corto
-   que no llega al umbral vuelve a su sitio; hacia arriba también
-   vuelve (no se descarta). El gesto sobre el flash no mueve el mapa
-   ni dispara el mantener-presionado de crear: el flash no vive dentro
-   del contenedor del mapa y el toque se detiene aquí. */
-var FLASH_SWIPE_PX = 60;
-function attachFlashDismiss() {
-  var f = $('flash');
-  if (!f || f.__dismissAttached) return;
-  f.__dismissAttached = true;
-  var close = $('flash-close');
-  if (close) close.addEventListener('click', function (e) {
-    e.stopPropagation();
-    hideFlash();
-  });
-  var startX = 0, startY = 0, dx = 0, dy = 0, dragging = false, mouseDown = false;
-  function isCloseBtn(t) { return t && t.closest && t.closest('#flash-close'); }
-  function onStart(x, y, t) {
-    if (isCloseBtn(t)) return;
-    startX = x; startY = y; dx = 0; dy = 0; dragging = true;
-    f.classList.add('flash-dragging');
-  }
-  function onMove(x, y) {
-    if (!dragging) return;
-    dx = x - startX; dy = y - startY;
-    f.style.transform = 'translate(' + dx + 'px,' + dy + 'px)';
-  }
-  function onEnd() {
-    if (!dragging) return;
-    dragging = false;
-    f.classList.remove('flash-dragging');
-    /* Se descarta hacia abajo o hacia los lados; hacia arriba vuelve. */
-    var dismiss = Math.abs(dx) > FLASH_SWIPE_PX || dy > FLASH_SWIPE_PX;
-    if (dismiss) {
-      var dirX = Math.abs(dx) > FLASH_SWIPE_PX ? (dx > 0 ? 1 : -1) : 0;
-      var dirY = dy > FLASH_SWIPE_PX ? 1 : 0;
-      f.style.transform = 'translate(' + (dirX * (f.offsetWidth + 48)) + 'px,' + (dirY * (f.offsetHeight + 48)) + 'px)';
-      clearTimeout(flash._dismissT);
-      flash._dismissT = setTimeout(hideFlash, 180);
-    } else {
-      f.style.transform = '';
-    }
-  }
-  f.addEventListener('touchstart', function (e) {
-    e.stopPropagation();
-    var t = e.touches && e.touches[0];
-    if (t) onStart(t.clientX, t.clientY, e.target);
-  }, { passive: true });
-  f.addEventListener('touchmove', function (e) {
-    if (!dragging) return;
-    e.preventDefault();
-    e.stopPropagation();
-    var t = e.touches && e.touches[0];
-    if (t) onMove(t.clientX, t.clientY);
-  }, { passive: false });
-  f.addEventListener('touchend', function (e) { e.stopPropagation(); onEnd(); });
-  f.addEventListener('touchcancel', function (e) { e.stopPropagation(); onEnd(); });
-  f.addEventListener('mousedown', function (e) {
-    e.stopPropagation();
-    mouseDown = true;
-    onStart(e.clientX, e.clientY, e.target);
-  });
-  f.addEventListener('mousemove', function (e) {
-    if (mouseDown) onMove(e.clientX, e.clientY);
-  });
-  f.addEventListener('mouseup', function (e) { e.stopPropagation(); mouseDown = false; onEnd(); });
-  f.addEventListener('mouseleave', function () { mouseDown = false; onEnd(); });
+function notePopup(msg) {
+  var line = null;
+  try { line = document.querySelector('.mapboxgl-popup .mission-popup-error'); } catch (e) { line = null; }
+  if (line) { line.textContent = msg; line.hidden = false; }
+  /* Sin popup con línea de error, el estado visible ya es la
+     confirmación: no se inventa un aviso. */
 }
 
 /* Descartar la píldora de encargos (0.14.0): mismo gesto que el flash de
    la 0.7.0 — botón ✕ y deslizar con el dedo (o con el ratón) hacia abajo
    o hacia los lados. Un arrastre corto que no llega al umbral vuelve a
    su sitio; hacia arriba también vuelve (no se descarta). */
+var PILL_SWIPE_PX = 60; /* Umbral del swipe de la píldora de encargos (antes del flash, eliminado en 0.15.1). */
 function attachErrandPillDismiss() {
   var p = $('errand-pill');
   if (!p || p.__dismissAttached) return;
@@ -675,10 +596,10 @@ function attachErrandPillDismiss() {
     if (!dragging) return;
     dragging = false;
     p.classList.remove('flash-dragging');
-    var dismiss = Math.abs(dx) > FLASH_SWIPE_PX || dy > FLASH_SWIPE_PX;
+    var dismiss = Math.abs(dx) > PILL_SWIPE_PX || dy > PILL_SWIPE_PX;
     if (dismiss) {
-      var dirX = Math.abs(dx) > FLASH_SWIPE_PX ? (dx > 0 ? 1 : -1) : 0;
-      var dirY = dy > FLASH_SWIPE_PX ? 1 : 0;
+      var dirX = Math.abs(dx) > PILL_SWIPE_PX ? (dx > 0 ? 1 : -1) : 0;
+      var dirY = dy > PILL_SWIPE_PX ? 1 : 0;
       p.style.transform = 'translate(' + (dirX * (p.offsetWidth + 48)) + 'px,' + (dirY * (p.offsetHeight + 48)) + 'px)';
       clearTimeout(p._dismissT);
       p._dismissT = setTimeout(function () { p.style.transform = ''; hideErrandPill(); }, 180);
@@ -756,7 +677,7 @@ function loadMissions() {
     migrateMissionTypes(); /* 0.1.0: tipos viejos a su categoría nueva. */
   } catch (e) {
     missions = [];
-    showNotice('NO SE PUDIERON LEER TUS MISIONES GUARDADAS. SE EMPIEZA DESDE CERO.');
+    noteInline('note-misiones', 'NO SE PUDIERON LEER TUS MISIONES GUARDADAS. SE EMPIEZA DESDE CERO.');
   }
 }
 
@@ -764,7 +685,7 @@ function saveMissions() {
   try {
     localStorage.setItem(storeKey(), JSON.stringify(missions));
   } catch (e) {
-    showNotice('NO SE PUDO GUARDAR EN ESTE DISPOSITIVO (ALMACENAMIENTO LLENO O BLOQUEADO).');
+    noteCurrentView('NO SE PUDO GUARDAR EN ESTE DISPOSITIVO (ALMACENAMIENTO LLENO O BLOQUEADO).');
   }
 }
 
@@ -782,7 +703,7 @@ function totalXP() {
     var m = missions[i];
     /* 0.13.0: una misión completada con el boost de XP activo cuenta
        +50% de su XP (bandera m.boosted, puesta al completarla). */
-    if (m.completed) t += (m.xp || XP_PER_MISSION) + (m.boosted ? Math.round((m.xp || XP_PER_MISSION) / 2) : 0);
+    if (m.completed) t += displayXp(m) + (m.boosted ? Math.round(displayXp(m) / 2) : 0);
     if (m.items) {
       for (var j = 0; j < m.items.length; j++) {
         if (m.items[j].done) t += XP_PER_ITEM;
@@ -840,7 +761,7 @@ function xpToLevel(targetLevel) {
   return (targetLevel - 1) * 100;
 }
 
-/* Rangos (0.2.0, vista RANGOS): nombres por nivel, con datos reales
+/* Recompensas (0.2.0, vista RECOMPENSAS, antes RANGOS): nombres por nivel, con datos reales
    de la app (XP total y nivel). Sin inventar progreso: el siguiente
    rango es el de la lista cuyo nivel aún no se alcanza. */
 var RANKS = [
@@ -901,7 +822,7 @@ function renderPerfilStats(active, done) {
 }
 
 /* El HUD viejo (nivel y XP en la barra superior) ya no existe (0.2.0,
-   render): el nivel y el XP viven en las vistas RANGOS y PERFIL. */
+   render): el nivel y el XP viven en las vistas RECOMPENSAS y PERFIL. */
 function renderHUD() {
   var xp = totalXP();
   var lvl = levelFor(xp);
@@ -929,7 +850,7 @@ function renderHUD() {
   }
   setText('rangos-next', next ? ('TE FALTAN ' + Math.max(0, xpToLevel(next.level) - xp) + ' XP PARA ' + next.name) : 'RANGO MÁXIMO ALCANZADO');
   setText('rangos-counts', active + '/' + (active + done) + ' activas · ' + done + ' completadas');
-  /* 0.13.0: dinero y racha en RANGOS (solo con demo encendido). */
+  /* 0.13.0: dinero y racha en RECOMPENSAS (solo con demo encendido). */
   var econReady = (typeof economy !== 'undefined' && economy && typeof demoModeOn !== 'undefined' && demoModeOn && typeof economyConfig !== 'undefined' && economyConfig && economyConfig.money);
   setText('rangos-money', econReady ? ('DINERO $' + economy.money + ' · RACHA ' + economy.streak.count + ' DÍA' + (economy.streak.count === 1 ? '' : 'S') + ' · NIVEL ' + lvl + ' (' + prog.into + '/' + prog.step + ' XP)') : '');
   setText('perfil-level', String(lvl));
@@ -1037,7 +958,7 @@ function onUserLocation(lng, lat, accuracy, speedMps) {
     if (!geoLowAccuracyNoticed) {
       geoLowAccuracyNoticed = true;
       var km = (accuracy / 1000).toFixed(accuracy >= 10000 ? 0 : 1);
-      showNotice('TU UBICACIÓN ES APROXIMADA (PRECISIÓN DE ~' + km + ' KM): EL NAVEGADOR NO ESTÁ DANDO TU POSICIÓN EXACTA. PARA ACTIVAR LA UBICACIÓN PRECISA EN IPHONE: AJUSTES → PRIVACIDAD Y SEGURIDAD → LOCALIZACIÓN → SAFARI → ACTIVA "UBICACIÓN PRECISA".');
+      noteInline('note-gps', 'TU UBICACIÓN ES APROXIMADA (PRECISIÓN DE ~' + km + ' KM): EL NAVEGADOR NO ESTÁ DANDO TU POSICIÓN EXACTA. PARA ACTIVAR LA UBICACIÓN PRECISA EN IPHONE: AJUSTES → PRIVACIDAD Y SEGURIDAD → LOCALIZACIÓN → SAFARI → ACTIVA "UBICACIÓN PRECISA".');
     }
     updateGpsDiag('gps-aproximada');
     return;
@@ -1051,7 +972,7 @@ function onUserLocation(lng, lat, accuracy, speedMps) {
        avisar de nuevo si la precisión vuelve a degradarse. */
     noGpsNoticeShown = false;
     geoLowAccuracyNoticed = false;
-    $('notice').hidden = true;
+    noteInline('note-gps', '');
   }
   /* Centrar el mapa en el usuario la primera vez, solo si aún está en
      Tampico (el centro inicial): si el usuario ya movió el mapa, no
@@ -1190,7 +1111,7 @@ function updateGpsDiag(reason) {
      "denied"): decir cómo reactivarlo, una sola vez por sesión. */
   if (info.found && info.disabled && !gpsDisabledNoticed) {
     gpsDisabledNoticed = true;
-    showNotice('EL BOTÓN GPS ESTÁ DESACTIVADO: EL NAVEGADOR TIENE BLOQUEADA LA UBICACIÓN PARA ESTE SITIO. EN SAFARI: TOCA "AA" EN LA BARRA → "CONFIGURACIÓN DEL SITIO WEB" → UBICACIÓN → PERMITIR. EN CHROME: TOCA EL CANDADO JUNTO A LA DIRECCIÓN → "CONFIGURACIÓN DEL SITIO" → UBICACIÓN → PERMITIR. MIENTRAS, USA EL BOTÓN DE CENTRAR PROPIO (EL DE LA MIRA, ABAJO DEL GPS).');
+    noteInline('note-gps', 'EL BOTÓN GPS ESTÁ DESACTIVADO: EL NAVEGADOR TIENE BLOQUEADA LA UBICACIÓN PARA ESTE SITIO. EN SAFARI: TOCA "AA" EN LA BARRA → "CONFIGURACIÓN DEL SITIO WEB" → UBICACIÓN → PERMITIR. EN CHROME: TOCA EL CANDADO JUNTO A LA DIRECCIÓN → "CONFIGURACIÓN DEL SITIO" → UBICACIÓN → PERMITIR. MIENTRAS, USA EL BOTÓN DE CENTRAR PROPIO (EL DE LA MIRA, ABAJO DEL GPS).');
   }
   try { console.log('[gps-diag]', reason || '', el.textContent); } catch (e) { /* Sin consola: seguir. */ }
 }
@@ -1205,7 +1126,7 @@ function scheduleStyleRetry() {
     styleRetryTimer = null;
     styleRetryDone = true;
     try { map.setStyle(getMapStyle().url); } catch (e) { /* Sin mapa: seguir. */ }
-    flash('REINTENTANDO CARGAR EL ESTILO…');
+
     updateGpsDiag('reintento-estilo');
   }, STYLE_RETRY_DELAY_MS);
 }
@@ -1223,7 +1144,7 @@ function retryStyleNow() {
   var b = $('btn-retry-style');
   if (b) b.hidden = true;
   try { map.setStyle(getMapStyle().url); } catch (e) { /* Sin mapa: seguir. */ }
-  flash('REINTENTANDO CARGAR EL ESTILO…');
+
   updateGpsDiag('reintento-manual');
 }
 
@@ -1240,7 +1161,7 @@ function schedulePoiFlush() {
 }
 
 function onGpsButtonTap() {
-  flash('GPS: centrado en tu ubicación…');
+
   centerOnUser();
   /* Si el toque apagó el seguimiento (estaba en ACTIVE_LOCK), volver
      a encenderlo para que el punto azul siga actualizándose. El botón
@@ -1275,7 +1196,7 @@ function centerOnUser() {
 function showNoGpsNotice() {
   if (userLocation || noGpsNoticeShown) return;
   noGpsNoticeShown = true;
-  showNotice('SIN UBICACIÓN GPS: ACTIVA LA UBICACIÓN PARA VER LUGARES CERCA DE TI. MIENTRAS, SE MUESTRAN LOS DEL ÁREA VISIBLE DEL MAPA.');
+  noteInline('note-gps', 'SIN UBICACIÓN GPS: ACTIVA LA UBICACIÓN PARA VER LUGARES CERCA DE TI. MIENTRAS, SE MUESTRAN LOS DEL ÁREA VISIBLE DEL MAPA.');
 }
 
 function searchCenter() {
@@ -2055,7 +1976,8 @@ function openPlacePopup(p) {
     .setLngLat([p.lng, p.lat])
     .setDOMContent(box)
     .addTo(map);
-  currentPopup.on('close', function () { currentPopup = null; });
+  currentPopup.on('close', function () { currentPopup = null; refreshOverlayState(); });
+  refreshOverlayState();
 }
 
 /* ---------------- Encargos por cercanía + misiones bonus (0.12.0) ----------------
@@ -2295,7 +2217,7 @@ function reportPlace(p) {
   renderPlacesList();
   renderPlaceLayer();
   checkNearbyErrands();
-  flash('LUGAR REPORTADO. GRACIAS.');
+
 }
 
 /* Interruptor propio de las misiones bonus (0.12.0, por pieza; la 0.13.0
@@ -2406,13 +2328,14 @@ function renderErrandPill() {
     closeErrandList();
     return;
   }
-  hideFlash(); /* La píldora ES la notificación: un flash viejo no debe
-    tapar su texto, que vive en la misma posición sobre la barra inferior. */
+  /* La píldora ES la notificación: ya no hay ningún aviso flotante
+     que tape su texto. */
   var countEl = $('errand-pill-count');
   if (countEl) countEl.textContent = offers.length === 1
     ? '1 ENCARGO CERCA DE TI'
     : offers.length + ' ENCARGOS CERCA DE TI';
   pill.hidden = false;
+  positionMapCards(); /* Las tarjetas se apartan de la píldora. */
   if (errandListOpen) renderErrandList();
 }
 
@@ -2427,6 +2350,7 @@ function hideErrandPill() {
   pillOffers = [];
   var pill = $('errand-pill');
   if (pill) pill.hidden = true;
+  positionMapCards(); /* Las tarjetas recuperan el hueco. */
   closeErrandList();
 }
 
@@ -2499,14 +2423,17 @@ function closeErrandList() {
 function createCatalogMission(place, template, kind, text) {
   if (!place || !template) return null;
   if (hasErrandMission(place.id, template.id)) {
-    flash('ESTE ENCARGO YA ESTÁ EN TUS MISIONES');
+    notePopup('ESTE ENCARGO YA ESTÁ EN TUS MISIONES');
     return null;
   }
   var m = {
     id: 'e' + Date.now().toString(36) + Math.floor(Math.random() * 100000).toString(36),
     title: template.title.replace('{name}', place.name),
     type: 'misiones-secundarias',
-    xp: template.xp || XP_PER_MISSION,
+    /* 0.15.1: el XP lo decide el sistema. Encargo 50–150 determinista
+       por lugar + plantilla; reto/élite llevan su XP de plantilla
+       (100–300). */
+    xp: kind === 'errand' ? errandXpFor(place, template) : (template.xp || XP_PER_MISSION),
     place: place.name,
     lat: place.lat, lng: place.lng,
     due: '', dueTime: '', desc: text || template.desc || '',
@@ -2518,7 +2445,7 @@ function createCatalogMission(place, template, kind, text) {
   checkNearbyErrands(); /* 0.14.0: la píldora se actualiza (el encargo aceptado ya no se ofrece). */
   renderAll();
   selectMission(m.id, false);
-  flash((kind === 'challenge' ? 'MISIÓN BONUS ACEPTADA' : 'ENCARGO ACEPTADO') + ' · +' + m.xp + ' XP AL COMPLETARLO');
+
   return m;
 }
 function acceptErrand(offer) {
@@ -2534,13 +2461,13 @@ function acceptChallenge(place) {
 function rejectOffer(offer) {
   if (!offer || !offer.place || !offer.template) return;
   rejectErrandKey(offer.place.id, offer.template.id);
-  flash('ENCARGO RECHAZADO');
+
   checkNearbyErrands(); /* 0.14.0: la píldora y la lista se actualizan sin el rechazado. */
 }
 function rejectCatalogItem(place, template) {
   if (!place || !template) return;
   rejectErrandKey(place.id, template.id);
-  flash('RECHAZADO: NO SE VOLVERÁ A OFRECER');
+
 }
 
 /* Bloque del encargo en la ficha del lugar: sustituye el aviso de la
@@ -2588,7 +2515,7 @@ function placeErrandBlock(p) {
     again.addEventListener('click', function () {
       unrejectErrandKey(p.id, tpl.id);
       closeMissionPopup();
-      flash('EL ENCARGO DE ' + p.name.toUpperCase() + ' SE VOLVERÁ A OFRECER');
+
     });
     wrap.appendChild(again);
   } else {
@@ -2668,7 +2595,7 @@ function placeChallengeBlock(p) {
     again.addEventListener('click', function () {
       unrejectErrandKey(p.id, ch.id);
       closeMissionPopup();
-      flash('LA MISIÓN BONUS DE ' + p.name.toUpperCase() + ' SE VOLVERÁ A OFRECER');
+
     });
     wrap.appendChild(again);
   } else {
@@ -2715,7 +2642,7 @@ function attachMissionPhoto(m, dataUrl) {
   try {
     localStorage.setItem(missionPhotoKey(m.id), dataUrl);
   } catch (e) {
-    flash('LA FOTO NO CUPO EN ESTE DISPOSITIVO (ALMACENAMIENTO LLENO). TUS MISIONES ESTÁN A SALVO.');
+    noteInline('note-panel', 'LA FOTO NO CUPO EN ESTE DISPOSITIVO (ALMACENAMIENTO LLENO). TUS MISIONES ESTÁN A SALVO.');
     return false;
   }
   m.photoRef = true;
@@ -2728,7 +2655,7 @@ function attachMissionPhoto(m, dataUrl) {
     economy.photoBonus[m.id] = true;
     economy.money += 25;
     saveEconomy();
-    flash('FOTO VERIFICADA: +$25 · SALDO $' + economy.money);
+
   }
   return true;
 }
@@ -2933,7 +2860,7 @@ function onErrandComplete(m) {
     economy.paid[m.id] = true;
     economy.money += amount;
     saveEconomy();
-    flash('+' + amount + ' DE DINERO POR EL ENCARGO · SALDO $' + economy.money);
+
   }
 }
 
@@ -2968,7 +2895,7 @@ function economyOnMissionComplete(m) {
            racha sigue. Sin escudo, la racha se reinicia. */
         economy.consumables.streakShield--;
         economy.streak.count++;
-        flash('PROTECCIÓN DE RACHA USADA: TU RACHA SIGUE.');
+
       } else {
         economy.streak.count = 1;
       }
@@ -2997,7 +2924,7 @@ function checkAchievements() {
       try { ok = !!a.test(); } catch (e) { ok = false; }
       if (ok) {
         economy.achievements.push(a.id);
-        flash('LOGRO DESBLOQUEADO: ' + a.name.toUpperCase());
+
       }
     }
   });
@@ -3047,27 +2974,27 @@ function shopItemById(id) {
 function buyShopItem(id) {
   var item = shopItemById(id);
   if (!item || !economy) return false;
-  if (!economyPieceOn('shop')) { flash('LA TIENDA ES PREMIUM: ACTIVA EL MODO DEMO.'); return false; }
+  if (!economyPieceOn('shop')) { noteInline('note-shop', 'LA TIENDA ES PREMIUM: ACTIVA EL MODO DEMO.'); return false; }
   var lvl = levelFor(totalXP());
-  if (lvl < item.level) { flash('NECESITAS NIVEL ' + item.level + ' PARA ESTO. VAS EN NIVEL ' + lvl + '.'); return false; }
+  if (lvl < item.level) { noteInline('note-shop', 'NECESITAS NIVEL ' + item.level + ' PARA ESTO. VAS EN NIVEL ' + lvl + '.'); return false; }
   if (item.kind === 'consumable') {
-    if (economy.money < item.price) { flash('NO TIENES SUFICIENTE DINERO PARA ESTO.'); return false; }
+    if (economy.money < item.price) { noteInline('note-shop', 'NO TIENES SUFICIENTE DINERO PARA ESTO.'); return false; }
     economy.money -= item.price;
     if (item.id === 'consumible-escudo') economy.consumables.streakShield++;
     if (item.id === 'consumible-boost') economy.xpBoostUntil = Date.now() + 24 * 3600 * 1000;
     saveEconomy();
     renderAll();
-    flash('COMPRADO: ' + item.name.toUpperCase());
+
     return true;
   }
   if (economy.owned[id]) { equipShopItem(id); return true; }
-  if (economy.money < item.price) { flash('NO TIENES SUFICIENTE DINERO PARA ESTO.'); return false; }
+  if (economy.money < item.price) { noteInline('note-shop', 'NO TIENES SUFICIENTE DINERO PARA ESTO.'); return false; }
   economy.money -= item.price;
   economy.owned[id] = true;
   saveEconomy();
   equipShopItem(id);
   renderAll();
-  flash('COMPRADO: ' + item.name.toUpperCase());
+
   return true;
 }
 function equipShopItem(id) {
@@ -3202,7 +3129,7 @@ function placeEliteBlock(p) {
     again.addEventListener('click', function () {
       unrejectErrandKey(p.id, tpl.id);
       closeMissionPopup();
-      flash('EL ENCARGO DE ÉLITE DE ' + p.name.toUpperCase() + ' SE VOLVERÁ A OFRECER');
+
     });
     wrap.appendChild(again);
   } else {
@@ -3317,7 +3244,8 @@ function acceptEvent(ev) {
     id: 'v' + Date.now().toString(36) + Math.floor(Math.random() * 100000).toString(36),
     title: ev.title,
     type: 'misiones-secundarias',
-    xp: XP_PER_MISSION,
+    /* 0.15.1: evento del sistema, 50–100 XP determinista por evento. */
+    xp: 50 + (hashStr(ev.id) % 51),
     place: ev.place,
     lat: ev.lat, lng: ev.lng,
     due: String(ev.start || '').slice(0, 10), dueTime: String(ev.start || '').slice(11, 16) || '',
@@ -3329,7 +3257,7 @@ function acceptEvent(ev) {
   saveMissions();
   renderAll();
   selectMission(m.id, false);
-  flash('EVENTO ACEPTADO · +' + m.xp + ' XP AL COMPLETARLO');
+
   return m;
 }
 function rejectEvent(ev) {
@@ -3337,7 +3265,7 @@ function rejectEvent(ev) {
   rejectEventId(ev.id);
   renderDiscoveryList();
   renderEventMarkers();
-  flash('EVENTO RECHAZADO: NO SE VOLVERÁ A OFRECER');
+
 }
 function renderDiscoveryList() {
   var box = $('discovery-list');
@@ -3460,7 +3388,8 @@ function openEventPopup(ev) {
     .setLngLat([ev.lng, ev.lat])
     .setDOMContent(box)
     .addTo(map);
-  currentPopup.on('close', function () { currentPopup = null; });
+  currentPopup.on('close', function () { currentPopup = null; refreshOverlayState(); });
+  refreshOverlayState();
 }
 
 /* ---------------- Grupos / equipos (0.13.0) ----------------
@@ -3512,7 +3441,7 @@ function teamXP(t) {
   (t.members || []).forEach(function (mb) { x += mb.xp || 0; });
   (t.missions || []).forEach(function (mid) {
     var m = getMission(mid);
-    if (m && m.completed) x += (m.xp || XP_PER_MISSION);
+    if (m && m.completed) x += displayXp(m);
   });
   return x;
 }
@@ -3527,7 +3456,7 @@ function assignMissionToTeam(missionId, teamId) {
   if (t.missions.indexOf(missionId) === -1) t.missions.push(missionId);
   saveTeams();
   renderTeams();
-  flash('MISIÓN ASIGNADA A ' + t.name.toUpperCase());
+
   return true;
 }
 function renderTeams() {
@@ -4003,7 +3932,8 @@ function openPoiPopup(p, cat) {
     .setLngLat([p.lng, p.lat])
     .setDOMContent(box)
     .addTo(map);
-  currentPopup.on('close', function () { currentPopup = null; });
+  currentPopup.on('close', function () { currentPopup = null; refreshOverlayState(); });
+  refreshOverlayState();
 }
 
 /* Geocodifica el lugar de una misión y guarda sus coordenadas reales.
@@ -4108,8 +4038,8 @@ function ensureHomeFromGps() {
    pines, así sobrevive a los cambios de estilo del mapa. */
 function renderHomeMarker() {
   if (homeMarker) { try { homeMarker.remove(); } catch (e) { /* Ignorar. */ } homeMarker = null; }
-  if (!map || !homeLocation) return;
-  if (!placelessMissions().length) return; /* Sin misiones sin lugar: sin pin Casa. */
+  if (!map || !homeLocation) { closeHomeCard(); return; }
+  if (!placelessMissions().length) { closeHomeCard(); return; } /* Sin misiones sin lugar: sin pin Casa. */
   var el = document.createElement('div');
   el.className = 'map-pin home-pin';
   el.innerHTML = CATEGORY_ICONS.casa;
@@ -4118,60 +4048,143 @@ function renderHomeMarker() {
   homeMarker = new mapboxgl.Marker({ element: el }).setLngLat(homeLocation).addTo(map);
 }
 
-/* Ficha del pin Casa: la lista de misiones sin lugar (título + XP);
-   tocar una abre su detalle. */
+var homeCard = null; /* Tarjeta de Casa (0.15.1): .map-card anclada al pin. */
+var homeCardOutsideHandler = null;
+
+/* Cierra la tarjeta de Casa (0.15.1). */
+function closeHomeCard() {
+  if (homeCard && homeCard.parentNode) homeCard.parentNode.removeChild(homeCard);
+  homeCard = null;
+  if (homeCardOutsideHandler) {
+    try { document.removeEventListener('pointerdown', homeCardOutsideHandler, true); } catch (e) { /* Seguir. */ }
+    homeCardOutsideHandler = null;
+  }
+  refreshOverlayState();
+}
+
+/* Tarjeta del pin Casa (0.15.1): mismo patrón que los demás pines
+   (tocar → tarjeta con acciones), pero como .map-card anclada al pin
+   y limitada al viewport, no como Popup de Mapbox. Distancia a casa
+   (sin GPS no se inventa: '—'), misiones de Casa pendientes, CÓMO
+   LLEGAR (ruta a casa) y Nueva misión de casa (formulario con Casa
+   preseleccionada). */
 function openHomePopup() {
   if (!map || !homeLocation) return;
   closeMissionPopup();
-  var list = placelessMissions();
-  var box = document.createElement('div');
-  box.className = 'mission-popup home-popup';
-  var head = document.createElement('div');
-  head.className = 'mission-popup-head';
-  var chip = document.createElement('span');
-  chip.className = 'mission-popup-type';
-  chip.style.background = '#FFD60A';
-  chip.style.color = '#000';
-  chip.textContent = 'CASA';
-  head.appendChild(chip);
-  var title = document.createElement('h3');
-  title.textContent = 'MISIONES SIN LUGAR';
-  var desc = document.createElement('p');
-  desc.className = 'mission-popup-desc';
-  desc.textContent = list.length === 1 ? '1 misión sin lugar para hacer en casa.' : list.length + ' misiones sin lugar para hacer en casa.';
-  var ul = document.createElement('div');
-  ul.className = 'home-popup-list';
-  list.forEach(function (m) {
-    var row = document.createElement('button');
-    row.type = 'button';
-    row.className = 'home-popup-row';
-    var t = document.createElement('span');
-    t.className = 'home-popup-title';
-    t.textContent = m.title;
-    var xp = document.createElement('span');
-    xp.className = 'home-popup-xp';
-    xp.textContent = '+' + (m.xp || XP_PER_MISSION) + ' XP';
-    row.appendChild(t);
-    row.appendChild(xp);
-    row.addEventListener('click', function () {
-      closeMissionPopup();
-      selectMission(m.id, false, true);
+  closeHomeCard();
+  var layer = $('map-cards');
+  if (!layer) return;
+  var list = missions.filter(function (m) { return m.type === 'casa' && !m.completed && !m.hidden; });
+  var card = document.createElement('div');
+  card.className = 'map-card home-card';
+  card.id = 'home-card';
+  card.style.borderLeftColor = '#FFD60A';
+  var icon = document.createElement('span');
+  icon.className = 'map-card-icon';
+  icon.style.background = '#FFD60A';
+  icon.style.color = '#000';
+  icon.innerHTML = CATEGORY_ICONS.casa;
+  var body = document.createElement('div');
+  body.className = 'map-card-body';
+  var titleRow = document.createElement('div');
+  titleRow.style.display = 'flex';
+  titleRow.style.alignItems = 'center';
+  var title = document.createElement('span');
+  title.className = 'map-card-title';
+  title.textContent = 'CASA';
+  var closeBtn = document.createElement('button');
+  closeBtn.type = 'button';
+  closeBtn.className = 'home-card-close';
+  closeBtn.textContent = '✕';
+  closeBtn.setAttribute('aria-label', 'Cerrar tarjeta de Casa');
+  closeBtn.addEventListener('click', function (e) { e.stopPropagation(); closeHomeCard(); });
+  titleRow.appendChild(title);
+  titleRow.appendChild(closeBtn);
+  body.appendChild(titleRow);
+  var dist = document.createElement('span');
+  dist.className = 'home-card-dist';
+  if (userLocation) {
+    var km = distanceKm(userLocation[0], userLocation[1], homeLocation[0], homeLocation[1]);
+    dist.textContent = km < 1 ? 'A ' + Math.round(km * 1000) + ' M' : 'A ' + km.toFixed(1).replace('.', ',') + ' KM';
+  } else {
+    dist.textContent = 'DISTANCIA —';
+  }
+  body.appendChild(dist);
+  var listEl = document.createElement('div');
+  listEl.className = 'home-card-list';
+  if (!list.length) {
+    var empty = document.createElement('span');
+    empty.className = 'home-card-empty';
+    empty.textContent = 'SIN MISIONES DE CASA PENDIENTES';
+    listEl.appendChild(empty);
+  } else {
+    list.slice(0, 4).forEach(function (m) {
+      var row = document.createElement('button');
+      row.type = 'button';
+      row.className = 'home-card-row';
+      var t = document.createElement('span');
+      t.textContent = m.title;
+      var xp = document.createElement('span');
+      xp.className = 'home-card-xp';
+      xp.textContent = '+' + displayXp(m) + ' XP';
+      row.appendChild(t);
+      row.appendChild(xp);
+      row.addEventListener('click', function () {
+        closeHomeCard();
+        selectMission(m.id, false, true);
+      });
+      listEl.appendChild(row);
     });
-    ul.appendChild(row);
-  });
-  var hint = document.createElement('p');
-  hint.className = 'mission-popup-desc';
+    if (list.length > 4) {
+      var more = document.createElement('span');
+      more.className = 'home-card-empty';
+      more.textContent = 'Y ' + (list.length - 4) + ' MÁS EN LA LISTA';
+      listEl.appendChild(more);
+    }
+  }
+  body.appendChild(listEl);
+  var hint = document.createElement('span');
+  hint.className = 'map-card-desc';
   hint.textContent = 'PARA MOVER TU CASA: MANTÉN PRESIONADO EL MAPA EN EL NUEVO LUGAR Y ELIGE ESTABLECER CASA.';
-  box.appendChild(head);
-  box.appendChild(title);
-  box.appendChild(desc);
-  box.appendChild(ul);
-  box.appendChild(hint);
-  currentPopup = new mapboxgl.Popup({ offset: 15, maxWidth: '300px', closeButton: true })
-    .setLngLat(homeLocation)
-    .setDOMContent(box)
-    .addTo(map);
-  currentPopup.on('close', function () { currentPopup = null; });
+  body.appendChild(hint);
+  var actions = document.createElement('div');
+  actions.className = 'map-card-actions';
+  var btnRoute = document.createElement('button');
+  btnRoute.type = 'button';
+  btnRoute.className = 'btn btn-primary';
+  btnRoute.textContent = 'CÓMO LLEGAR';
+  btnRoute.addEventListener('click', function () {
+    requestRoute({ title: 'Casa', lat: homeLocation[1], lng: homeLocation[0] }, function () {
+      closeHomeCard();
+    }, function (msg) {
+      noteMap(msg, false);
+    });
+  });
+  var btnNew = document.createElement('button');
+  btnNew.type = 'button';
+  btnNew.className = 'btn';
+  btnNew.textContent = 'Nueva misión de casa';
+  btnNew.addEventListener('click', function () {
+    closeHomeCard();
+    openForm(null, 'casa');
+  });
+  actions.appendChild(btnRoute);
+  actions.appendChild(btnNew);
+  body.appendChild(actions);
+  card.appendChild(icon);
+  card.appendChild(body);
+  layer.appendChild(card);
+  homeCard = card;
+  positionHomeCard();
+  /* Tocar fuera cierra la tarjeta (sin botón Cancelar aparte: la ✕
+     también la cierra; el toque que abrió la tarjeta ya ocurrió). */
+  homeCardOutsideHandler = function (e) {
+    if (homeCard && homeCard.contains(e.target)) return;
+    if (e.target && e.target.closest && e.target.closest('.home-pin')) return;
+    closeHomeCard();
+  };
+  document.addEventListener('pointerdown', homeCardOutsideHandler, true);
+  refreshOverlayState();
 }
 
 /* Listado colapsable de misiones sin lugar sobre el mapa (0.5.0): arriba
@@ -4203,7 +4216,7 @@ function renderPlacelessPanel() {
     t.textContent = m.title;
     var xp = document.createElement('span');
     xp.className = 'placeless-row-xp';
-    xp.textContent = '+' + (m.xp || XP_PER_MISSION) + ' XP';
+    xp.textContent = '+' + displayXp(m) + ' XP';
     btn.appendChild(t);
     btn.appendChild(xp);
     btn.addEventListener('click', function () { selectMission(m.id, false, true); });
@@ -4236,6 +4249,7 @@ function openFormWithPlace(name, lat, lng, anchor) {
   var label = name || (lat.toFixed(5) + ', ' + lng.toFixed(5));
   $('form-place').value = label;
   placePick = { name: label, lat: lat, lng: lng };
+  updateFormXp();
   if (anchor) showFormFloating(anchor);
 }
 
@@ -4248,7 +4262,7 @@ function setHomeFromForm() {
   closePinPlacedCard();
   renderMarkers();
   renderPlacelessPanel();
-  flash('CASA ESTABLECIDA AQUÍ');
+
 }
 
 /* Cierra la tarjetita PIN COLOCADO y elimina el pin temporal (0.15.0). */
@@ -4261,6 +4275,7 @@ function closePinPlacedCard() {
     pinPlacedOutsideHandler = null;
   }
   pinPlacedPoint = null;
+  refreshOverlayState();
 }
 
 /* Tarjetita PIN COLOCADO (0.15.0): al mantener pulsado el mapa 600 ms se
@@ -4333,8 +4348,10 @@ function showPinPlacedCard(anchor, lat, lng) {
   /* Anclada sobre el punto, como las fichas de misión (translate(-50%,-100%)
      del .map-card): la coordenada del punto va 14 px bajo la tarjeta. */
   var r = layer.getBoundingClientRect();
-  card.style.left = (anchor.x - r.left) + 'px';
-  card.style.top = (anchor.y - r.top - 14) + 'px';
+  /* 0.15.1: anclada sobre el punto pero limitada al viewport, como las
+     fichas de misión (si el punto queda cerca de un borde, la tarjeta
+     se recoloca en vez de salirse). */
+  clampMapCard(card, anchor.x - r.left, anchor.y - r.top - 14);
   /* Tocar fuera cierra la tarjeta Y elimina el pin temporal (sin botón
      Cancelar). El listener se instala al abrir: el toque que abrió la
      tarjeta ya ocurrió, así que no se auto-descarta. */
@@ -4343,6 +4360,7 @@ function showPinPlacedCard(anchor, lat, lng) {
     closePinPlacedCard();
   };
   document.addEventListener('pointerdown', pinPlacedOutsideHandler, true);
+  refreshOverlayState();
 }
 
 /* Crear tocando el mapa (0.5.0): mantener presionado 600 ms un punto
@@ -4483,7 +4501,7 @@ function onPlaceSearchInput() {
           ul.innerHTML = '<li>Ubicando "' + esc(r.name) + '"…</li>';
           retrievePlace(r.mapbox_id, function (place) {
             if (place) flyToPlaceAndCreate(place.name + ', ' + place.address, place.lat, place.lng);
-            else { ul.innerHTML = ''; showNotice('NO SE PUDO UBICAR "' + r.name + '". ELIGE OTRO LUGAR.'); }
+            else { ul.innerHTML = '<li>NO SE PUDO UBICAR "' + esc(r.name) + '". ELIGE OTRO LUGAR.</li>'; }
           });
         }));
       });
@@ -4508,7 +4526,7 @@ function completedXP(list) {
   var t = 0;
   list.forEach(function (m) {
     if (!m.completed) return;
-    t += (m.xp || XP_PER_MISSION);
+    t += displayXp(m);
     if (m.items) {
       m.items.forEach(function (it) { if (it.done) t += XP_PER_ITEM; });
       t += XP_SUPER_BONUS;
@@ -4585,7 +4603,7 @@ function appendMissionRow(list, m) {
         (isNewMission(m) ? ' <span class="mission-new">NEW QUEST</span>' : '') +
       '</span>' : '') +
     '</span>' +
-    '<span class="mission-xp">+' + (m.xp || XP_PER_MISSION) + ' XP</span>';
+    '<span class="mission-xp">+' + displayXp(m) + ' XP</span>';
   btn.addEventListener('click', function () {
     /* 0.4.0: en modo Editar, tocar la fila marca/desmarca. */
     if (editMode) { toggleEditSelection(m.id); return; }
@@ -4744,6 +4762,7 @@ function setView(name) {
     renderMapCards();
   }
   if (name === 'rangos' || name === 'perfil') renderHUD();
+  refreshOverlayState();
 }
 
 /* Entradas de importar (0.2.0, corrección de Alex 8 dic 2026): dos
@@ -5019,7 +5038,7 @@ function hideCategory(id) {
   if (filter === id) filter = 'todas';
   renderCategorySettings();
   renderAll();
-  flash('CATEGORÍA "' + c.name.toUpperCase() + '" OCULTA. SUS MISIONES TAMPOCO SE VEN.');
+
 }
 
 function unhideCategory(id) {
@@ -5029,7 +5048,7 @@ function unhideCategory(id) {
   saveCategories();
   renderCategorySettings();
   renderAll();
-  flash('CATEGORÍA "' + c.name.toUpperCase() + '" VISIBLE OTRA VEZ.');
+
 }
 
 function deleteCategory(id) {
@@ -5037,7 +5056,7 @@ function deleteCategory(id) {
   if (!c) return;
   /* Las 4 base no se eliminan: son el invariante de siempre (siempre
      existen, con o sin sesión); solo se pueden ocultar. */
-  if (c.base) { flash('LAS 4 CATEGORÍAS BASE NO SE PUEDEN ELIMINAR. SOLO SE PUEDEN OCULTAR.'); return; }
+  if (c.base) { noteInline('note-cat', 'LAS 4 CATEGORÍAS BASE NO SE PUEDEN ELIMINAR. SOLO SE PUEDEN OCULTAR.'); return; }
   if (!window.confirm('¿Eliminar la categoría "' + c.name + '"? Sus misiones pasarán a Misiones Principales y la importación no la volverá a crear.')) return;
   missions.forEach(function (m) { if (m.type === id) m.type = 'misiones-principales'; });
   saveMissions();
@@ -5047,7 +5066,7 @@ function deleteCategory(id) {
   saveCategories();
   renderCategorySettings();
   renderAll();
-  flash('CATEGORÍA "' + c.name.toUpperCase() + '" ELIMINADA. SUS MISIONES PASARON A PRINCIPALES.');
+
 }
 
 /* Categoría para una misión importada (0.5.0): si la categoría de la
@@ -5093,7 +5112,7 @@ function openIconPicker(catId) {
 function addCategoryFromInput() {
   var input = $('cat-new-name');
   var name = (input.value || '').trim();
-  if (!name) { flash('ESCRIBE EL NOMBRE DE LA CATEGORÍA'); return; }
+  if (!name) { noteInline('note-cat', 'ESCRIBE EL NOMBRE DE LA CATEGORÍA'); return; }
   var c = ensureCategory(name);
   /* 0.5.0: recrearla a mano la quita de eliminadas: la importación
      podrá volver a crearla si hace falta. */
@@ -5102,7 +5121,7 @@ function addCategoryFromInput() {
   input.value = '';
   renderCategorySettings();
   renderAll();
-  flash('CATEGORÍA "' + c.name.toUpperCase() + '" AGREGADA');
+
 }
 
 function renderList() {
@@ -5202,7 +5221,7 @@ function hideSelectedMissions() {
   saveMissions();
   setEditMode(false);
   renderAll();
-  flash(sel.length === 1 ? 'MISIÓN OCULTA. LA VERÁS EN OCULTAS.' : sel.length + ' MISIONES OCULTAS. LAS VERÁS EN OCULTAS.');
+
 }
 function deleteSelectedMissions() {
   var sel = editSelectedMissions();
@@ -5218,7 +5237,7 @@ function deleteSelectedMissions() {
   selectedId = null;
   setEditMode(false);
   renderAll();
-  flash(sel.length === 1 ? 'MISIÓN ELIMINADA.' : sel.length + ' MISIONES ELIMINADAS.');
+
 }
 
 /* Fila de misión oculta (sección OCULTAS): título + pastilla del tipo
@@ -5246,7 +5265,7 @@ function unhideMission(m) {
   m.hidden = false;
   saveMissions();
   renderAll();
-  flash('MISIÓN VISIBLE OTRA VEZ: ' + m.title.toUpperCase());
+
 }
 
 /* Bloqueo del scroll de fondo (0.9.0): con el panel de misión abierto,
@@ -5316,7 +5335,7 @@ function selectMission(id, centerMap, scrollToPanel) {
   /* 0.10.0: la meta muestra fecha y hora del LÍMITE; si la misión está
      programada y aún no es su día, lo dice en la meta. */
   var schedPanel = missionScheduleState(m);
-  var meta = categoryLabel(m.type) + ' · +' + (m.xp || XP_PER_MISSION) + ' XP' +
+  var meta = categoryLabel(m.type) + ' · +' + displayXp(m) + ' XP' +
     (dist ? ' · ' + dist : '') +
     (m.due ? ' · LÍMITE ' + missionDueLabel(m) : '') + (m.completed ? ' · COMPLETADA' : '') +
     (schedPanel === 'soon' ? ' · BLOQUEADA HASTA SU DÍA' : '');
@@ -5333,7 +5352,7 @@ function selectMission(id, centerMap, scrollToPanel) {
     $('btn-complete').textContent = 'BLOQUEADA HASTA EL ' + m.due;
   } else {
     $('btn-complete').disabled = false;
-    $('btn-complete').textContent = m.completed ? 'MISIÓN COMPLETADA' : 'COMPLETAR MISIÓN · +' + (m.xp || XP_PER_MISSION) + ' XP';
+    $('btn-complete').textContent = m.completed ? 'MISIÓN COMPLETADA' : 'COMPLETAR MISIÓN · +' + displayXp(m) + ' XP';
   }
   renderLoot(m);
   renderPlaceSuggestions(m);
@@ -5415,7 +5434,7 @@ function renderPlaceSuggestions(m) {
         btn.textContent = 'BUSCANDO…';
         retrievePlace(r.mapbox_id, function (place) {
           if (!place) {
-            showNotice('NO SE PUDO UBICAR "' + r.name + '". ELIGE OTRO LUGAR.');
+            noteInline('note-panel', 'NO SE PUDO UBICAR "' + r.name + '". ELIGE OTRO LUGAR.');
             btn.disabled = false;
             btn.textContent = 'USAR ESTE LUGAR';
             return;
@@ -5440,14 +5459,15 @@ function toggleLootItem(m, idx) {
   var item = m.items[idx];
   item.done = !item.done;
   if (item.done) {
-    flash('ARTÍCULO CONSEGUIDO +10 XP');
+
     var doneCount = m.items.filter(function (it) { return it.done; }).length;
     if (doneCount === m.items.length && !m.completed) {
       m.completed = true;
+      awardCompletionXp(m); /* 0.15.1: el XP cobrado depende de la verificación. */
       saveMissions();
       renderAll();
       selectMission(m.id, false);
-      flash('MISIÓN COMPLETADA +150 XP · BONUS BOTÍN +100 XP · ¡NIVEL ' + levelFor(totalXP()) + '!');
+
       return;
     }
   }
@@ -5487,10 +5507,12 @@ function addLootItem(m, name) {
 function reopenMission(m) {
   if (!m.completed) return;
   m.completed = false;
+  m.xpAwarded = null; /* 0.15.1: al re-completar se vuelve a cobrar. */
+  m.verified = false;
   saveMissions();
   renderAll();
   selectMission(m.id, false);
-  flash('MISIÓN REABIERTA');
+
 }
 
 function completeMission(m) {
@@ -5500,25 +5522,26 @@ function completeMission(m) {
      detalle ya está deshabilitado, pero la ficha del pin y cualquier
      otra vía pasan por aquí. */
   if (missionScheduleState(m) === 'soon') {
-    flash('ESTA MISIÓN ESTÁ BLOQUEADA HASTA SU DÍA: ' + missionDueLabel(m));
-    showNotice('LA MISIÓN "' + m.title.toUpperCase() + '" ESTÁ PROGRAMADA PARA EL ' + missionDueLabel(m) + '. NO SE PUEDE COMPLETAR ANTES DE SU DÍA.');
+    noteInline('note-panel', 'ESTA MISIÓN ESTÁ BLOQUEADA HASTA SU DÍA: ' + missionDueLabel(m));
+
     return;
   }
   if (m.items) {
     var pending = m.items.filter(function (it) { return !it.done; }).length;
     if (pending > 0) {
-      flash('AÚN FALTAN ' + pending + ' ARTÍCULOS DEL BOTÍN. MÁRCALOS TODOS PARA COMPLETAR LA MISIÓN.');
-      showNotice('NO SE PUEDE COMPLETAR "' + m.title.toUpperCase() + '" TODAVÍA: FALTAN ' + pending + ' ARTÍCULOS DEL BOTÍN. COMPLETA EL BOTÍN Y LA MISIÓN SE COMPLETA CON EL BONUS DE +100 XP.');
+      noteInline('note-panel', 'AÚN FALTAN ' + pending + ' ARTÍCULOS DEL BOTÍN. MÁRCALOS TODOS PARA COMPLETAR LA MISIÓN.');
+
       return;
     }
   }
   m.completed = true;
+  awardCompletionXp(m); /* 0.15.1: el XP cobrado depende de la verificación. */
   saveMissions();
   if (m.catalogRef) onErrandComplete(m); /* 0.12.0: gancho de dinero para la 0.13.0. */
   economyOnMissionComplete(m); /* 0.13.0: racha, boost de XP y logros. */
   renderAll();
   selectMission(m.id, false);
-  flash('MISIÓN COMPLETADA +' + (m.xp || XP_PER_MISSION) + ' XP · ¡NIVEL ' + levelFor(totalXP()) + '!');
+
 }
 
 function deleteMission(m) {
@@ -5584,7 +5607,7 @@ function initMap() {
   }
   if (map) return; /* Ya inicializado. */
   if (typeof mapboxgl === 'undefined') {
-    showNotice('NO SE PUDO CARGAR MAPBOX (SIN CONEXIÓN O CDN BLOQUEADO). TUS MISIONES GUARDADAS SIGUEN DISPONIBLES.');
+    noteMap('NO SE PUDO CARGAR MAPBOX (SIN CONEXIÓN O CDN BLOQUEADO). TUS MISIONES GUARDADAS SIGUEN DISPONIBLES.', false);
     $('map-offline').hidden = false;
     return;
   }
@@ -5748,21 +5771,21 @@ function initMap() {
          tras ~60 s si el estilo no llegó a cargar; si solo fallan
          mosaicos, el reintento es manual con el botón. */
       if (getMapStyle().id === 'satellite') {
-        showNotice('ERROR DEL MAPA (429) EN SATÉLITE: EL ESTILO SATÉLITE PIDE EL DOBLE DE IMÁGENES (FOTO + CALLES) Y SE ALCANZÓ EL LÍMITE POR MINUTO. SE REINTENTARÁ SOLO EN ~60 S, O TOCA REINTENTAR. NO ES TU LLAVE NI TU PLAN.');
+        noteMap('ERROR DEL MAPA (429) EN SATÉLITE: EL ESTILO SATÉLITE PIDE EL DOBLE DE IMÁGENES (FOTO + CALLES) Y SE ALCANZÓ EL LÍMITE POR MINUTO. SE REINTENTARÁ SOLO EN ~60 S, O TOCA REINTENTAR. NO ES TU LLAVE NI TU PLAN.', true);
       } else {
-        showNotice('ERROR DEL MAPA (429): DEMASIADAS PETICIONES POR MINUTO. SE REINTENTARÁ SOLO EN ~60 S, O TOCA REINTENTAR. NO ES TU LLAVE NI TU PLAN.');
+        noteMap('ERROR DEL MAPA (429): DEMASIADAS PETICIONES POR MINUTO. SE REINTENTARÁ SOLO EN ~60 S, O TOCA REINTENTAR. NO ES TU LLAVE NI TU PLAN.', true);
       }
       var rb2 = $('btn-retry-style');
       if (rb2) rb2.hidden = false;
       if (!styleLoadedFlag) scheduleStyleRetry();
     } else if (status === 401 || status === 403) {
-      showNotice('ERROR DEL MAPA (' + status + '): MAPBOX RECHAZÓ TU LLAVE. REVÍSALA EN API KEY.' + detail);
+      noteMap('ERROR DEL MAPA (' + status + '): MAPBOX RECHAZÓ TU LLAVE. REVÍSALA EN API KEY.' + detail, false);
     } else if (status) {
-      showNotice('ERROR DEL MAPA (' + status + '): NO SE PUDO CARGAR EL ESTILO O UN MOSAICO.' + detail);
+      noteMap('ERROR DEL MAPA (' + status + '): NO SE PUDO CARGAR EL ESTILO O UN MOSAICO.' + detail, false);
     } else if (msg) {
-      showNotice('ERROR DEL MAPA: ' + msg.toUpperCase());
+      noteMap('ERROR DEL MAPA: ' + msg.toUpperCase(), false);
     } else {
-      showNotice('EL MAPA DE MAPBOX DIO UN ERROR SIN DETALLE. PRUEBA RECARGAR LA PÁGINA.');
+      noteMap('EL MAPA DE MAPBOX DIO UN ERROR SIN DETALLE. PRUEBA RECARGAR LA PÁGINA.', false);
     }
     updateGpsDiag('error-mapa');
   });
@@ -5816,6 +5839,69 @@ function renderMarkers() {
    lugar dentro de la zona visible del mapa. Al tocar una tarjeta se abre
    el detalle de esa misión. No es el popup que solo sale al tocar el pin. */
 var mapCards = {}; /* id de misión -> elemento de tarjeta sobre el mapa */
+
+/* Clamp de tarjetas sobre el mapa (0.15.1): una tarjeta anclada a su
+   pin debe quedar siempre completa dentro del viewport, esté donde
+   esté el pin. Con translate(-50%,-100%) la tarjeta cuelga ENCIMA del
+   pin: su borde inferior es `top` y su borde superior `top - h`. Si no
+   cabe arriba (pin en los ~122 px superiores, issue preexistente), se
+   baja hasta que su borde superior quede a 8 px; si el desplazamiento
+   por no taparse entre tarjetas la empuja abajo, su borde inferior se
+   fija por encima de la barra inferior (teléfono) o del borde (ancho).
+   El botón circular "+" ocupa la esquina inferior derecha: si la
+   tarjeta cae sobre su banda, se sube por encima de él. Sin medidas
+   reales (jsdom) no se toca nada: el drive headless lo verifica. */
+function clampMapCard(el, x, top) {
+  var layer = $('map-cards');
+  var r = layer ? layer.getBoundingClientRect() : null;
+  var vw = (r && r.width) || window.innerWidth || 0;
+  var vh = (r && r.height) || window.innerHeight || 0;
+  var w = el.offsetWidth || 0;
+  var h = el.offsetHeight || 0;
+  if (!vw || !vh || !w || !h) { el.style.left = x + 'px'; el.style.top = top + 'px'; return; }
+  var wide = isWideLayout();
+  var leftMin = (wide ? 100 : 8) + w / 2; /* Rail de 76 px + márgenes en ancho. */
+  var rightReserve = (wide && !panelCollapsed ? 404 : 8); /* Panel derecho de 380 px. */
+  /* Columna derecha de controles del mapa (zoom, capas, GPS, lupa):
+     la tarjeta no debe quedar debajo de ellos cuando cruza su banda
+     (los primeros ~340 px). */
+  if (top - h < 340) rightReserve += 64;
+  var rightMax = vw - rightReserve - w / 2;
+  if (rightMax < leftMin) x = vw / 2; /* Tarjeta más ancha que el hueco visible. */
+  else {
+    if (x < leftMin) x = leftMin;
+    if (x > rightMax) x = rightMax;
+  }
+  if (top - h < 8) top = h + 8; /* No se sale por arriba. */
+  var bottomMax = wide ? vh - 12 : vh - 92; /* Barra inferior flotante en teléfono. */
+  if (top > bottomMax) top = bottomMax; /* No se sale por abajo. */
+  /* Píldora de encargos visible: la tarjeta no debe quedar debajo de
+     ella (sus botones quedarían fuera de alcance). Se lee su rect en
+     vivo: la píldora aparece y desaparece según haya ofertas cerca. */
+  var pill = $('errand-pill');
+  if (pill && !pill.hidden && pill.offsetWidth) {
+    var pillTop = pill.getBoundingClientRect().top - (r ? r.top : 0);
+    if (top > pillTop - 8) top = pillTop - 8;
+  }
+  /* Botón circular "+": esquina inferior derecha (56 px + 12 px de
+     margen; en teléfono sube 84 px por la píldora inferior). */
+  var fabLeft = vw - (wide && !panelCollapsed ? 404 : 0) - 68;
+  var fabTop = wide ? vh - 68 : vh - 140;
+  if (x + w / 2 > fabLeft && top > fabTop) top = fabTop;
+  if (top - h < 8) top = h + 8;
+  el.style.left = x + 'px';
+  el.style.top = top + 'px';
+}
+
+/* Reposiciona la tarjeta de Casa junto a su pin (0.15.1): la llama
+   positionMapCards en cada movimiento del mapa. */
+function positionHomeCard() {
+  if (!homeCard || !map || !homeLocation) return;
+  var p = null;
+  try { p = map.project([homeLocation[0], homeLocation[1]]); } catch (e) { p = null; }
+  if (!p) return;
+  clampMapCard(homeCard, p.x, p.y - 14);
+}
 
 function renderMapCards() {
   var layer = $('map-cards');
@@ -5896,7 +5982,7 @@ function renderMapCards() {
     }
     var xp = document.createElement('span');
     xp.className = 'map-card-xp';
-    xp.textContent = '+' + (m.xp || XP_PER_MISSION) + ' XP';
+    xp.textContent = '+' + displayXp(m) + ' XP';
     meta.appendChild(xp);
     body.appendChild(meta);
     el.appendChild(icon);
@@ -5935,17 +6021,36 @@ function positionMapCards() {
     })) { top += 78; tries++; }
     placed.push({ x: x, y: top });
     el.style.display = '';
-    el.style.left = x + 'px';
-    el.style.top = top + 'px';
+    /* 0.15.1: la tarjeta queda siempre completa dentro del viewport
+       (arriba y abajo), aunque el pin quede cerca de un borde. */
+    clampMapCard(el, x, top);
   });
+  positionHomeCard();
 }
 
 /* Ficha de misión estilo GTA al tocar un pin (8 dic 2026, pedido de Alex):
    título, descripción, XP, tipo y botones (Completar, Cómo llegar, Editar),
    como los marcadores de misión del videojuego. La ficha es un Popup de
    Mapbox con contenido propio; solo hay una abierta a la vez. */
+/* 0.15.1: la píldora de encargos se esconde mientras haya una capa
+   abierta sobre el mapa (formulario, ficha de lugar/misión, tarjeta de
+   Casa o PIN COLOCADO), para no tapar sus botones; al cerrar la capa
+   vuelve sola. Solo cuenta si el mapa está visible: en teléfono, con
+   una pestaña a pantalla completa la ficha queda detrás y la píldora
+   debe seguir visible. */
+function refreshOverlayState() {
+  var app = $('app');
+  if (!app) return;
+  var mapShown = isWideLayout() || currentView === 'mapa';
+  var open = !$('mission-form-wrap').hidden ||
+    (mapShown && (!!currentPopup || !!homeCard || !!pinPlacedCard));
+  app.classList.toggle('overlay-open', open);
+}
+
 function closeMissionPopup() {
   if (currentPopup) { currentPopup.remove(); currentPopup = null; }
+  closeHomeCard();
+  refreshOverlayState();
 }
 
 function openMissionPopup(m) {
@@ -5961,7 +6066,7 @@ function openMissionPopup(m) {
   chip.textContent = categoryLabel(m.type);
   var xp = document.createElement('span');
   xp.className = 'mission-popup-xp';
-  xp.textContent = '+' + (m.xp || XP_PER_MISSION) + ' XP';
+  xp.textContent = '+' + displayXp(m) + ' XP';
   head.appendChild(chip);
   head.appendChild(xp);
   var title = document.createElement('h3');
@@ -5991,7 +6096,7 @@ function openMissionPopup(m) {
   /* 0.10.0: el botón de la ficha también dice que está bloqueada; al
      tocarlo, completeMission() rechaza con el motivo (nunca en silencio). */
   btnComplete.textContent = missionScheduleState(m) === 'soon' ? 'BLOQUEADA HASTA EL ' + m.due
-    : (m.completed ? 'MISIÓN COMPLETADA' : 'COMPLETAR · +' + (m.xp || XP_PER_MISSION) + ' XP');
+    : (m.completed ? 'MISIÓN COMPLETADA' : 'COMPLETAR · +' + displayXp(m) + ' XP');
   btnComplete.addEventListener('click', function () {
     closeMissionPopup();
     if (m.completed) reopenMission(m); else completeMission(m);
@@ -6003,7 +6108,7 @@ function openMissionPopup(m) {
   btnRoute.addEventListener('click', function () {
     closeMissionPopup();
     selectMission(m.id, true, true);
-    requestRoute(m);
+    requestRoute(m, null, function (msg) { noteInline('note-panel', msg); });
   });
   var btnEdit = document.createElement('button');
   btnEdit.type = 'button';
@@ -6025,7 +6130,8 @@ function openMissionPopup(m) {
     .setLngLat([m.lng, m.lat])
     .setDOMContent(box)
     .addTo(map);
-  currentPopup.on('close', function () { currentPopup = null; });
+  currentPopup.on('close', function () { currentPopup = null; refreshOverlayState(); });
+  refreshOverlayState();
 }
 
 function drawRoute(geometry) {
@@ -6090,7 +6196,7 @@ function clearRoute() {
   navDest = null;
   setCancelRouteVisible(false);
   setNavigateVisible(false); /* 0.3.0: sin ruta no hay a dónde navegar. */
-  flash('RUTA CANCELADA');
+
 }
 
 /* ---------------- Rutas ----------------
@@ -6100,8 +6206,8 @@ function clearRoute() {
  * comportamiento no cambia. */
 function requestRoute(m, onOk, onFail) {
   var fail = function (msg) {
-    showNotice(msg);
     if (onFail) onFail(msg);
+    else noteMap(msg, false);
   };
   if (!getMapboxKey()) {
     fail('FALTA TU LLAVE DE MAPBOX: AGRÉGALA EN API KEY PARA DIBUJAR LA RUTA EN EL MAPA. TAMBIÉN PUEDES ABRIRLA EN OTRA APP ABAJO.');
@@ -6148,9 +6254,9 @@ function requestRoute(m, onOk, onFail) {
       if (navActive) {
         /* 0.3.0, re-ruta en marcha: no hacer fitBounds (la vista la
            lleva el seguimiento) y avisar que la ruta se actualizó. */
-        flash('RUTA ACTUALIZADA: ' + kms + ' KM · ~' + mins + ' MIN');
+
       } else {
-        flash('RUTA LISTA: ' + kms + ' KM · ~' + mins + ' MIN');
+
         var bounds = new mapboxgl.LngLatBounds();
         bounds.extend(from);
         bounds.extend([m.lng, m.lat]);
@@ -6342,12 +6448,12 @@ function updateNavBar(lng, lat) {
 function startNavigation() {
   if (navActive) return;
   if (!currentRouteInfo || !currentRouteGeometry || !navDest) {
-    showNotice('PRIMERO TRAZA UNA RUTA CON CÓMO LLEGAR.');
+    noteMap('PRIMERO TRAZA UNA RUTA CON CÓMO LLEGAR.', false);
     return;
   }
   var begin = function () {
     if (!userLocation) {
-      showNotice('SIN UBICACIÓN GPS: NO SE PUEDE NAVEGAR. ACTIVA LA UBICACIÓN Y REINTENTA.');
+      noteMap('SIN UBICACIÓN GPS: NO SE PUEDE NAVEGAR. ACTIVA LA UBICACIÓN Y REINTENTA.', false);
       return;
     }
     navActive = true;
@@ -6366,7 +6472,7 @@ function startNavigation() {
       }, function () {
         /* El GPS falló en marcha: salir del modo sin borrar la ruta. */
         if (navActive) {
-          showNotice('SE PERDIÓ LA UBICACIÓN GPS: NAVEGACIÓN DETENIDA.');
+          noteMap('SE PERDIÓ LA UBICACIÓN GPS: NAVEGACIÓN DETENIDA.', false);
           stopNavigation();
         }
       }, { enableHighAccuracy: true, maximumAge: 1000, timeout: 15000 });
@@ -6375,14 +6481,14 @@ function startNavigation() {
       if (wrap) wrap.classList.remove('navigating');
       if (bar) bar.hidden = true;
       setNavigateVisible(true);
-      showNotice('SIN UBICACIÓN GPS: NO SE PUEDE NAVEGAR.');
+      noteMap('SIN UBICACIÓN GPS: NO SE PUEDE NAVEGAR.', false);
       return;
     }
-    flash('NAVEGANDO A ' + (navDest.title || 'TU DESTINO'));
+
   };
   if (userLocation) { begin(); return; }
   if (!('geolocation' in navigator)) {
-    showNotice('ESTE NAVEGADOR NO DA UBICACIÓN GPS: NO SE PUEDE NAVEGAR.');
+    noteMap('ESTE NAVEGADOR NO DA UBICACIÓN GPS: NO SE PUEDE NAVEGAR.', false);
     return;
   }
   try {
@@ -6391,19 +6497,19 @@ function startNavigation() {
         /* Misma regla que onUserLocation: precisión mayor a 1000 m no
            es posición real y no sirve para navegar. */
         if (pos.coords.accuracy && pos.coords.accuracy > 1000) {
-          showNotice('TU UBICACIÓN ES APROXIMADA: NO SE PUEDE NAVEGAR SIN UBICACIÓN PRECISA.');
+          noteMap('TU UBICACIÓN ES APROXIMADA: NO SE PUEDE NAVEGAR SIN UBICACIÓN PRECISA.', false);
           return;
         }
         userLocation = [pos.coords.longitude, pos.coords.latitude];
         begin();
       } else {
-        showNotice('SIN UBICACIÓN GPS: NO SE PUEDE NAVEGAR. ACTIVA LA UBICACIÓN Y REINTENTA.');
+        noteMap('SIN UBICACIÓN GPS: NO SE PUEDE NAVEGAR. ACTIVA LA UBICACIÓN Y REINTENTA.', false);
       }
     }, function () {
-      showNotice('SIN UBICACIÓN GPS: NO SE PUEDE NAVEGAR. ACTIVA LA UBICACIÓN Y REINTENTA.');
+      noteMap('SIN UBICACIÓN GPS: NO SE PUEDE NAVEGAR. ACTIVA LA UBICACIÓN Y REINTENTA.', false);
     }, { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 });
   } catch (e) {
-    showNotice('SIN UBICACIÓN GPS: NO SE PUEDE NAVEGAR.');
+    noteMap('SIN UBICACIÓN GPS: NO SE PUEDE NAVEGAR.', false);
   }
 }
 
@@ -6426,7 +6532,7 @@ function onNavPosition(pos) {
     if (mEl) mEl.textContent = 'LLEGASTE';
     if (dEl) dEl.textContent = '';
     if (rEl) rEl.textContent = 'A TU DESTINO' + (navDest.title ? ' · ' + navDest.title : '');
-    flash('LLEGASTE A TU DESTINO');
+
     stopNavigation({ arrived: true });
     return;
   }
@@ -6441,8 +6547,9 @@ function onNavPosition(pos) {
       requestRoute(navDest, function () {
         navRerouting = false;
         if (navActive && userLocation) updateNavBar(userLocation[0], userLocation[1]);
-      }, function () {
+      }, function (msg) {
         navRerouting = false;
+        if (msg) noteMap(msg, false);
       });
     }
   }
@@ -6466,7 +6573,7 @@ function stopNavigation(opts) {
   var bar = $('nav-bar');
   if (bar) bar.hidden = true;
   setNavigateVisible(!!currentRouteGeometry);
-  if (!opts.silent && !opts.arrived) flash('NAVEGACIÓN TERMINADA');
+
 }
 
 function openMapApps(m) {
@@ -6480,7 +6587,7 @@ function openMapApps(m) {
       box.hidden = false;
       return;
     }
-    showNotice('ESTA MISIÓN NO TIENE LUGAR: ASÍGNALE UNO PARA ABRIR LA RUTA EN OTRA APP.');
+    noteInline('note-panel', 'ESTA MISIÓN NO TIENE LUGAR: ASÍGNALE UNO PARA ABRIR LA RUTA EN OTRA APP.');
     return;
   }
   var dest = m.lat + ',' + m.lng;
@@ -6493,6 +6600,163 @@ function openMapApps(m) {
 /* ---------------- Formulario de misión ---------------- */
 /* Opciones del selector de categoría del formulario, desde las
    categorías del usuario (0.1.0): las fijas ya no van en el HTML. */
+/* ---------------- XP del sistema (0.15.1) ----------------
+ * El usuario nunca escribe el XP: lo calcula el sistema. Base por tipo
+ * (Casa 10, Compras 15, resto 50) + distancia (+5 XP/km, tope +50) +
+ * novedad (primera vez en ese lugar x2; repetir, la mitad cada vez,
+ * mínimo 10% según las completadas en localStorage). El XP completo
+ * solo se cobra con foto o ubicación verificada al completar; sin
+ * verificar, solo la base mínima. Doble XP solo en eventos del sistema
+ * (catalogRef kind 'event'). Los encargos (50–150), misiones bonus
+ * (100–300) y eventos (50–100) llevan su XP determinista de sistema
+ * al aceptarse, nunca escrito por el usuario.
+ * Pendiente de backend (documentado, no fingido): historial entre
+ * dispositivos, anti-farming en servidor, almacenamiento y verificación
+ * de fotos, eventos del sistema servidos por servidor. */
+var XP_BASE_CASA = 10;
+var XP_BASE_COMPRAS = 15;
+var XP_BASE_GENERICA = 50;
+var XP_DIST_PER_KM = 5;
+var XP_DIST_CAP = 50;
+
+function xpBaseForType(type) {
+  if (type === 'casa') return XP_BASE_CASA;
+  if (type === 'lista-de-compras') return XP_BASE_COMPRAS;
+  return XP_BASE_GENERICA; /* Principales, secundarias (encargos) y resto. */
+}
+function placeKeyForXp(lat, lng, place) {
+  if (lat != null && lng != null) return 'geo:' + lat.toFixed(3) + ',' + lng.toFixed(3);
+  if (place) return 'nombre:' + String(place).trim().toLowerCase();
+  return '';
+}
+function xpNoveltyMultiplier(lat, lng, place, excludeId) {
+  var key = placeKeyForXp(lat, lng, place);
+  if (!key) return 1;
+  var n = 0;
+  missions.forEach(function (m) {
+    if (!m.completed || (excludeId && m.id === excludeId)) return;
+    if (placeKeyForXp(m.lat, m.lng, m.place) === key) n++;
+  });
+  if (n === 0) return 2;
+  return Math.max(0.1, Math.pow(0.5, n));
+}
+function xpDistanceBonus(lat, lng) {
+  if (lat == null || lng == null || !userLocation) return 0;
+  var km = distanceKm(userLocation[0], userLocation[1], lng, lat);
+  return Math.min(XP_DIST_CAP, Math.round(km * XP_DIST_PER_KM));
+}
+/* XP asignado por el sistema a una misión (potencial, antes de completar). */
+function calcMissionXp(type, lat, lng, place, opts) {
+  opts = opts || {};
+  var base = xpBaseForType(type);
+  var dist = xpDistanceBonus(lat, lng);
+  var mult = xpNoveltyMultiplier(lat, lng, place, opts.excludeId);
+  return { total: Math.round((base + dist) * mult), base: base, dist: dist, mult: mult };
+}
+/* Encargo 50–150 XP, determinista por lugar + plantilla. */
+function errandXpFor(place, template) {
+  return 50 + (hashStr(place.id + ':' + template.id) % 101);
+}
+/* XP que cuenta una misión: si ya se completó, lo cobrado al completarla
+   (con verificación); si no, su XP asignado por el sistema. */
+function displayXp(m) {
+  if (!m) return XP_PER_MISSION;
+  if (m.completed && m.xpAwarded != null) return m.xpAwarded;
+  return m.xp || XP_PER_MISSION;
+}
+/* Verificación en demo (0.15.1): foto adjunta a la misión, o GPS a
+   1 km o menos del lugar al completar. Sin lugar ni foto, la app no
+   puede verificarlo: se cobra la base mínima. */
+function missionVerifiedAtCompletion(m) {
+  if (getMissionPhoto(m)) return true;
+  if (m.lat != null && m.lng != null && userLocation) {
+    if (distanceKm(userLocation[0], userLocation[1], m.lng, m.lat) <= 1) return true;
+  }
+  return false;
+}
+/* Cobra el XP al completar: verificado cobra el XP asignado (doble si
+   es evento del sistema); sin verificar, solo la base mínima del tipo. */
+function awardCompletionXp(m) {
+  var verified = missionVerifiedAtCompletion(m);
+  m.verified = verified;
+  if (!verified) { m.xpAwarded = xpBaseForType(m.type); return m.xpAwarded; }
+  var awarded = m.xp || XP_PER_MISSION;
+  if (m.catalogRef && m.catalogRef.kind === 'event') awarded *= 2;
+  m.xpAwarded = awarded;
+  return awarded;
+}
+
+/* ---------------- Editor de lista de compras del formulario (0.15.1) ----------------
+ * Al elegir Lista de Compras, la descripción se sustituye por este
+ * editor: casillas marcables por artículo, barra de progreso y añadir
+ * artículos al Botín. Los artículos se conservan si se cambia de tipo
+ * y se vuelve en la misma sesión de edición. */
+var formLootItems = []; /* [{ name, done }] de la sesión del formulario. */
+
+function renderFormLoot() {
+  var doneCount = formLootItems.filter(function (it) { return it.done; }).length;
+  $('form-loot-count').textContent = 'BOTÍN ' + doneCount + '/' + formLootItems.length;
+  $('form-loot-fill').style.width = (formLootItems.length ? (doneCount / formLootItems.length * 100) : 0) + '%';
+  var ul = $('form-loot-list');
+  ul.innerHTML = '';
+  formLootItems.forEach(function (item, idx) {
+    var li = document.createElement('li');
+    li.className = 'loot-item' + (item.done ? ' checked' : '');
+    var cb = document.createElement('input');
+    cb.type = 'checkbox';
+    cb.checked = !!item.done;
+    cb.setAttribute('aria-label', item.name);
+    cb.addEventListener('change', function () { item.done = cb.checked; renderFormLoot(); });
+    var span = document.createElement('span');
+    span.textContent = item.name;
+    var del = document.createElement('button');
+    del.type = 'button';
+    del.className = 'loot-del';
+    del.textContent = '✕';
+    del.setAttribute('aria-label', 'Quitar ' + item.name);
+    del.addEventListener('click', function () { formLootItems.splice(idx, 1); renderFormLoot(); });
+    li.appendChild(cb);
+    li.appendChild(span);
+    li.appendChild(del);
+    ul.appendChild(li);
+  });
+}
+function addFormLootItem() {
+  var input = $('form-loot-new');
+  var name = (input.value || '').trim();
+  if (!name) return;
+  formLootItems.push({ name: name, done: false });
+  input.value = '';
+  renderFormLoot();
+  updateFormXp();
+}
+function updateFormLootVisibility() {
+  var isShopping = $('form-type').value === 'lista-de-compras';
+  $('form-loot').hidden = !isShopping;
+  $('form-desc-label').hidden = isShopping;
+  if (isShopping) renderFormLoot();
+}
+/* XP calculado que muestra el formulario (no editable). */
+function updateFormXp() {
+  var v = $('form-xp-value');
+  var d = $('form-xp-detail');
+  if (!v) return 0;
+  var lat = null, lng = null;
+  if (placePick && placePick.lat != null) { lat = placePick.lat; lng = placePick.lng; }
+  var id = $('form-id').value || null;
+  var calc = calcMissionXp($('form-type').value, lat, lng, $('form-place').value.trim(), { excludeId: id });
+  v.textContent = '+' + calc.total + ' XP';
+  if (d) {
+    var parts = ['BASE ' + calc.base];
+    if (calc.dist) parts.push('DISTANCIA +' + calc.dist);
+    if (calc.mult === 2) parts.push('PRIMERA VEZ ×2');
+    else if (calc.mult < 1) parts.push('REPETIDO ×' + calc.mult);
+    parts.push('EL XP COMPLETO SE COBRA CON FOTO O UBICACIÓN VERIFICADA AL COMPLETAR');
+    d.textContent = parts.join(' · ');
+  }
+  return calc.total;
+}
+
 function renderFormTypeOptions() {
   var sel = $('form-type');
   sel.innerHTML = '';
@@ -6506,23 +6770,25 @@ function renderFormTypeOptions() {
   });
 }
 
-function openForm(m) {
+function openForm(m, presetType) {
   /* 0.14.0: la hoja normal nunca es flotante (la flotante solo se abre
      desde el mapa o la lupa, con openFormWithPlace + punto). */
   clearFloatingForm();
   placePick = null;
   $('place-suggestions').innerHTML = '';
+  noteInline('note-form', '');
   renderFormTypeOptions();
   if (m) {
     $('form-title').textContent = 'EDITAR MISIÓN';
     $('form-id').value = m.id;
     $('form-title-input').value = m.title;
     $('form-type').value = m.type;
-    $('form-xp').value = String(m.xp || XP_PER_MISSION);
     $('form-due').value = m.due || '';
     $('form-due-time').value = m.dueTime || ''; /* 0.10.0: hora de la misión programada. */
     $('form-desc').value = m.desc || '';
     $('form-place').value = m.place || '';
+    /* 0.15.1: el Botín de una misión de compras se edita aquí mismo. */
+    formLootItems = (m.items || []).map(function (it) { return { name: it.name, done: !!it.done }; });
     if (m.lat != null && m.lng != null) {
       placePick = { name: m.place || '', lat: m.lat, lng: m.lng };
     }
@@ -6530,14 +6796,19 @@ function openForm(m) {
     $('form-title').textContent = 'NUEVA MISIÓN';
     $('form-id').value = '';
     $('form-title-input').value = '';
-    $('form-type').value = 'misiones-principales'; /* 0.1.0: las manuales nuevas caen en Misiones Principales. */
-    $('form-xp').value = String(XP_PER_MISSION);
+    /* 0.15.1: presetType preselecciona el tipo (la tarjeta de Casa abre
+       el formulario con Casa). Por defecto, Misiones Principales (0.1.0). */
+    $('form-type').value = presetType || 'misiones-principales';
+    formLootItems = [];
     $('form-due').value = '';
     $('form-due-time').value = ''; /* 0.10.0 */
     $('form-desc').value = '';
     $('form-place').value = '';
   }
+  updateFormLootVisibility();
+  updateFormXp();
   $('mission-form-wrap').hidden = false;
+  refreshOverlayState();
   /* 0.2.0: el formulario es una hoja fija; no hay scroll de página. */
 }
 
@@ -6545,6 +6816,7 @@ function closeForm() {
   clearFloatingForm();
   $('mission-form-wrap').hidden = true;
   $('place-suggestions').innerHTML = '';
+  refreshOverlayState();
 }
 
 /* Tarjeta flotante (0.14.0): la misma hoja del formulario, anclada
@@ -6600,8 +6872,6 @@ function saveForm(e) {
   var id = $('form-id').value;
   var title = $('form-title-input').value.trim();
   var type = $('form-type').value;
-  var xp = parseInt($('form-xp').value, 10);
-  if (!xp || xp < 10) xp = XP_PER_MISSION;
   var due = $('form-due').value || '';
   /* 0.10.0: hora opcional de la misión programada (input nativo
      type="time"); sin fecha, la hora no se guarda: no significa nada sola. */
@@ -6612,16 +6882,25 @@ function saveForm(e) {
   var m = id ? getMission(id) : null;
 
   var finish = function (lat, lng) {
+    /* 0.15.1: el XP lo calcula el sistema al guardar (base por tipo +
+       distancia + novedad, con las coordenadas finales); el formulario
+       no lleva campo de XP. Una completada que se edita conserva su XP
+       ya cobrado. */
+    var xp = (m && m.completed) ? (m.xp || XP_PER_MISSION)
+      : calcMissionXp(type, lat, lng, placeName, { excludeId: id || null }).total;
+    var lootCopy = function () { return formLootItems.map(function (it) { return { name: it.name, done: !!it.done }; }); };
     if (m) {
       m.title = title; m.type = type; m.xp = xp; m.due = due; m.dueTime = dueTime; m.desc = desc;
       m.place = placeName; m.lat = lat; m.lng = lng;
+      if (type === 'lista-de-compras') m.items = lootCopy();
     } else {
       m = {
         id: uid(), title: title, type: type, xp: xp, place: placeName,
         lat: lat, lng: lng, due: due, dueTime: dueTime, desc: desc, completed: false,
         hidden: false, /* 0.4.0: las nuevas nacen visibles. */
         createdAt: Date.now(),
-        items: title.toLowerCase() === SUPER_TITLE.toLowerCase() ? [] : null
+        items: type === 'lista-de-compras' ? lootCopy()
+          : (title.toLowerCase() === SUPER_TITLE.toLowerCase() ? [] : null)
       };
       missions.push(m);
     }
@@ -6639,12 +6918,12 @@ function saveForm(e) {
   /* Geocodificar el lugar escrito: solo coordenadas reales de la API. */
   geocode(placeName, function (results) {
     if (!results.length) {
-      if (!getMapboxKey()) {
-        showNotice('SIN TU LLAVE DE MAPBOX NO SE PUEDE GEOCODIFICAR "' + placeName + '". AGRÉGALA EN API KEY; LA MISIÓN SE GUARDA SIN COORDENADAS.');
-      } else {
-        showNotice('NO SE ENCONTRÓ EL LUGAR "' + placeName + '" EN MAPBOX. LA MISIÓN SE GUARDA SIN COORDENADAS; ELIGE UNA SUGERENCIA O PRUEBA OTRO NOMBRE.');
-      }
+      var geoMsg = !getMapboxKey()
+        ? 'SIN TU LLAVE DE MAPBOX NO SE PUEDE GEOCODIFICAR "' + placeName + '". AGRÉGALA EN API KEY; LA MISIÓN SE GUARDA SIN COORDENADAS.'
+        : 'NO SE ENCONTRÓ EL LUGAR "' + placeName + '" EN MAPBOX. LA MISIÓN SE GUARDA SIN COORDENADAS; ELIGE UNA SUGERENCIA O PRUEBA OTRO NOMBRE.';
       finish(null, null);
+      /* La misión ya se guardó y su panel está abierto: el aviso va ahí. */
+      noteInline('note-panel', geoMsg);
       return;
     }
     finish(results[0].lat, results[0].lng);
@@ -6693,6 +6972,7 @@ function onPlaceInput() {
               $('form-place').value = r.name;
               placePick = { name: r.name, lat: r.lat, lng: r.lng };
               ul.innerHTML = '';
+              updateFormXp();
             });
             ul.appendChild(li);
           });
@@ -6711,7 +6991,7 @@ function onPlaceInput() {
               placePick = { name: place.name + ', ' + place.address, lat: place.lat, lng: place.lng };
             } else {
               placePick = null;
-              showNotice('NO SE PUDO UBICAR "' + r.name + '". ELIGE OTRO LUGAR.');
+              noteInline('note-form', 'NO SE PUDO UBICAR "' + r.name + '". ELIGE OTRO LUGAR.');
             }
             ul.innerHTML = '';
           });
@@ -6800,7 +7080,7 @@ function fetchGoogleProfile(done) {
         renderUserBox();
         renderAll();
         preloadSuggestions(); /* 0.2.0: insignias de importar con el conteo real. */
-        flash('¡HOLA, ' + profile.name.toUpperCase() + '!');
+
       }
       if (done) done();
     })
@@ -6822,7 +7102,7 @@ function setLoggedOut(msg) {
   renderAll();
   $('mission-panel').hidden = true;
   selectedId = null;
-  if (msg) showNotice(msg);
+  if (msg) noteInline('note-google', msg);
 }
 
 function renderUserBox() {
@@ -6886,7 +7166,9 @@ function gisReady() {
 }
 
 function hideNotice() {
-  $('notice').hidden = true;
+  /* 0.15.1: sin aviso flotante que esconder; la nota inline de Google
+     se limpia al reintentar desde PERFIL. */
+  noteInline('note-google', '');
 }
 
 /* Visibilidad del botón de reintento: UNA sola fuente de verdad. El
@@ -6903,9 +7185,9 @@ function renderGisRetry() {
 /* Mensaje honesto: sin internet de verdad vs. script de Google bloqueado. */
 function showGisFailed() {
   if (!navigator.onLine) {
-    showNotice('SIN CONEXIÓN A INTERNET: EL INICIO DE SESIÓN CON GOOGLE NECESITA RED. REVISA TU CONEXIÓN Y TOCA REINTENTAR.');
+    noteInline('note-google', 'SIN CONEXIÓN A INTERNET: EL INICIO DE SESIÓN CON GOOGLE NECESITA RED. REVISA TU CONEXIÓN Y TOCA REINTENTAR.');
   } else {
-    showNotice('GOOGLE NO PUDO CARGAR EL INICIO DE SESIÓN EN ESTE NAVEGADOR. SUELE SER UN BLOQUEADOR DE CONTENIDO DE SAFARI (AJUSTES → SAFARI → EXTENSIONES) O UN DNS CON BLOQUEO DE ANUNCIOS QUE BLOQUEA ACCOUNTS.GOOGLE.COM. DESACTÍVALO PARA ESTE SITIO O TOCA REINTENTAR. EL RESTO DE LA APP SIGUE FUNCIONANDO.');
+    noteInline('note-google', 'GOOGLE NO PUDO CARGAR EL INICIO DE SESIÓN EN ESTE NAVEGADOR. SUELE SER UN BLOQUEADOR DE CONTENIDO DE SAFARI (AJUSTES → SAFARI → EXTENSIONES) O UN DNS CON BLOQUEO DE ANUNCIOS QUE BLOQUEA ACCOUNTS.GOOGLE.COM. DESACTÍVALO PARA ESTE SITIO O TOCA REINTENTAR. EL RESTO DE LA APP SIGUE FUNCIONANDO.');
   }
   renderGisRetry();
 }
@@ -6941,7 +7223,7 @@ function finishGisInit() {
     initGoogleAuth();
   } catch (e) {
     gisState = 'failed';
-    showNotice('GOOGLE RECHAZÓ EL INICIO DE SESIÓN EN ESTE NAVEGADOR (RASTREO ENTRE SITIOS BLOQUEADO). REVISA AJUSTES → SAFARI → "PREVENIR EL RASTREO ENTRE SITIOS" O EL BLOQUEADOR DE CONTENIDO. EL RESTO DE LA APP SIGUE FUNCIONANDO.');
+    noteInline('note-google', 'GOOGLE RECHAZÓ EL INICIO DE SESIÓN EN ESTE NAVEGADOR (RASTREO ENTRE SITIOS BLOQUEADO). REVISA AJUSTES → SAFARI → "PREVENIR EL RASTREO ENTRE SITIOS" O EL BLOQUEADOR DE CONTENIDO. EL RESTO DE LA APP SIGUE FUNCIONANDO.');
     renderGisRetry();
     return;
   }
@@ -6952,7 +7234,7 @@ function finishGisInit() {
 
 function initGoogleSignIn() {
   if (!GOOGLE_CLIENT_ID) {
-    showNotice('FALTA EL CLIENT ID DE GOOGLE: EL INICIO DE SESIÓN NO ESTÁ DISPONIBLE.');
+    noteInline('note-google', 'FALTA EL CLIENT ID DE GOOGLE: EL INICIO DE SESIÓN NO ESTÁ DISPONIBLE.');
     return;
   }
   if (gisState === 'ready' || gisState === 'loading') return;
@@ -7034,7 +7316,7 @@ function initGoogleAuth() {
         renderUserBox();
         /* 0.6.0: el botón grande ya no existe en PERFIL; la re-autorización
            se ofrece desde PERFIL (opción discreta) o al importar. */
-        showNotice('NO SE PUDO AUTORIZAR GOOGLE (CALENDARIO Y TASKS). VUELVE A INTENTARLO DESDE PERFIL O AL IMPORTAR.');
+        noteInline('note-google', 'NO SE PUDO AUTORIZAR GOOGLE (CALENDARIO Y TASKS). VUELVE A INTENTARLO DESDE PERFIL O AL IMPORTAR.');
         return;
       }
       saveGoogleToken(resp);
@@ -7059,7 +7341,7 @@ function runPendingGoogleAction(action) {
    silencio (sin molestar). */
 function requestGoogleAccess(opts, pendingAction) {
   if (!googleAuthClient) {
-    showNotice('EL CLIENTE DE GOOGLE NO ESTÁ LISTO (REVISA LA CONEXIÓN).');
+    noteInline(pendingAction === 'tasks' ? 'note-tasks' : (pendingAction === 'calendar' ? 'note-cal' : 'note-google'), 'EL CLIENTE DE GOOGLE NO ESTÁ LISTO (REVISA LA CONEXIÓN).');
     return;
   }
   pendingGoogleAction = pendingAction || null;
@@ -7083,7 +7365,7 @@ function importFromCalendar() {
      sigue vigente y se importa directo. */
   if (googleTokenValid()) { fetchCalendarEvents(); return; }
   if (!googleAuthClient) {
-    showNotice('EL CLIENTE DE GOOGLE NO ESTÁ LISTO (REVISA LA CONEXIÓN).');
+    noteInline('note-cal', 'EL CLIENTE DE GOOGLE NO ESTÁ LISTO (REVISA LA CONEXIÓN).');
     return;
   }
   /* Token caducado: renovar en silencio y luego importar. */
@@ -7154,7 +7436,7 @@ function fetchCalendarEvents(silent) {
     })
     .catch(function (e) {
       if (e && e.message === 'token revoked') return;
-      showNotice('NO SE PUDIERON LEER TUS CALENDARIOS (SIN CONEXIÓN O PERMISO DENEGADO).');
+      noteInline('note-cal', 'NO SE PUDIERON LEER TUS CALENDARIOS (SIN CONEXIÓN O PERMISO DENEGADO).');
     });
 }
 
@@ -7216,7 +7498,7 @@ function renderCalendarSuggestions(events, failedCalendars, silent) {
      una hoja fija. */
   if (!silent) box.hidden = false;
   if (failedCalendars && failedCalendars.length) {
-    showNotice('NO SE PUDIERON LEER ESTOS CALENDARIOS: ' + failedCalendars.join(', ') + '. LOS DEMÁS SÍ SE LEYERON.');
+    noteInline('note-cal', 'NO SE PUDIERON LEER ESTOS CALENDARIOS: ' + failedCalendars.join(', ') + '. LOS DEMÁS SÍ SE LEYERON.');
   }
   updateSuggestionBadges();
 }
@@ -7255,7 +7537,7 @@ function addMissionFromEvent(ev) {
   saveMissions();
   renderAll();
   if (m.place) geocodeAndAttach(m); /* Coordenadas reales de la API, nunca inventadas. */
-  flash('MISIÓN AGREGADA DESDE TU CALENDARIO');
+
   return true;
 }
 
@@ -7266,14 +7548,14 @@ function importFromTasks() {
   if (!profile) { showImportAuthGate('tasks'); return; }
   if (googleTokenValid()) { fetchTaskLists(); return; }
   if (!googleAuthClient) {
-    showNotice('EL CLIENTE DE GOOGLE NO ESTÁ LISTO (REVISA LA CONEXIÓN).');
+    noteInline('note-tasks', 'EL CLIENTE DE GOOGLE NO ESTÁ LISTO (REVISA LA CONEXIÓN).');
     return;
   }
   requestGoogleAccess({ prompt: '' }, 'tasks');
 }
 
 function tasksApiDisabledNotice() {
-  showNotice('GOOGLE TASKS API NO ESTÁ HABILITADA O EL PERMISO FUE DENEGADO. PÍDELE AL DUEÑO DEL PROYECTO DE GOOGLE CLOUD: APIS Y SERVICIOS → BIBLIOTECA → BUSCAR "GOOGLE TASKS API" → HABILITAR. DESPUÉS VUELVE A INICIAR SESIÓN. EL CALENDARIO Y EL RESTO SIGUEN FUNCIONANDO.');
+  noteInline('note-tasks', 'GOOGLE TASKS API NO ESTÁ HABILITADA O EL PERMISO FUE DENEGADO. PÍDELE AL DUEÑO DEL PROYECTO DE GOOGLE CLOUD: APIS Y SERVICIOS → BIBLIOTECA → BUSCAR "GOOGLE TASKS API" → HABILITAR. DESPUÉS VUELVE A INICIAR SESIÓN. EL CALENDARIO Y EL RESTO SIGUEN FUNCIONANDO.');
 }
 
 /* El token guardado fue revocado en Google (o caducó del lado del
@@ -7284,7 +7566,7 @@ function googleTokenRevoked() {
   renderUserBox();
   /* 0.6.0: el botón grande ya no existe en PERFIL; la re-autorización
      se ofrece desde PERFIL (opción discreta) o al importar. */
-  showNotice('TU AUTORIZACIÓN DE GOOGLE CADUCÓ O FUE REVOCADA: VUELVE A CONECTAR GOOGLE DESDE PERFIL O AL IMPORTAR. TUS MISIONES GUARDADAS SIGUEN EN ESTE DISPOSITIVO.');
+  noteInline('note-google', 'TU AUTORIZACIÓN DE GOOGLE CADUCÓ O FUE REVOCADA: VUELVE A CONECTAR GOOGLE DESDE PERFIL O AL IMPORTAR. TUS MISIONES GUARDADAS SIGUEN EN ESTE DISPOSITIVO.');
 }
 
 function fetchTaskLists(silent) {
@@ -7335,7 +7617,7 @@ function fetchTaskLists(silent) {
     })
     .catch(function (e) {
       if (e && (e.message === 'tasks api disabled' || e.message === 'token revoked')) return;
-      showNotice('NO SE PUDIERON LEER TUS LISTAS DE GOOGLE TASKS (SIN CONEXIÓN O PERMISO DENEGADO).');
+      noteInline('note-tasks', 'NO SE PUDIERON LEER TUS LISTAS DE GOOGLE TASKS (SIN CONEXIÓN O PERMISO DENEGADO).');
     });
 }
 
@@ -7389,7 +7671,7 @@ function addTaskAsMission(task, listTitle) {
     if (sup.completed) sup.completed = false; /* Reabre la recolección si se agregan artículos. */
     saveMissions();
     renderAll();
-    flash('ARTÍCULO AGREGADO AL BOTÍN DE "HACER EL SÚPER"');
+
     return true;
   }
   if (missionWithTitleExists(title)) return false;
@@ -7415,7 +7697,7 @@ function addTaskAsMission(task, listTitle) {
   missions.push(m);
   saveMissions();
   renderAll();
-  flash('MISIÓN AGREGADA DESDE GOOGLE TASKS');
+
   return true;
 }
 
@@ -7506,7 +7788,7 @@ function bulkAddCalendar(all) {
       var idx = parseInt(checks[i].getAttribute('data-idx'), 10);
       if (!isNaN(idx) && calSuggestions[idx]) targets.push(calSuggestions[idx]);
     }
-    if (!targets.length) { showNotice('MARCA AL MENOS UNA SUGERENCIA PARA AGREGAR LA SELECCIÓN.'); return; }
+    if (!targets.length) { noteInline('note-cal', 'MARCA AL MENOS UNA SUGERENCIA PARA AGREGAR LA SELECCIÓN.'); return; }
   }
   var added = 0;
   targets.forEach(function (ev) { if (addMissionFromEvent(ev)) added++; });
@@ -7515,8 +7797,8 @@ function bulkAddCalendar(all) {
     return !missionWithTitleExists(ev.summary || 'Evento sin título');
   });
   renderCalendarSuggestions(calSuggestions, []);
-  if (added) flash(added + (added === 1 ? ' MISIÓN AGREGADA' : ' MISIONES AGREGADAS') + ' DESDE TU CALENDARIO');
-  else showNotice('NINGUNA SUGERENCIA NUEVA: TODAS YA ERAN MISIONES.');
+
+  if (!added) noteInline('note-cal', 'NINGUNA SUGERENCIA NUEVA: TODAS YA ERAN MISIONES.');
 }
 
 function bulkAddTasks(all) {
@@ -7536,7 +7818,7 @@ function bulkAddTasks(all) {
       if (!entry || !entry.tasks[ti]) continue;
       targets.push({ task: entry.tasks[ti], listTitle: entry.list.title || 'Lista sin nombre' });
     }
-    if (!targets.length) { showNotice('MARCA AL MENOS UNA SUGERENCIA PARA AGREGAR LA SELECCIÓN.'); return; }
+    if (!targets.length) { noteInline('note-tasks', 'MARCA AL MENOS UNA SUGERENCIA PARA AGREGAR LA SELECCIÓN.'); return; }
   }
   var added = 0;
   targets.forEach(function (t) { if (addTaskAsMission(t.task, t.listTitle)) added++; });
@@ -7557,8 +7839,8 @@ function bulkAddTasks(all) {
     });
   });
   renderTasksSuggestions(taskSuggestions);
-  if (added) flash(added + (added === 1 ? ' MISIÓN AGREGADA' : ' MISIONES AGREGADAS') + ' DESDE GOOGLE TASKS');
-  else showNotice('NINGUNA SUGERENCIA NUEVA: TODAS YA ERAN MISIONES.');
+
+  if (!added) noteInline('note-tasks', 'NINGUNA SUGERENCIA NUEVA: TODAS YA ERAN MISIONES.');
 }
 
 /* ---------------- Render general ---------------- */
@@ -7580,7 +7862,7 @@ function init() {
   if (init._done) return;
   init._done = true;
   if (!GOOGLE_CLIENT_ID) {
-    showNotice('FALTA EL CLIENT ID DE GOOGLE: EL LOGIN NO FUNCIONARÁ.');
+    noteInline('note-google', 'FALTA EL CLIENT ID DE GOOGLE: EL LOGIN NO FUNCIONARÁ.');
   }
   loadMapboxKey();
   renderKeyState();
@@ -7589,11 +7871,11 @@ function init() {
   }
   if (!navigator.onLine) {
     $('map-offline').hidden = false;
-    showNotice('SIN CONEXIÓN: SE MUESTRAN TUS MISIONES GUARDADAS EN ESTE DISPOSITIVO. EL MAPA NO CARGA SIN RED.');
+    noteMap('SIN CONEXIÓN: SE MUESTRAN TUS MISIONES GUARDADAS EN ESTE DISPOSITIVO. EL MAPA NO CARGA SIN RED.', false);
   }
   window.addEventListener('offline', function () {
     $('map-offline').hidden = false;
-    showNotice('SE PERDIÓ LA CONEXIÓN: SIGUES VIENDO TUS MISIONES GUARDADAS.');
+    noteMap('SE PERDIÓ LA CONEXIÓN: SIGUES VIENDO TUS MISIONES GUARDADAS.', false);
   });
   window.addEventListener('online', function () {
     $('map-offline').hidden = true;
@@ -7613,7 +7895,6 @@ function init() {
   loadCategories(); /* 0.1.0: antes de las misiones, para migrar sus tipos. */
   loadDeletedCategories(); /* 0.5.0: antes de las misiones, para no recrear categorías eliminadas al migrar. */
   renderCategorySettings(); /* 0.4.0 (bug 0.3.0): la lista de categorías del cajón se dibuja desde el arranque; antes solo se llamaba desde openSettings(), sin llamadores, y nacía vacía. */
-  attachFlashDismiss(); /* 0.7.0: botón ✕ y deslizar para descartar el aviso flash (DOM, sin mapa). */
   loadMissions();
   loadDismissedTitles(); /* 0.4.0: títulos descartados al borrar, por usuario. */
   loadErrandState(); /* 0.12.0: ofertas y rechazos de encargos, por usuario. */
@@ -7663,7 +7944,7 @@ function init() {
   var centerBtn = $('btn-center-gps');
   if (centerBtn) {
     centerBtn.addEventListener('click', function () {
-      flash('GPS: centrado en tu ubicación…');
+
       centerOnUser();
       updateGpsDiag('tap-propio');
     });
@@ -7785,7 +8066,7 @@ function init() {
     var input = $('team-new-name');
     var t = createTeam(input ? input.value : '');
     if (t && input) input.value = '';
-    else if (!t) flash('ESCRIBE UN NOMBRE PARA EL EQUIPO.');
+    else if (!t) noteInline('note-team', 'ESCRIBE UN NOMBRE PARA EL EQUIPO.');
   });
   var teamSugg = $('team-suggestions');
   if (teamSugg) teamSugg.addEventListener('click', function (ev) {
@@ -7852,11 +8133,11 @@ function init() {
   $('btn-edit-hide').addEventListener('click', hideSelectedMissions);
   $('btn-edit-delete').addEventListener('click', deleteSelectedMissions);
 
-  /* Barra inferior (0.2.0, render): Mapa, MisióNES, Rangos y Perfil
+  /* Barra inferior (0.2.0, render): Mapa, MisióNES, Recompensas y Perfil
      cambian de vista; el botón rosa + NUEVA MISIÓN es la vía de
      crear; el avatar abre el Perfil. */
   $('btn-nav-map').addEventListener('click', function () { setView('mapa'); });
-  /* 0.15.0: tocar MISIONES / RANGOS / PERFIL con el panel contraído lo
+  /* 0.15.0: tocar MISIONES / RECOMPENSAS / PERFIL con el panel contraído lo
      reabre en esa vista (el mapa queda detrás, como siempre). */
   $('btn-nav-missions').addEventListener('click', function () { if (panelCollapsed) setPanelCollapsed(false); setView('misiones'); });
   $('btn-nav-rangos').addEventListener('click', function () { if (panelCollapsed) setPanelCollapsed(false); setView('rangos'); });
@@ -7881,6 +8162,18 @@ function init() {
   } catch (e) { /* Sin matchMedia: siempre móvil. */ }
   $('mission-form').addEventListener('submit', saveForm);
   $('form-place').addEventListener('input', onPlaceInput);
+  /* 0.15.1: cambiar el tipo cambia el editor (compras) y el XP
+     calculado; elegir lugar también recalcula el XP por distancia. */
+  $('form-type').addEventListener('change', function () { updateFormLootVisibility(); updateFormXp(); });
+  $('form-place').addEventListener('change', function () { updateFormXp(); });
+  /* 0.15.1: al escribir el lugar el XP se recalcula en vivo (no solo al salir del campo). */
+  $('form-place').addEventListener('input', updateFormXp);
+  var lootAddBtn = $('btn-form-loot-add');
+  if (lootAddBtn) lootAddBtn.addEventListener('click', addFormLootItem);
+  var lootNewInput = $('form-loot-new');
+  if (lootNewInput) lootNewInput.addEventListener('keydown', function (e) {
+    if (e.key === 'Enter') { e.preventDefault(); addFormLootItem(); }
+  });
   $('btn-logout').addEventListener('click', logout);
   /* 0.1.1: importar ya no tiene botones a la vista: todo vive detrás
      de la entrada SUGERENCIAS de la leyenda (openSuggestions), que
@@ -7916,7 +8209,7 @@ function init() {
   $('btn-route').addEventListener('click', function () {
     var m = getMission(selectedId);
     if (!m) return;
-    requestRoute(m);
+    requestRoute(m, null, function (msg) { noteInline('note-panel', msg); });
     openMapApps(m);
   });
   /* Cancelar ruta (0.2.1): borra la línea del mapa y esconde el botón. */
@@ -7958,10 +8251,10 @@ function init() {
     var file = photoInput.files && photoInput.files[0];
     if (!m || !file) return;
     downscalePhotoFile(file, function (dataUrl) {
-      if (!dataUrl) { flash('NO SE PUDO LEER ESA FOTO.'); return; }
+      if (!dataUrl) { noteInline('note-panel', 'NO SE PUDO LEER ESA FOTO.'); return; }
       if (attachMissionPhoto(m, dataUrl)) {
         renderPhotoSection(m);
-        flash('FOTO GUARDADA EN LA MISIÓN');
+
       }
     });
   });
@@ -7971,7 +8264,7 @@ function init() {
     if (!m) return;
     removeMissionPhoto(m);
     renderPhotoSection(m);
-    flash('FOTO QUITADA');
+
   });
 
   /* Service worker (PWA): solo si hay soporte y no es file:// */

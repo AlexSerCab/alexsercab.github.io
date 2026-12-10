@@ -5,7 +5,7 @@
 
 'use strict';
 
-var CACHE_NAME = 'misiones-v0.15.0'; /* 0.15.0 (9 dic 2026): mapa a pantalla completa con paneles flotantes (estilo Apple Maps). */
+var CACHE_NAME = 'misiones-v0.15.1'; /* 0.15.1 (9 dic 2026): botón circular "+", tarjetas limitadas al viewport, editor de lista de compras, sin pastillas toast, pestañas a pantalla completa en teléfono, tarjeta de Casa, RECOMPENSAS y XP del sistema. */
 var APP_SHELL = [
   './',
   './index.html',

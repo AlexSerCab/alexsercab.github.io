@@ -81,102 +81,50 @@ button, input, select, a {
 
 button { cursor: pointer; }
 
-/* ---------- Avisos ---------- */
-.notice {
-  margin: 0;
-  padding: 10px 12px;
+/* ---------- Avisos inline (0.15.1) ----------
+ * Sin pastillas flotantes sobre el mapa: los errores y avisos van
+ * EN FLUJO, dentro de la vista o el panel donde ocurren. .inline-note
+ * es la línea de aviso dentro de una vista, un panel o una sección del
+ * menú; #map-error es el aviso en flujo encima del mapa. */
+.inline-note {
+  margin: 0 0 10px;
+  padding: 8px 10px;
   background: #2b0a1e;
   border-left: 5px solid var(--xp);
   color: #ffb3cd;
-  font-size: 13px;
+  font-size: 12px;
   text-transform: uppercase;
   letter-spacing: 0.03em;
 }
 
-/* Aviso flash exacto al render (0.2.0): barra oscura ANCHA con franja
-   rosa GRUESA a la izquierda, icono de mira y texto "GPS:" en negrita
-   + resto en peso normal y minúsculas (sin text-transform uppercase).
-   En la vista del mapa flota sobre el botón rosa + NUEVA MISIÓN; en
-   las demás vistas, sobre la barra inferior. El mismo estilo cubre
-   todos los avisos flash, porque todos pasan por flash(). */
-.flash {
-  position: fixed;
-  left: 12px;
-  right: 12px;
-  bottom: calc(80px + env(safe-area-inset-bottom, 0px));
-  z-index: 999;
-  max-width: 696px;
-  margin: 0 auto;
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  background: rgba(11, 8, 18, 0.80);
-  border: 1px solid var(--line);
-  border-radius: 14px;
-  padding: 14px 16px;
-  color: var(--text);
-  font-size: 15px;
-  font-weight: 400;
-  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.7);
-  /* 0.7.0: fondo más transparente (antes 0.96) para ver lo de atrás;
-     el gesto de descarte mueve el flash con transform, así que la
-     transición vive aquí y se apaga mientras se arrastra. */
-  transition: transform 0.18s ease-out;
-  touch-action: none;
-}
-
-.flash.flash-dragging { transition: none; }
-
-/* Botón ✕ para cerrar el aviso (0.7.0): pequeño, a la derecha, sin
-   fondo; al tocarlo el aviso se oculta de inmediato. */
-.flash-close {
+/* Aviso inline de errores del mapa: en flujo al inicio de #view-mapa,
+   encima del mapa, con el botón de reintento del estilo dentro. */
+.map-error {
   flex: none;
-  width: 32px;
-  height: 32px;
+  padding: 10px 12px;
+  background: #2b0a1e;
+  border-bottom: 2px solid var(--xp);
+  color: #ffb3cd;
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
   display: flex;
-  align-items: center;
-  justify-content: center;
-  background: transparent;
-  border: none;
-  border-radius: 50%;
-  color: #fff;
-  font-size: 18px;
-  line-height: 1;
-  padding: 0;
+  flex-direction: column;
+  gap: 8px;
+  align-items: flex-start;
 }
+.map-error .btn { width: auto; }
 
-.flash-close:active { background: rgba(255, 255, 255, 0.14); }
+/* La píldora de encargos reutiliza esta clase para apagar su
+   transición mientras se arrastra (0.14.0, gesto de descarte). */
+.flash-dragging { transition: none; }
 
-#app[data-view="mapa"] .flash { bottom: calc(148px + env(safe-area-inset-bottom, 0px)); }
-
-/* 0.14.0: en la vista MAPA la píldora sube como el flash (148 px) para
-   no tapar el botón rosa "+ NUEVA MISIÓN" (banda 80–136 px desde abajo);
-   en las demás vistas no hay botón rosa y queda a 80 px, encima de la
-   barra inferior. En ≥ 768 px la regla del media query la pone a 12 px
-   salvo en MAPA, donde esta regla (más específica) sigue mandando. */
+/* 0.14.0: en la vista MAPA la píldora sube (148 px) para no tapar el
+   botón circular "+" (banda 80–136 px desde abajo); en las demás
+   vistas no hay botón y queda a 80 px, encima de la barra inferior.
+   En ≥ 768 px la regla del media query la pone a 12 px salvo en MAPA,
+   donde esta regla (más específica) sigue mandando. */
 #app[data-view="mapa"] .errand-pill { bottom: calc(148px + env(safe-area-inset-bottom, 0px)); }
-
-.flash b { font-weight: 900; }
-
-.flash-bar {
-  flex: none;
-  width: 6px;
-  align-self: stretch;
-  background: var(--sunset);
-  border-radius: 3px;
-}
-
-.flash-icon {
-  flex: none;
-  width: 22px;
-  height: 22px;
-  display: flex;
-  color: #fff;
-}
-
-.flash-icon svg { width: 22px; height: 22px; display: block; }
-
-#flash-text { flex: 1; min-width: 0; }
 
 /* ---------- Barra superior (0.2.0, render de Alex) ----------
  * Hamburguesa a la izquierda (con punto rosa), logo MISIONES al
@@ -306,7 +254,7 @@ button { cursor: pointer; }
 }
 .view-collapse:active { background: rgba(255, 255, 255, 0.14); }
 
-/* Encabezado de RANGOS / PERFIL con su botón de contraer. */
+/* Encabezado de RECOMPENSAS / PERFIL con su botón de contraer. */
 .view-head {
   display: flex;
   align-items: center;
@@ -343,27 +291,9 @@ button { cursor: pointer; }
 }
 .panel-reopen:active { background: var(--sunset); color: #000; }
 
-/* Avisos flotantes (0.15.0): el aviso y sus botones de reintento
-   flotan SOBRE el mapa en todos los viewports, en vez de empujar el
-   layout: el mapa sigue a pantalla completa aunque se muestre un
-   error (en teléfono el aviso en flujo lo encogía 220 px). Los
-   botones van ARRIBA (top: 12 px, a la derecha, sin tapar el ☰
-   flotante de la izquierda) y el aviso DEBAJO de ellos. */
-#notice {
-  position: fixed;
-  top: 68px;
-  left: 12px;
-  right: 12px;
-  z-index: 60;
-  border-radius: 12px;
-}
-#btn-gis-retry, #btn-retry-style {
-  position: fixed;
-  top: 12px;
-  left: auto;
-  right: 12px;
-  z-index: 61;
-}
+/* 0.15.1: los avisos ya no flotan sobre el mapa (ver .inline-note y
+   #map-error arriba). El botón de reintento de Google vive en PERFIL
+   y el del estilo dentro de #map-error, ambos en flujo. */
 
 /* ---------- Vistas (0.2.0) ---------- */
 #views { flex: 1; min-height: 0; position: relative; }
@@ -389,29 +319,31 @@ button { cursor: pointer; }
 
 .view-sub { font-size: 15px; color: var(--muted); margin: 20px 0 8px; }
 
-/* Botón rosa grande (0.2.0, render): píldora rosa sólida con texto
-   blanco, sobre el mapa y encima de la barra inferior. */
+/* Botón rosa circular "+" (0.15.1, sustituye a la píldora ancha
+   "+ NUEVA MISIÓN" de la 0.2.0): círculo rosa sólido de 56 px con "+"
+   blanco, abajo a la derecha sobre el mapa, encima de la barra
+   inferior. Misma acción: abrir el formulario de nueva misión. */
 .btn-new-mission {
   position: absolute;
-  left: 12px;
   right: 12px;
   bottom: 12px;
   z-index: 5;
+  width: 56px;
   height: 56px;
   background: var(--sunset);
   border: none;
-  border-radius: 999px;
+  border-radius: 50%;
   color: #fff;
-  font-size: 18px;
+  font-size: 30px;
   font-weight: 900;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
+  line-height: 1;
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 8px;
+  padding: 0 0 2px;
   box-shadow: 0 4px 16px rgba(255, 45, 120, 0.4);
 }
+.btn-new-mission:active { background: var(--vice-pink); }
 
 /* ---------- Mapa ---------- */
 #map-wrap { position: relative; flex: 1; min-height: 0; margin-top: 0; }
@@ -420,14 +352,14 @@ button { cursor: pointer; }
    reporte de Alex 8 dic 2026: "Hay botones abajo de ese?"): la brújula
    (NavigationControl, bottom-left) y la atribución "i" (bottom-right)
    viven en las esquinas inferiores del mapa, justo en la banda de
-   68 px que ocupa el botón + NUEVA MISIÓN (12 px de margen + 56 px
+   68 px que ocupa el botón circular "+" (12 px de margen + 56 px
    de alto), y el contenedor de controles de Mapbox (z-index 2) queda
    POR DEBAJO del botón (z-index 5), así que el botón los tapaba y no
    se podían tocar. Arreglo de raíz, no un parche de píxeles: las dos
    esquinas inferiores suben a 80 px del fondo del mapa (68 px de la
    banda del botón + 12 px de separación), y el contenedor de controles
-   sube a z-index 6, por encima del botón. La barra inferior y el aviso
-   flash NO se tocan (están bien, confirmado por Alex). */
+   sube a z-index 6, por encima del botón. La barra inferior NO se toca
+   (está bien, confirmado por Alex). */
 .mapboxgl-ctrl-bottom-left,
 .mapboxgl-ctrl-bottom-right { bottom: 80px; }
 .mapboxgl-control-container { z-index: 6; }
@@ -960,7 +892,86 @@ button { cursor: pointer; }
   white-space: nowrap;
 }
 
-/* ---------- Puntos de interés ---------- */
+/* XP calculado en el formulario (0.15.1): el XP lo decide el sistema;
+   aquí solo se muestra, no editable. */
+.form-xp-line {
+  margin: 0 0 4px;
+  font-size: 14px;
+  font-weight: 900;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.form-xp-line span { color: var(--xp); }
+.form-xp-detail { margin: 0 0 12px; }
+
+/* Editor de lista de compras del formulario (0.15.1): reutiliza la
+   estructura del Botín del panel (casillas, barra, añadir). */
+.form-loot { margin: 0 0 12px; }
+.form-loot .loot-list { list-style: none; margin: 0; padding: 0; }
+.form-loot .loot-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--line);
+}
+.form-loot .loot-item input[type="checkbox"] { width: 18px; height: 18px; flex: none; accent-color: var(--sunset); }
+.form-loot .loot-item span { flex: 1; min-width: 0; }
+.form-loot .loot-item.checked span { text-decoration: line-through; color: var(--muted); }
+.form-loot .loot-del {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  background: transparent;
+  border: none;
+  color: var(--muted);
+  font-size: 16px;
+  line-height: 1;
+}
+
+/* Tarjeta de Casa (0.15.1): .map-card anclada al pin amarillo, con
+   distancia, misiones de Casa pendientes y dos acciones. */
+.home-card { width: 230px; }
+.home-card .map-card-body { gap: 4px; }
+.home-card-dist {
+  font-size: 11px;
+  color: var(--xp);
+  font-weight: 900;
+  white-space: nowrap;
+}
+.home-card-list { display: flex; flex-direction: column; gap: 2px; margin-top: 2px; }
+.home-card-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  background: none;
+  border: none;
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.02em;
+  text-align: left;
+  padding: 4px 0;
+}
+.home-card-row span:first-child { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.home-card-row .home-card-xp { flex: none; color: var(--xp); font-size: 11px; font-weight: 900; white-space: nowrap; }
+.home-card-empty { font-size: 12px; color: var(--muted); }
+.home-card .map-card-actions { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; }
+.home-card .map-card-actions .btn { width: 100%; padding: 8px 10px; font-size: 13px; }
+.home-card-close {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  margin-left: auto;
+  background: transparent;
+  border: none;
+  color: var(--muted);
+  font-size: 16px;
+  line-height: 1;
+  padding: 0;
+}
 
 .poi-toggles {
   display: flex;
@@ -1208,7 +1219,7 @@ button { cursor: pointer; }
   padding: 12px;
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.7);
   /* 0.14.0 (ficha compacta): altura máxima con scroll interno; el mapa
-     y los controles (+ NUEVA MISIÓN, barra SIN LUGAR) quedan visibles. */
+     y los controles (botón circular "+", barra SIN LUGAR) quedan visibles. */
   max-height: min(480px, calc(100dvh - 200px));
   overflow-y: auto;
 }
@@ -1226,6 +1237,10 @@ button { cursor: pointer; }
   justify-content: space-between;
   align-items: center;
   gap: 8px;
+  /* 0.15.1: hueco a la derecha para la ✕ del popup de Mapbox (arriba
+     a la derecha): sin él la ✕ se empalmaba con la distancia
+     ("A 27,0 KM✕" en la captura de Real Gym Tampico). */
+  padding-right: 26px;
 }
 
 .mission-popup-type {
@@ -1271,7 +1286,7 @@ button { cursor: pointer; }
 
 .mission-popup-actions .btn { width: 100%; }
 
-/* Error de ruta dentro de la ficha del POI (mismo estilo que .notice). */
+/* Error de ruta dentro de la ficha del POI (mismo estilo que .inline-note). */
 .mission-popup-error {
   color: #ffb3cd;
   background: #2b0a1e;
@@ -1808,8 +1823,8 @@ button { cursor: pointer; }
  * Panel de misión, formulario, llave de Mapbox e importar se abren
  * como hojas fijas sobre la vista actual. Orden de capas (0.2.1):
  * las hojas van POR ENCIMA de la barra inferior (900), del scrim
- * (940) y del cajón del menú (950), y POR DEBAJO del aviso flash
- * (999). El cambio de la 0.2.1 es necesario porque #place-suggestions
+ * (940) y del cajón del menú (950). El cambio de la 0.2.1 es necesario
+ * porque #place-suggestions
  * vive DENTRO del contexto de apilamiento de la hoja del formulario:
  * un z-index propio en la lista no puede sacarla de ahí (la hoja es
  * position:fixed con z-index, así que crea su propio contexto), así
@@ -2004,7 +2019,7 @@ button { cursor: pointer; }
 /* Tarjeta flotante al crear desde el mapa (0.14.0): la misma hoja del
    formulario, anclada sobre el punto tocado (la posición la pone
    showFormFloating en línea). Sombra de tarjeta y borde rosa sólido,
-   por encima de las hojas normales (960) y por debajo del flash (999). */
+   por encima de las hojas normales (960). */
 .sheet.form-floating {
   z-index: 970;
   border-top: 5px solid var(--sunset);
@@ -2297,7 +2312,7 @@ button { cursor: pointer; }
   transition: width 0.4s ease;
 }
 
-/* ---------- Rangos (0.2.0) ---------- */
+/* ---------- Recompensas (0.2.0, antes Rangos) ---------- */
 .rango-hero {
   background: var(--panel);
   border: 2px solid var(--line);
@@ -2450,7 +2465,7 @@ button { cursor: pointer; }
 }
 
 /* ---------------- Encargos por cercanía + misiones bonus (0.12.0) ---------------- */
-/* Banner de oferta por cercanía: misma barra oscura que el flash, con
+/* Banner de oferta por cercanía: barra oscura con
    franja rosa a la izquierda, sobre la barra inferior. */
 /* Píldora única de encargos cercanos (0.14.0; sustituye al banner de la
    0.12.0): pequeña, encima de la barra inferior, con el conteo y ✕. */
@@ -2474,6 +2489,12 @@ button { cursor: pointer; }
   box-shadow: 0 4px 16px rgba(0, 0, 0, 0.7);
   transition: transform 0.18s ease;
 }
+/* 0.15.1: con una capa abierta sobre el mapa (formulario, ficha de
+   lugar/misión, tarjeta de Casa o PIN COLOCADO) la píldora se esconde
+   para no tapar sus botones; al cerrar la capa vuelve sola (su estado
+   lógico no se toca: hidden sigue mandando cuando no hay ofertas). */
+#app.overlay-open #errand-pill { display: none; }
+
 .errand-pill-btn {
   flex: 1;
   min-width: 0;
@@ -2652,7 +2673,7 @@ button { cursor: pointer; }
 .team-suggestions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
 .team-suggest { font-size: 11px; padding: 6px 8px; }
 
-/* Tienda (vista RANGOS): fila por objeto con su botón de compra/equipar. */
+/* Tienda (vista RECOMPENSAS): fila por objeto con su botón de compra/equipar. */
 .shop-list { display: flex; flex-direction: column; gap: 8px; }
 .shop-row {
   display: flex;
@@ -2741,25 +2762,39 @@ button { cursor: pointer; }
  * una tarjeta flotante inferior sobre él (no una pantalla que lo
  * tape) y la barra inferior es una píldora flotante. */
 @media (max-width: 767px) {
-  /* Tarjeta flotante inferior con márgenes (la lista de misiones, los
-     rangos y el perfil): va POR ENCIMA de la píldora inferior (la
-     píldora ocupa ~68 px + 12 px de margen = 80 px desde abajo; la
-     tarjeta arranca a 84 px), como en el mockup de teléfono aprobado:
-     así la tarjeta no tapa la navegación ni la píldora tapa la
-     tarjeta. Desviación del literal de la tarea (bottom: 12 px):
-     con 12 px la tarjeta y la píldora se solaparían. */
+  /* 0.15.1: pestañas a PANTALLA COMPLETA en teléfono: la vista cubre
+     el mapa (sin márgenes ni radio). La barra inferior (z-index 900)
+     y el ☰ flotante (z-index 60) quedan por encima, así que se sigue
+     pudiendo cambiar de pestaña y abrir el menú. En ≥ 768 px sigue la
+     tarjeta flotante (ver el media query de abajo). */
   #view-misiones, #view-rangos, #view-perfil {
-    top: auto;
-    bottom: calc(84px + env(safe-area-inset-bottom, 0px));
-    left: 12px;
-    right: 12px;
-    max-height: 55dvh;
-    border: 2px solid var(--line);
-    border-radius: 16px;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    right: 0;
+    max-height: none;
+    border: none;
+    border-radius: 0;
     background: var(--bg);
     z-index: 30;
-    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.6);
+    box-shadow: none;
   }
+  #view-misiones .view-scroll, #view-rangos .view-scroll, #view-perfil .view-scroll {
+    /* 0.15.1: el ☰ flotante (48 px, top 12) queda sobre la esquina de la
+       vista a pantalla completa: el contenido empieza 64 px más abajo
+       para que el título no quede tapado. */
+    padding-top: 64px;
+    padding-bottom: calc(100px + env(safe-area-inset-bottom, 0px));
+  }
+  /* Ficha de lugar/encargo en teléfono (0.15.1): altura máxima con
+     scroll interno para que quepa completa en pantalla y sus botones
+     (ACEPTAR ENCARGO / RECHAZAR, CÓMO LLEGAR) sean alcanzables; la
+     de Real Gym Tampico se salía por abajo detrás del botón rosa y
+     la píldora inferior. */
+  .mapboxgl-popup-content { max-height: calc(100dvh - 240px); }
+  /* Tarjeta de misión/encargo en teléfono (0.15.1): altura máxima con
+     scroll interno, por si el contenido es más alto que la pantalla. */
+  .map-card { max-height: calc(100dvh - 240px); overflow-y: auto; }
   /* Barra inferior como píldora flotante con márgenes. */
   .bottom-nav {
     left: 12px;
@@ -2768,15 +2803,12 @@ button { cursor: pointer; }
     border: 2px solid var(--line);
     border-radius: 20px;
   }
-  /* El botón rosa + NUEVA MISIÓN flota encima de la píldora; con la
-     tarjeta abierta sube por encima de ella, como en el mockup. */
+  /* El botón circular "+" flota encima de la píldora inferior
+     (84 px: 68 px de la píldora + 12 px de margen + safe-area). */
   .btn-new-mission { bottom: calc(84px + env(safe-area-inset-bottom, 0px)); }
-  #app[data-view="misiones"] .btn-new-mission,
-  #app[data-view="rangos"] .btn-new-mission,
-  #app[data-view="perfil"] .btn-new-mission { bottom: calc(55dvh + 96px + env(safe-area-inset-bottom, 0px)); }
   /* Las esquinas inferiores de Mapbox (brújula y atribución "i")
-     suben por encima del botón rosa (84 px de la píldora + 56 px del
-     botón + 12 px de separación). */
+     suben por encima del botón circular (84 px de la píldora + 56 px
+     del botón + 12 px de separación). */
   .mapboxgl-ctrl-bottom-left,
   .mapboxgl-ctrl-bottom-right { bottom: 152px; }
   /* El listado de misiones sin lugar y la barra de búsqueda bajan
@@ -2921,35 +2953,9 @@ button { cursor: pointer; }
     margin: 0;
   }
 
-  /* Avisos: flotan sobre el mapa, a la derecha de la píldora del rail
-     (100 px) y a la izquierda de la columna derecha de controles del
-     mapa (448 px = 404 px del panel + 34 px del botón + 10 px de
-     separación), para no tapar el zoom/GPS/capas/centrar/lupa. Los
-     botones de reintento van ARRIBA (top: 12 px, a la derecha del mapa
-     visible) y el aviso DEBAJO de ellos (top: 68 px), para no
-     solaparse cuando el aviso es alto (en iPad portrait el botón
-     tapaba el texto). */
-  #notice {
-    position: fixed;
-    top: 68px;
-    left: 100px;
-    right: 448px;
-    z-index: 60;
-    border-radius: 12px;
-  }
-  #btn-gis-retry, #btn-retry-style {
-    position: fixed;
-    top: 12px;
-    left: auto;
-    right: 448px;
-    z-index: 61;
-  }
-  .flash {
-    left: 100px;
-    right: 404px;
-    bottom: 12px;
-  }
-  #app[data-view="mapa"] .flash { bottom: 12px; }
+  /* 0.15.1: sin avisos flotantes (ver .inline-note / #map-error):
+     la píldora de encargos es la única que sigue flotando y va a la
+     derecha del rail (100 px) y a la izquierda del panel (404 px). */
   .errand-pill {
     left: 100px;
     right: 404px;
@@ -2957,13 +2963,13 @@ button { cursor: pointer; }
   }
 
   /* Columna derecha de controles del mapa (zoom/GPS de Mapbox, capas,
-     centrar, lupa) y botón rosa: se desplazan a la izquierda del
-     panel derecho para no quedar tapados por él. */
+     centrar, lupa) y botón circular "+": se desplazan a la izquierda
+     del panel derecho para no quedar tapados por él. */
   .mapboxgl-ctrl-top-right { right: 404px; }
   .map-style { right: 404px; }
   .btn-center-gps { right: 404px; }
   .btn-search-place { right: 404px; }
-  .btn-new-mission { left: 12px; right: 404px; bottom: 12px; }
+  .btn-new-mission { right: 404px; bottom: 12px; }
   /* Elementos superiores del mapa: se despejan de la píldora del rail
      (izquierda, 100 px) y del panel derecho (derecha, 404 px). Los
      botones de ruta se centran sobre el mapa visible, no sobre toda
@@ -2974,12 +2980,9 @@ button { cursor: pointer; }
   .nav-bar { left: 100px; right: 404px; }
 
   /* Panel contraído: el mapa queda libre y todo vuelve a ocupar el
-     ancho completo (los controles y avisos recuperan la derecha, sin
-     tapar la columna de controles: 56 px = 10 px de margen + 34 px
-     del botón + 12 px de separación). */
-  #app.panel-collapsed #notice { right: 56px; }
-  #app.panel-collapsed #btn-gis-retry, #app.panel-collapsed #btn-retry-style { right: 56px; }
-  #app.panel-collapsed .flash { right: 12px; }
+     ancho completo (los controles recuperan la derecha, sin tapar la
+     columna de controles: 56 px = 10 px de margen + 34 px del botón
+     + 12 px de separación). */
   #app.panel-collapsed .errand-pill { right: 12px; }
   #app.panel-collapsed .mapboxgl-ctrl-top-right { right: 10px; }
   #app.panel-collapsed .map-style { right: 10px; }
