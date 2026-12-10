@@ -3048,3 +3048,160 @@ button { cursor: pointer; }
   #app.panel-collapsed .btn-cancel-route { left: 50%; }
   #app.panel-collapsed .nav-bar { right: 12px; }
 }
+
+/* ================= 0.15.3 ================= */
+
+/* --- Acordeón del menú: cada sección se contrae/despliega con su
+   encabezado; varias pueden estar abiertas a la vez. El cuerpo se
+   oculta con el atributo hidden (ver setLegendSection); la flecha
+   gira según aria-expanded. --- */
+.legend-section-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  background: none;
+  border: none;
+  border-bottom: 1px solid var(--line);
+  color: var(--text);
+  padding: 10px 2px;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 900;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  text-align: left;
+  cursor: pointer;
+}
+.legend-section-caret {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  color: var(--muted);
+  transition: transform 0.18s ease;
+  flex: none;
+}
+.legend-section-caret svg { width: 16px; height: 16px; display: block; }
+.legend-section-head[aria-expanded="false"] .legend-section-caret { transform: rotate(-90deg); }
+
+/* Menú en teléfono: termina ~16 px por encima de la píldora inferior
+   (píldora ~68 px + 12 px de su margen + 16 px de respiro). */
+@media (max-width: 767px) {
+  .legend { bottom: 96px; }
+}
+
+/* --- Chips unificados de POI (0.15.3): UN solo control por tipo. El
+   contenedor ya es flex por .poi-toggles. Seleccionado sin encargo:
+   solo margen rosa; con encargo (side quest): rosa completo. --- */
+.poi-unified-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 10px;
+  border: 1.5px solid var(--line);
+  border-radius: 999px;
+  background: var(--panel-2);
+  color: var(--text);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.poi-unified-chip-icon { display: inline-flex; align-items: center; }
+.poi-unified-chip-icon svg { width: 15px; height: 15px; }
+.poi-unified-chip.active { border-color: var(--sunset); color: var(--sunset); }
+.poi-unified-chip.active-full { border-color: var(--sunset); background: var(--sunset); color: #fff; }
+.poi-unified-chip.active-full .place-count { background: rgba(255, 255, 255, 0.25); color: #fff; }
+
+/* --- Descubrimiento (0.15.3): foto de fondo muy tenue (estilo B) con
+   desvanecido izquierda→derecha; título arriba, descripción abajo,
+   botones ACEPTAR/RECHAZAR uno al lado del otro. --- */
+.discovery-row {
+  position: relative;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0;
+  padding: 0;
+  overflow: hidden;
+}
+.discovery-photo {
+  position: absolute;
+  inset: 0;
+  background-size: cover;
+  background-position: center;
+  opacity: 0.14;
+  -webkit-mask-image: linear-gradient(to right, rgba(0, 0, 0, 1) 0%, rgba(0, 0, 0, 0.55) 55%, rgba(0, 0, 0, 0) 100%);
+  mask-image: linear-gradient(to right, rgba(0, 0, 0, 1) 0%, rgba(0, 0, 0, 0.55) 55%, rgba(0, 0, 0, 0) 100%);
+  pointer-events: none;
+}
+.discovery-content {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+}
+.discovery-content .discovery-cost { align-self: flex-start; }
+.discovery-content .mission-popup-actions { flex-direction: row; gap: 8px; }
+.discovery-content .mission-popup-actions .btn { flex: 1 1 0; min-width: 0; }
+
+/* --- Editor de categorías (0.15.3): vista normal con lápiz/paleta/
+   icono; modo REORGANIZAR con handle, checkbox, conteo y barra de
+   OCULTAR/ELIMINAR + contador; aviso de eliminar con CANCELAR rosa. --- */
+.cat-reorg-bar { margin-bottom: 10px; }
+.cat-reorg-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+  flex-wrap: wrap;
+}
+.cat-reorg-actions[hidden] { display: none; }
+.cat-sel-count { font-size: 11px; font-weight: 900; color: var(--muted); letter-spacing: 0.04em; }
+.cat-reorg-actions .btn:disabled { opacity: 0.45; cursor: not-allowed; }
+.cat-row.selected .cat-row-main { border-color: var(--sunset); }
+.cat-row > .cat-tool-btn { flex: none; }
+.cat-drag-handle {
+  flex: none;
+  align-self: center;
+  width: 28px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: none;
+  border: none;
+  color: var(--muted);
+  cursor: grab;
+  touch-action: none;
+  padding: 0;
+}
+.cat-drag-handle svg { width: 18px; height: 18px; display: block; }
+.cat-row.dragging { opacity: 0.85; box-shadow: 0 4px 14px rgba(0, 0, 0, 0.18); position: relative; z-index: 2; }
+.cat-select {
+  flex: none;
+  align-self: center;
+  width: 22px;
+  height: 22px;
+  border: 1.5px solid var(--line);
+  border-radius: 6px;
+  background: var(--panel-2);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  padding: 0;
+  color: #fff;
+}
+.cat-select.on { background: var(--sunset); border-color: var(--sunset); }
+.cat-select svg { width: 14px; height: 14px; display: block; }
+.cat-count { flex: none; align-self: center; font-size: 11px; font-weight: 700; color: var(--muted); white-space: nowrap; }
+.cat-del-confirm {
+  border: 1.5px solid var(--sunset);
+  border-radius: 12px;
+  padding: 10px 12px;
+  margin: 8px 0;
+  background: var(--panel-2);
+}
+.cat-del-confirm[hidden] { display: none; }
+.cat-del-confirm-text { margin: 0 0 10px; font-size: 12px; line-height: 1.5; }
+.cat-del-confirm-actions { display: flex; gap: 8px; }
+.cat-del-confirm-actions .btn { flex: 1 1 0; min-width: 0; }

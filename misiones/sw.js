@@ -5,7 +5,7 @@
 
 'use strict';
 
-var CACHE_NAME = 'misiones-v0.15.2'; /* 0.15.2 (10 dic 2026): RECOMPENSAS en el rail, tarjeta de Casa sin cortes, búsqueda con distancia y aviso de aproximado, CÓMO LLEGAR con logos + NAVEGAR EN LA APP, navegación con pitch 55°, tarjeta de encargo unificada como .map-card, post-it de reabrir y misión dentro del panel. */
+var CACHE_NAME = 'misiones-v0.15.3'; /* 0.15.3 (10 dic 2026): menú contraíble + acordeón con CONFIGURACIÓN (sin DIAGNÓSTICO GPS), POIs mezclados con un control por tipo, descubrimiento con foto tenue de fondo y ACEPTAR/RECHAZAR, menú portrait corto con 16 px de margen, editor de categorías con REORGANIZAR (selección múltiple, arrastre, OCULTAR/ELIMINAR con aviso). */
 var APP_SHELL = [
   './',
   './index.html',

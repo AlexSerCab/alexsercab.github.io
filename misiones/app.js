@@ -240,7 +240,7 @@ var catEditorId = null; /* Categoría que se está editando. */
 /* Colores del editor: los 4 de las base + la paleta de extras. */
 var CATEGORY_EDITOR_COLORS = ['#FF2D78', '#2D7DFF', '#FFD60A', '#85BB65'].concat(CATEGORY_COLOR_PALETTE);
 
-function openCategoryEditor(catId) {
+function openCategoryEditor(catId, focusField) {
   var cat = categoryById(catId);
   if (!cat) return;
   catEditorId = catId;
@@ -255,6 +255,10 @@ function openCategoryEditor(catId) {
     /* 0.4.0 (bug 0.3.0): el editor vive dentro del cajón con scroll; si
        está bajo el pliegue, bajar hasta él para que quede visible. */
     if (ed.scrollIntoView) { try { ed.scrollIntoView({ block: 'nearest' }); } catch (e) { /* Seguir. */ } }
+  }
+  /* 0.15.3: el lápiz deja el nombre listo para escribir. */
+  if (focusField === 'name' && input) {
+    try { input.focus(); input.select(); } catch (e) { /* Seguir. */ }
   }
 }
 
@@ -321,15 +325,59 @@ function closeCategoryEditor() {
    como siempre. Cerrar el editor no apaga el modo (se puede editar otra
    categoría); TERMINAR sí. */
 var categoryEditMode = false;
+var catSelected = {}; /* id -> true: selección múltiple en modo REORGANIZAR (0.15.3). */
 function toggleCategoryEditMode() {
   categoryEditMode = !categoryEditMode;
   var btn = $('btn-cat-edit-mode');
   if (btn) {
-    btn.textContent = categoryEditMode ? 'TERMINAR' : 'EDITAR';
+    btn.textContent = categoryEditMode ? 'TERMINAR' : 'REORGANIZAR';
     btn.classList.toggle('btn-primary', categoryEditMode);
   }
-  if (!categoryEditMode) closeCategoryEditor();
+  if (!categoryEditMode) {
+    closeCategoryEditor();
+    catSelected = {};
+  }
   renderCategorySettings();
+}
+function catSelectedIds() {
+  return Object.keys(catSelected).filter(function (id) { return catSelected[id]; });
+}
+function toggleCatSelected(id) {
+  if (catSelected[id]) delete catSelected[id]; else catSelected[id] = true;
+  renderCategorySettings();
+}
+/* Barra de REORGANIZAR (0.15.3): contador "N SELECCIONADAS" y botones
+   OCULTAR/ELIMINAR. OCULTAR con cualquier selección no vacía; ELIMINAR
+   solo si no hay ninguna categoría base seleccionada (las 4 base solo
+   se ocultan, nunca se eliminan). */
+function updateCatReorgButtons() {
+  var actions = $('cat-reorg-actions');
+  if (actions) actions.hidden = !categoryEditMode;
+  var sel = catSelectedIds();
+  var countEl = $('cat-sel-count');
+  if (countEl) countEl.textContent = sel.length + (sel.length === 1 ? ' SELECCIONADA' : ' SELECCIONADAS');
+  var hideBtn = $('btn-cat-hide-sel');
+  if (hideBtn) hideBtn.disabled = sel.length === 0;
+  var delBtn = $('btn-cat-del-sel');
+  if (delBtn) {
+    var hasBase = sel.some(function (id) { var c = categoryById(id); return c && c.base; });
+    delBtn.disabled = sel.length === 0 || hasBase;
+  }
+}
+function hideSelectedCategories() {
+  var sel = catSelectedIds();
+  if (!sel.length) return;
+  sel.forEach(function (id) {
+    var c = categoryById(id);
+    if (c && !c.hidden) {
+      c.hidden = true;
+      if (filter === id) filter = 'todas';
+    }
+  });
+  saveCategories();
+  catSelected = {};
+  renderCategorySettings();
+  renderAll();
 }
 
 /* Migración (0.1.0): los tipos viejos se reasignan a su categoría
@@ -395,8 +443,6 @@ var markersRendered = false; /* Ya se dibujaron pines y tarjetas al menos una ve
 var userLocation = null; /* [lng, lat] */
 var userLocationRequested = false; /* Ya se pidió la ubicación GPS (directa o por el control). */
 var userLocationCentered = false; /* Ya se centró el mapa en el usuario al llegar el primer GPS. */
-var geoLowAccuracyNoticed = false; /* Ya se avisó de ubicación aproximada. */
-var noGpsNoticeShown = false; /* Ya se avisó de que no hay GPS. */
 var poiRefetchQueued = false; /* Re-pedir POIs al terminar la carga en curso. */
 var geoControl = null; /* Referencia al GeolocateControl para el arreglo del botón GPS (0.0.20). */
 var gpsButtonFixed = false; /* Evita enganchar dos veces nuestro listener al botón GPS. */
@@ -409,7 +455,6 @@ var poiFetchPending = false; /* Un fetchPois quedó en espera por styleLoading. 
 var regeocodePending = false; /* Un regeocodeMissingCoords quedó en espera por styleLoading. */
 var poiFlushTimer = null; /* Temporizador del vaciado diferido tras cargar el estilo. */
 var lastGpsAccuracy = null; /* Precisión en metros de la última posición recibida (0.0.21, para el diagnóstico). */
-var gpsDisabledNoticed = false; /* Ya se avisó de que el botón GPS está desactivado por el permiso. */
 var styleRetryTimer = null; /* Temporizador del reintento único del estilo tras 429 (0.0.21). */
 var styleRetryDone = false; /* Ya se reintentó el estilo una vez para la selección actual. */
 var mapSizeLast = null; /* {w, h} del último tamaño del mapa (0.0.21, ResizeObserver con umbral). */
@@ -490,7 +535,9 @@ function openSettings() {
   /* 0.2.1: la llave vive en la sección API KEY del cajón; abrirlo y
      bajar hasta esa sección. */
   setLegendOpen(true);
-  updateGpsDiag('ajustes'); /* 0.0.21: el diagnóstico se lee aquí. */
+  /* 0.15.3: la API KEY vive dentro de CONFIGURACIÓN (acordeón): hay que
+     desplegarla para que el scroll hasta el panel funcione. */
+  setLegendSection('configuracion', true);
   var sp = $('settings-panel');
   if (sp) sp.scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
@@ -955,25 +1002,14 @@ function onUserLocation(lng, lat, accuracy, speedMps) {
      GPS: no se guarda como userLocation ni se usa como centro de
      búsqueda; los POIs siguen alrededor del centro visible del mapa. */
   if (accuracy && accuracy > 1000) {
-    if (!geoLowAccuracyNoticed) {
-      geoLowAccuracyNoticed = true;
-      var km = (accuracy / 1000).toFixed(accuracy >= 10000 ? 0 : 1);
-      noteInline('note-gps', 'TU UBICACIÓN ES APROXIMADA (PRECISIÓN DE ~' + km + ' KM): EL NAVEGADOR NO ESTÁ DANDO TU POSICIÓN EXACTA. PARA ACTIVAR LA UBICACIÓN PRECISA EN IPHONE: AJUSTES → PRIVACIDAD Y SEGURIDAD → LOCALIZACIÓN → SAFARI → ACTIVA "UBICACIÓN PRECISA".');
-    }
-    updateGpsDiag('gps-aproximada');
+    /* 0.15.3: ubicación aproximada: no se guarda ni se usa como centro;
+       los POIs siguen alrededor del centro visible del mapa. El aviso
+       vivía en DIAGNÓSTICO GPS, eliminado por completo. */
     return;
   }
   var first = !userLocation;
   userLocation = [lng, lat];
   ensureHomeFromGps(); /* 0.5.0: la primera ubicación precisa fija la casa si aún no hay. */
-  if (noGpsNoticeShown || geoLowAccuracyNoticed) {
-    /* Ya hay GPS preciso: quitar el aviso de que falta o de que era
-       aproximada. La bandera de aproximada se resetea para poder
-       avisar de nuevo si la precisión vuelve a degradarse. */
-    noGpsNoticeShown = false;
-    geoLowAccuracyNoticed = false;
-    noteInline('note-gps', '');
-  }
   /* Centrar el mapa en el usuario la primera vez, solo si aún está en
      Tampico (el centro inicial): si el usuario ya movió el mapa, no
      se le arrebata. El control también centra por su cuenta cuando el
@@ -1003,7 +1039,6 @@ function onUserLocation(lng, lat, accuracy, speedMps) {
   fetchPois(false);
   renderPlacesList(); /* 0.11.0: con GPS preciso, las distancias del catálogo se reordenan. */
   checkNearbyErrands(); /* 0.12.0: oferta por cercanía con la posición nueva. */
-  updateGpsDiag('gps');
 }
 
 /* Pedir la ubicación GPS sin depender de que el mapa cargue (0.0.18):
@@ -1013,7 +1048,7 @@ function onUserLocation(lng, lat, accuracy, speedMps) {
    usa el mismo onUserLocation que el control. */
 function requestUserLocation() {
   if (userLocation || userLocationRequested) return;
-  if (!('geolocation' in navigator)) { showNoGpsNotice(); return; }
+  if (!('geolocation' in navigator)) return;
   userLocationRequested = true;
   try {
     navigator.geolocation.getCurrentPosition(function (pos) {
@@ -1021,9 +1056,8 @@ function requestUserLocation() {
     }, function () {
       /* Sin permiso o sin señal: el control lo reintentará si el mapa
          carga; mientras, los POIs usan el centro visible del mapa. */
-      showNoGpsNotice();
     }, { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 });
-  } catch (e) { showNoGpsNotice(); }
+  } catch (e) { /* Sin geolocalización: seguir. */ }
 }
 
 /* Botón GPS muerto (0.0.20): en Mapbox GL JS v3.9.2 el GeolocateControl
@@ -1050,7 +1084,6 @@ function attachGpsButtonFix() {
       try { gpsDiagObserver.disconnect(); } catch (e) { /* Sin observador: seguir. */ }
       gpsDiagObserver = null;
     }
-    updateGpsDiag('boton-encontrado');
     return;
   }
   /* El botón NO existe todavía cuando corre este código (0.0.21, causa
@@ -1068,52 +1101,6 @@ function attachGpsButtonFix() {
       gpsDiagObserver.observe(map.getContainer(), { childList: true, subtree: true });
     } catch (e) { gpsDiagObserver = null; }
   }
-  updateGpsDiag('buscar-boton');
-}
-
-/* Estado del botón GPS de Mapbox para el diagnóstico (0.0.21). */
-function gpsButtonInfo() {
-  var b = null;
-  try { b = map && map.getContainer() ? map.getContainer().querySelector('.mapboxgl-ctrl-geolocate') : null; } catch (e) { b = null; }
-  if (!b) return { found: false, disabled: null, classes: '' };
-  var cls = [];
-  ['active', 'waiting', 'background', 'background-error', 'active-error'].forEach(function (c) {
-    try { if (b.classList.contains('mapboxgl-ctrl-geolocate-' + c)) cls.push(c); } catch (e) { /* Sin clases: seguir. */ }
-  });
-  return { found: true, disabled: !!b.disabled, classes: cls.join(',') || 'ninguna' };
-}
-
-/* Diagnóstico GPS en vivo (0.0.21, pedido de Alex): estado del botón
-   GPS de Mapbox, de la ubicación y del mapa, visible en el menú
-   (sección DIAGNÓSTICO GPS) sin abrir la consola. Se actualiza en cada cambio de estado. */
-function updateGpsDiag(reason) {
-  var el = $('gps-diag-text');
-  if (!el) return;
-  var info = gpsButtonInfo();
-  var parts = [];
-  parts.push('BOTÓN GPS (MAPBOX): ' + (info.found ? 'ENCONTRADO' : 'NO ENCONTRADO'));
-  if (info.found) {
-    parts.push('DESACTIVADO: ' + (info.disabled ? 'SÍ' : 'NO'));
-    parts.push('CLASES: ' + info.classes);
-  }
-  parts.push('LISTENER NUESTRO: ' + (gpsButtonFixed ? 'SÍ' : 'NO'));
-  parts.push('UBICACIÓN: ' + (userLocation ? 'SÍ' + (lastGpsAccuracy != null ? ' (~' + Math.round(lastGpsAccuracy) + ' M)' : '') : 'NO'));
-  var mapState = 'SIN MAPA';
-  if (map) {
-    try { mapState = (typeof map.loaded === 'function' && map.loaded()) ? 'CARGADO' : 'CARGANDO'; } catch (e) { mapState = '¿?'; }
-  }
-  parts.push('MAPA: ' + mapState);
-  parts.push('ESTILO: ' + getMapStyle().id.toUpperCase() + (styleLoadedFlag ? ' (CARGADO)' : ' (SIN CARGAR)'));
-  parts.push('ÚLTIMO ERROR: ' + (lastMapError ? (lastMapError.status != null ? lastMapError.status + ' ' : '') + (lastMapError.message || 'SIN MENSAJE') : 'NINGUNO'));
-  el.textContent = parts.join(' · ');
-  /* Botón desactivado = el navegador tiene bloqueada la ubicación para
-     este sitio (el control lo desactiva cuando permissions.query dice
-     "denied"): decir cómo reactivarlo, una sola vez por sesión. */
-  if (info.found && info.disabled && !gpsDisabledNoticed) {
-    gpsDisabledNoticed = true;
-    noteInline('note-gps', 'EL BOTÓN GPS ESTÁ DESACTIVADO: EL NAVEGADOR TIENE BLOQUEADA LA UBICACIÓN PARA ESTE SITIO. EN SAFARI: TOCA "AA" EN LA BARRA → "CONFIGURACIÓN DEL SITIO WEB" → UBICACIÓN → PERMITIR. EN CHROME: TOCA EL CANDADO JUNTO A LA DIRECCIÓN → "CONFIGURACIÓN DEL SITIO" → UBICACIÓN → PERMITIR. MIENTRAS, USA EL BOTÓN DE CENTRAR PROPIO (EL DE LA MIRA, ABAJO DEL GPS).');
-  }
-  try { console.log('[gps-diag]', reason || '', el.textContent); } catch (e) { /* Sin consola: seguir. */ }
 }
 
 /* Reintento del estilo tras un 429 (0.0.21): UNA sola vez por selección
@@ -1127,7 +1114,6 @@ function scheduleStyleRetry() {
     styleRetryDone = true;
     try { map.setStyle(getMapStyle().url); } catch (e) { /* Sin mapa: seguir. */ }
 
-    updateGpsDiag('reintento-estilo');
   }, STYLE_RETRY_DELAY_MS);
 }
 
@@ -1145,7 +1131,6 @@ function retryStyleNow() {
   if (b) b.hidden = true;
   try { map.setStyle(getMapStyle().url); } catch (e) { /* Sin mapa: seguir. */ }
 
-  updateGpsDiag('reintento-manual');
 }
 
 /* Vaciado diferido de lo que quedó en espera mientras cargaba el estilo
@@ -1173,7 +1158,6 @@ function onGpsButtonTap() {
       geoControl.trigger();
     }
   } catch (e) { /* Seguir sin seguimiento. */ }
-  updateGpsDiag('tap-control');
 }
 
 function centerOnUser() {
@@ -1191,12 +1175,6 @@ function centerOnUser() {
   centerOnGpsArrival = true;
   userLocationRequested = false;
   requestUserLocation();
-}
-
-function showNoGpsNotice() {
-  if (userLocation || noGpsNoticeShown) return;
-  noGpsNoticeShown = true;
-  noteInline('note-gps', 'SIN UBICACIÓN GPS: ACTIVA LA UBICACIÓN PARA VER LUGARES CERCA DE TI. MIENTRAS, SE MUESTRAN LOS DEL ÁREA VISIBLE DEL MAPA.');
 }
 
 function searchCenter() {
@@ -1489,30 +1467,122 @@ function savePoiEnabled() {
 /* Interruptores por categoría: cada uno muestra u oculta solo su categoría.
    Viven en la sección LUGARES de la leyenda (Forma 2, 0.1.0). */
 function renderPoiToggles() {
+  renderPoiUnified();
+  renderPoiHint();
+}
+
+/* Chips unificados de POI (0.15.3): UN solo control por tipo (decisión A
+   de Alex): la unión de las categorías en vivo y los tipos del catálogo,
+   por id. Los compartidos (parque, monumento) aparecen una sola vez y
+   mueven ambos lados. Orden: las categorías en vivo y después los tipos
+   solo de catálogo. */
+function poiUnifiedItems() {
+  var items = [];
+  var seen = {};
+  POI_CATEGORIES.forEach(function (c) {
+    items.push({ id: c.id, label: c.label, icon: c.icon, live: true, cat: !!findPlaceType(c.id) });
+    seen[c.id] = true;
+  });
+  PLACE_TYPES.forEach(function (t) {
+    if (seen[t.id]) return;
+    items.push({ id: t.id, label: t.plural, icon: t.icon, live: false, cat: true });
+  });
+  return items;
+}
+/* ¿El tipo tiene side quest/encargo? Los 7 tipos del catálogo tienen
+   plantillas de encargo; las categorías solo en vivo, no. Decide el
+   visual del chip seleccionado (rosa completo vs solo margen rosa). */
+function typeHasOffer(id) {
+  return !!(ERRAND_TEMPLATES[id] || BONUS_CHALLENGES[id]);
+}
+/* Encendido = todos sus lados aplicables están encendidos (AND). */
+function poiUnifiedOn(id) {
+  var item = null;
+  poiUnifiedItems().forEach(function (x) { if (x.id === id) item = x; });
+  if (!item) return false;
+  if (item.live && !poiEnabled[id]) return false;
+  if (item.cat && !placeFilters[id]) return false;
+  return true;
+}
+function renderPoiUnified() {
   var sec = $('legend-lugares');
   if (!sec) return;
   var hasKey = !!getMapboxKey();
   sec.hidden = !hasKey;
   if (!hasKey) return;
-  var box = $('poi-toggles');
+  var box = $('poi-unified');
+  if (!box) return;
   box.innerHTML = '';
-  POI_CATEGORIES.forEach(function (cat) {
+  var items = poiUnifiedItems();
+  var allOn = items.every(function (x) { return poiUnifiedOn(x.id); });
+  var chips = [{ id: 'todas', label: 'TODOS', icon: null, n: places.length, on: allOn, offer: false }];
+  items.forEach(function (x) {
+    var n = null;
+    if (x.cat) n = places.filter(function (p) { return p.type === x.id; }).length;
+    chips.push({ id: x.id, label: x.label, icon: x.icon, n: n, on: poiUnifiedOn(x.id), offer: typeHasOffer(x.id) });
+  });
+  chips.forEach(function (c) {
     var b = document.createElement('button');
     b.type = 'button';
-    b.className = 'poi-toggle' + (poiEnabled[cat.id] ? ' active' : '');
-    b.setAttribute('data-poi-cat', cat.id);
-    b.setAttribute('aria-pressed', poiEnabled[cat.id] ? 'true' : 'false');
-    var ic = document.createElement('span');
-    ic.className = 'poi-toggle-icon';
-    ic.innerHTML = cat.icon;
+    b.className = 'poi-unified-chip' + (c.on ? (c.offer ? ' active active-full' : ' active') : ''); /* 'active' en ambas: seleccionado; 'active-full' añade el rosa completo. */
+    b.setAttribute('data-poi-unified', c.id);
+    b.setAttribute('aria-pressed', c.on ? 'true' : 'false');
+    if (c.icon) {
+      var ic = document.createElement('span');
+      ic.className = 'poi-unified-chip-icon';
+      ic.innerHTML = c.icon;
+      b.appendChild(ic);
+    }
     var lb = document.createElement('span');
-    lb.textContent = cat.label;
-    b.appendChild(ic);
+    lb.textContent = c.label;
     b.appendChild(lb);
-    b.addEventListener('click', function () { togglePoiCategory(cat.id); });
+    if (c.n != null) {
+      var n = document.createElement('span');
+      n.className = 'place-count';
+      n.textContent = String(c.n);
+      b.appendChild(n);
+    }
+    b.addEventListener('click', function () {
+      if (c.id === 'todas') togglePoiUnifiedAll(); else togglePoiUnified(c.id);
+    });
     box.appendChild(b);
   });
+}
+function togglePoiUnified(id) {
+  var item = null;
+  poiUnifiedItems().forEach(function (x) { if (x.id === id) item = x; });
+  if (!item) return;
+  var next = !poiUnifiedOn(id);
+  if (item.live) setPoiCategoryEnabled(id, next);
+  if (item.cat) {
+    placeFilters[id] = next;
+    renderPlaceLayer();
+  }
+  renderPoiUnified();
+  renderPlacesList();
   renderPoiHint();
+}
+function togglePoiUnifiedAll() {
+  var items = poiUnifiedItems();
+  var allOn = items.every(function (x) { return poiUnifiedOn(x.id); });
+  var next = !allOn;
+  items.forEach(function (x) {
+    if (x.live) setPoiCategoryEnabled(x.id, next);
+    if (x.cat) placeFilters[x.id] = next;
+  });
+  renderPlaceLayer();
+  renderPoiUnified();
+  renderPlacesList();
+  renderPoiHint();
+}
+/* Prende/apaga una categoría en vivo (con su caché/fetch), como hacía
+   togglePoiCategory antes de la unificación. */
+function setPoiCategoryEnabled(id, on) {
+  poiEnabled[id] = on;
+  savePoiEnabled();
+  if (!on) { clearPoiCategory(id); return; }
+  if (poiCache[id]) { renderPoiCategory(findPoiCategory(id), poiCache[id]); return; }
+  fetchPoiCategory(findPoiCategory(id));
 }
 
 /* Contador visible por categoría (8 dic 2026): para ver de un vistazo
@@ -1565,12 +1635,9 @@ function renderPoiHint() {
 }
 
 function togglePoiCategory(id) {
-  poiEnabled[id] = !poiEnabled[id];
-  savePoiEnabled();
-  renderPoiToggles();
-  if (!poiEnabled[id]) { clearPoiCategory(id); return; }
-  if (poiCache[id]) { renderPoiCategory(findPoiCategory(id), poiCache[id]); return; }
-  fetchPoiCategory(findPoiCategory(id));
+  /* 0.15.3: el chip unificado mueve ambos lados; se conserva el nombre
+     por compatibilidad. */
+  togglePoiUnified(id);
 }
 
 function clearPoiCategory(id) {
@@ -1719,6 +1786,8 @@ function loadPlaces() {
     placesLoading = false;
     renderPlacesList();
     renderPlaceLayer();
+    renderPoiUnified(); /* 0.15.3: con el catálogo ya se saben los conteos por tipo de los chips unificados. */
+    renderDiscoveryList(); /* 0.15.3: con el catálogo ya se pueden emparejar las fotos de los eventos. */
     checkNearbyErrands(); /* 0.12.0: con el catálogo cargado ya se puede ofrecer. */
   }).catch(function () {
     placesLoading = false;
@@ -1731,45 +1800,12 @@ function loadPlaces() {
    distancia. Tocar una fila vuela el mapa a su pin y abre su ficha. */
 function renderPlacesList() {
   var box = $('places-list');
-  var filtersBox = $('places-filters');
   var countEl = $('places-count');
-  if (!box || !filtersBox) return;
-  /* Filtros MULTI-SELECCIÓN con interruptor (0.14.0): TODOS + un chip
-     por tipo con su total. Tocar un tipo lo suma o lo quita; TODOS
-     selecciona todos (o los quita todos si ya están todos). Cero
+  if (!box) return;
+  /* 0.15.3: los chips de filtro viven en la sección unificada
+     (#poi-unified, renderPoiUnified): aquí solo van buscador, lista y
+     contador. Los filtros MULTI-SELECCIÓN siguen en placeFilters; cero
      seleccionados = ningún lugar visible. */
-  filtersBox.innerHTML = '';
-  var allOn = PLACE_TYPES.every(function (t) { return placeFilters[t.id]; });
-  var chips = [{ id: 'todas', label: 'TODOS', n: places.length, on: allOn }];
-  PLACE_TYPES.forEach(function (t) {
-    var n = places.filter(function (p) { return p.type === t.id; }).length;
-    chips.push({ id: t.id, label: t.plural, n: n, on: !!placeFilters[t.id] });
-  });
-  chips.forEach(function (c) {
-    var b = document.createElement('button');
-    b.type = 'button';
-    b.className = 'place-filter' + (c.on ? ' active' : '');
-    b.setAttribute('data-place-filter', c.id);
-    b.setAttribute('aria-pressed', c.on ? 'true' : 'false');
-    var lb = document.createElement('span');
-    lb.textContent = c.label;
-    var n = document.createElement('span');
-    n.className = 'place-count';
-    n.textContent = String(c.n);
-    b.appendChild(lb);
-    b.appendChild(n);
-    b.addEventListener('click', function () {
-      if (c.id === 'todas') {
-        var target = !allOn;
-        PLACE_TYPES.forEach(function (t) { placeFilters[t.id] = target; });
-      } else {
-        placeFilters[c.id] = !placeFilters[c.id];
-      }
-      renderPlacesList();
-      renderPlaceLayer();
-    });
-    filtersBox.appendChild(b);
-  });
   /* Filas ordenadas por distancia. */
   box.innerHTML = '';
   if (!placesLoaded) {
@@ -3370,6 +3406,30 @@ function rejectEvent(ev) {
   renderEventMarkers();
 
 }
+/* Foto de fondo de la tarjeta de descubrimiento (0.15.3, estilo B: muy
+   tenue, sin oscurecido): events.json no trae foto; la foto sale del
+   lugar del catálogo emparejado POR NOMBRE (el nombre normalizado del
+   lugar aparece en el campo `place` del evento). NO por proximidad: el
+   evento de la Jaiba Brava está a ~5 km del Estadio en coordenadas y el
+   lugar más cercano por distancia es otro sin foto. */
+function normPlaceName(s) {
+  return String(s || '').toLowerCase()
+    .replace(/[áàä]/g, 'a').replace(/[éèë]/g, 'e').replace(/[íìï]/g, 'i')
+    .replace(/[óòö]/g, 'o').replace(/[úùü]/g, 'u').replace(/ñ/g, 'n')
+    .replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim();
+}
+function findEventPhoto(ev) {
+  if (!ev || !placesLoaded) return null;
+  var ep = normPlaceName(ev.place);
+  if (!ep) return null;
+  for (var i = 0; i < places.length; i++) {
+    var p = places[i];
+    if (!p.photo) continue;
+    var pn = normPlaceName(p.name);
+    if (pn && ep.indexOf(pn) !== -1) return p.photo;
+  }
+  return null;
+}
 function renderDiscoveryList() {
   var box = $('discovery-list');
   if (!box) return;
@@ -3387,25 +3447,37 @@ function renderDiscoveryList() {
   visibleEvents().forEach(function (ev) {
     var row = document.createElement('div');
     row.className = 'discovery-row';
-    row.innerHTML = '<span class="discovery-cost">' + esc(ev.cost || 'GRATIS') + '</span>' +
-      '<div class="discovery-info"><span class="discovery-name">' + esc(ev.title) + '</span>' +
+    /* 0.15.3: foto de fondo muy tenue (estilo B) con desvanecido
+       izquierda→derecha; solo si el lugar del evento tiene foto. */
+    var photo = findEventPhoto(ev);
+    if (photo) {
+      var ph = document.createElement('div');
+      ph.className = 'discovery-photo';
+      ph.style.backgroundImage = 'url("' + String(photo).replace(/"/g, '%22') + '")';
+      row.appendChild(ph);
+    }
+    var content = document.createElement('div');
+    content.className = 'discovery-content';
+    content.innerHTML = '<span class="discovery-cost">' + esc(ev.cost || 'GRATIS') + '</span>' +
+      '<span class="discovery-name">' + esc(ev.title) + '</span>' +
       '<span class="discovery-meta">' + esc(ev.place) + ' · ' + esc(eventDateLabel(ev)) + '</span>' +
-      '<span class="discovery-desc">' + esc(ev.desc || '') + '</span></div>';
+      '<span class="discovery-desc">' + esc(ev.desc || '') + '</span>';
     var actions = document.createElement('div');
     actions.className = 'mission-popup-actions';
     var ok = document.createElement('button');
     ok.type = 'button';
     ok.className = 'btn btn-primary';
-    ok.textContent = 'SÍ, VOY';
+    ok.textContent = 'ACEPTAR';
     ok.addEventListener('click', function () { acceptEvent(ev); });
     var no = document.createElement('button');
     no.type = 'button';
     no.className = 'btn';
-    no.textContent = 'NO ME INTERESA';
+    no.textContent = 'RECHAZAR';
     no.addEventListener('click', function () { rejectEvent(ev); });
     actions.appendChild(ok);
     actions.appendChild(no);
-    row.appendChild(actions);
+    content.appendChild(actions);
+    row.appendChild(content);
     box.appendChild(row);
   });
   if (eventsLoaded && !visibleEvents().length) {
@@ -3471,7 +3543,7 @@ function openEventPopup(ev) {
   var ok = document.createElement('button');
   ok.type = 'button';
   ok.className = 'btn btn-primary';
-  ok.textContent = 'SÍ, VOY';
+  ok.textContent = 'ACEPTAR';
   ok.addEventListener('click', function () {
     acceptEvent(ev);
     closeMissionPopup();
@@ -3479,7 +3551,7 @@ function openEventPopup(ev) {
   var no = document.createElement('button');
   no.type = 'button';
   no.className = 'btn';
-  no.textContent = 'NO, GRACIAS';
+  no.textContent = 'RECHAZAR';
   no.addEventListener('click', function () {
     rejectEvent(ev);
     closeMissionPopup();
@@ -4820,7 +4892,37 @@ function setLegendOpen(open) {
      solo se llamaba desde openSettings(), que no tiene quien la llame):
      al abrir el cajón, la lista de categorías siempre se dibuja, para
      que esté poblada y fresca (p. ej. tras cargar listas de Tasks). */
+  /* 0.15.3 (acordeón): al abrir el menú, TODAS las secciones nacen
+     contraídas; se puede tener más de una abierta a la vez. */
+  if (open) collapseAllLegendSections();
   if (open) renderCategorySettings();
+}
+
+/* Acordeón del menú (0.15.3): cada sección se contrae/despliega con su
+   encabezado; varias pueden estar abiertas a la vez. */
+function collapseAllLegendSections() {
+  var heads = document.querySelectorAll('[data-legend-toggle]');
+  for (var i = 0; i < heads.length; i++) setLegendSection(heads[i].getAttribute('data-legend-toggle'), false);
+}
+function setLegendSection(id, open) {
+  var sec = document.querySelector('[data-legend-section="' + id + '"]');
+  if (!sec) return;
+  var body = sec.querySelector('.legend-section-body');
+  var head = sec.querySelector('[data-legend-toggle="' + id + '"]');
+  if (body) body.hidden = !open;
+  if (head) head.setAttribute('aria-expanded', open ? 'true' : 'false');
+}
+function toggleLegendSection(id) {
+  var sec = document.querySelector('[data-legend-section="' + id + '"]');
+  if (!sec) return;
+  var body = sec.querySelector('.legend-section-body');
+  setLegendSection(id, !!(body && body.hidden));
+}
+/* 0.15.3: el M del rail y el ☰ del teléfono son toggle (antes solo
+   abrían); la ✕ sigue cerrando. */
+function toggleLegend() {
+  var legend = $('legend');
+  setLegendOpen(!(legend && legend.classList.contains('open')));
 }
 
 /* Vistas de la pantalla principal (0.2.0, render de Alex): mapa a
@@ -5010,6 +5112,14 @@ function preloadSuggestions() {
    se pueden reordenar. Se dibuja en init() y cada vez que se abre el
    cajón (bug 0.3.0: antes solo se llamaba desde openSettings(), que no
    tiene quien la llame, y la lista nacía vacía). */
+/* Lista de categorías en la sección EDITAR CATEGORÍA del cajón
+   (0.15.3): vista normal con lápiz (nombre), principal (icono),
+   paleta (color) y botón de icono; sin flechas, ojo ni ✕ a simple
+   vista. En modo REORGANIZAR: handle de arrastre (3 rayas), checkbox
+   de selección, principal que también selecciona, y conteo "N
+   MISIONES" en lugar de paleta/icono. Las ocultas van en su propia
+   sección OCULTAS, con MOSTRAR por fila (para editar una oculta hay
+   que mostrarla primero). */
 function renderCategorySettings() {
   var list = $('cat-list');
   if (!list) return;
@@ -5017,27 +5127,19 @@ function renderCategorySettings() {
   var hiddenBox = $('cat-hidden');
   var hiddenList = $('cat-hidden-list');
   if (hiddenList) hiddenList.innerHTML = '';
-  /* 0.5.0: las ocultas van en su propia sección OCULTAS, con MOSTRAR
-     por fila; las visibles llevan ojo (ocultar) y ✕ (eliminar, solo
-     no-base) junto a las flechas ↑/↓. */
-  var visible = categories.filter(function (c) { return !c.hidden; });
   var hiddenCount = 0;
   categories.forEach(function (c) {
     if (c.hidden) {
       hiddenCount++;
       if (!hiddenList) return;
       var hrow = document.createElement('div');
-      hrow.className = 'cat-row' + (categoryEditMode ? ' editing' : '');
+      hrow.className = 'cat-row';
       hrow.setAttribute('data-category-id', c.id);
-      /* 0.6.0: en modo edición la fila oculta también se puede editar: su
-         zona principal es un botón que abre el editor. */
-      var hmain = document.createElement(categoryEditMode ? 'button' : 'div');
-      hmain.type = 'button';
+      var hmain = document.createElement('div');
       hmain.className = 'cat-row-main';
       hmain.innerHTML = '<span class="cat-row-icon">' + categoryIcon(c.id) + '</span>' +
         '<span class="cat-row-name">' + esc(c.name) + '</span>' +
         '<span class="cat-row-color" style="background:' + esc(c.color) + '"></span>';
-      if (categoryEditMode) hmain.addEventListener('click', function () { openCategoryEditor(c.id); });
       hrow.appendChild(hmain);
       var show = document.createElement('button');
       show.type = 'button';
@@ -5052,72 +5154,87 @@ function renderCategorySettings() {
         hdel.className = 'cat-tool-btn cat-del-btn';
         hdel.textContent = '✕';
         hdel.setAttribute('aria-label', 'Eliminar ' + c.name);
-        hdel.addEventListener('click', function () { deleteCategory(c.id); });
+        hdel.addEventListener('click', function () { askDeleteCategories([c.id]); });
         hrow.appendChild(hdel);
       }
       hiddenList.appendChild(hrow);
       return;
     }
-    var vIdx = visible.indexOf(c);
     var row = document.createElement('div');
-    row.className = 'cat-row' + (categoryEditMode ? ' editing' : '');
+    row.className = 'cat-row' + (catSelected[c.id] ? ' selected' : '');
     row.setAttribute('data-category-id', c.id);
-    var main = document.createElement('button');
-    main.type = 'button';
-    main.className = 'cat-row-main';
-    main.innerHTML = '<span class="cat-row-icon">' + categoryIcon(c.id) + '</span>' +
-      '<span class="cat-row-name">' + esc(c.name) + '</span>' +
-      '<span class="cat-row-color" style="background:' + esc(c.color) + '"></span>';
-    /* 0.6.0 (corrección de Alex: sin lápiz por fila): en modo edición,
-       tocar la fila abre el editor (nombre y color); sin modo edición,
-       tocarla abre el selector de icono como siempre. */
-    main.addEventListener('click', function () {
-      if (categoryEditMode) openCategoryEditor(c.id); else openIconPicker(c.id);
-    });
-    row.appendChild(main);
-    var order = document.createElement('div');
-    order.className = 'cat-row-order';
-    var up = document.createElement('button');
-    up.type = 'button';
-    up.className = 'cat-order-btn';
-    up.textContent = '↑';
-    up.setAttribute('aria-label', 'Subir ' + c.name);
-    up.disabled = vIdx === 0;
-    up.addEventListener('click', function () { moveCategory(c.id, -1); });
-    var down = document.createElement('button');
-    down.type = 'button';
-    down.className = 'cat-order-btn';
-    down.textContent = '↓';
-    down.setAttribute('aria-label', 'Bajar ' + c.name);
-    down.disabled = vIdx === visible.length - 1;
-    down.addEventListener('click', function () { moveCategory(c.id, 1); });
-    order.appendChild(up);
-    order.appendChild(down);
-    row.appendChild(order);
-    var tools = document.createElement('div');
-    tools.className = 'cat-row-tools';
-    var eye = document.createElement('button');
-    eye.type = 'button';
-    eye.className = 'cat-tool-btn';
-    eye.innerHTML = ICON_EYE;
-    eye.setAttribute('aria-label', 'Ocultar ' + c.name);
-    eye.title = 'Ocultar categoría';
-    eye.addEventListener('click', function () { hideCategory(c.id); });
-    tools.appendChild(eye);
-    if (!c.base) {
-      var del = document.createElement('button');
-      del.type = 'button';
-      del.className = 'cat-tool-btn cat-del-btn';
-      del.textContent = '✕';
-      del.setAttribute('aria-label', 'Eliminar ' + c.name);
-      del.title = 'Eliminar categoría';
-      del.addEventListener('click', function () { deleteCategory(c.id); });
-      tools.appendChild(del);
+    if (categoryEditMode) {
+      /* Modo REORGANIZAR: handle (arrastrar), checkbox (seleccionar),
+         principal (tocar también selecciona) y conteo de misiones. */
+      var handle = document.createElement('button');
+      handle.type = 'button';
+      handle.className = 'cat-drag-handle';
+      handle.innerHTML = ICON_DRAG;
+      handle.setAttribute('aria-label', 'Arrastrar para reordenar ' + c.name);
+      handle.title = 'Arrastrar para reordenar';
+      enableCatDrag(handle, row, c.id);
+      row.appendChild(handle);
+      var sel = document.createElement('button');
+      sel.type = 'button';
+      sel.className = 'cat-select' + (catSelected[c.id] ? ' on' : '');
+      sel.innerHTML = catSelected[c.id] ? ICON_CHECK : '';
+      sel.setAttribute('aria-label', 'Seleccionar ' + c.name);
+      sel.setAttribute('aria-pressed', catSelected[c.id] ? 'true' : 'false');
+      sel.addEventListener('click', function () { toggleCatSelected(c.id); });
+      row.appendChild(sel);
+      var main = document.createElement('button');
+      main.type = 'button';
+      main.className = 'cat-row-main';
+      main.innerHTML = '<span class="cat-row-icon">' + categoryIcon(c.id) + '</span>' +
+        '<span class="cat-row-name">' + esc(c.name) + '</span>' +
+        '<span class="cat-row-color" style="background:' + esc(c.color) + '"></span>';
+      main.addEventListener('click', function () { toggleCatSelected(c.id); });
+      row.appendChild(main);
+      var count = document.createElement('span');
+      count.className = 'cat-count';
+      var n = missions.filter(function (m) { return m.type === c.id; }).length;
+      count.textContent = n + (n === 1 ? ' MISIÓN' : ' MISIONES');
+      row.appendChild(count);
+    } else {
+      /* Vista normal: lápiz (nombre), principal (icono), paleta
+         (color), botón de icono. */
+      var pencil = document.createElement('button');
+      pencil.type = 'button';
+      pencil.className = 'cat-tool-btn cat-pencil-btn';
+      pencil.innerHTML = ICON_PENCIL;
+      pencil.setAttribute('aria-label', 'Cambiar el nombre de ' + c.name);
+      pencil.title = 'Cambiar nombre';
+      pencil.addEventListener('click', function () { openCategoryEditor(c.id, 'name'); });
+      row.appendChild(pencil);
+      var main2 = document.createElement('button');
+      main2.type = 'button';
+      main2.className = 'cat-row-main';
+      main2.innerHTML = '<span class="cat-row-icon">' + categoryIcon(c.id) + '</span>' +
+        '<span class="cat-row-name">' + esc(c.name) + '</span>' +
+        '<span class="cat-row-color" style="background:' + esc(c.color) + '"></span>';
+      main2.addEventListener('click', function () { openIconPicker(c.id); });
+      row.appendChild(main2);
+      var palette = document.createElement('button');
+      palette.type = 'button';
+      palette.className = 'cat-tool-btn cat-palette-btn';
+      palette.innerHTML = ICON_PALETTE;
+      palette.setAttribute('aria-label', 'Cambiar el color de ' + c.name);
+      palette.title = 'Cambiar color';
+      palette.addEventListener('click', function () { openCategoryEditor(c.id, 'color'); });
+      row.appendChild(palette);
+      var iconBtn = document.createElement('button');
+      iconBtn.type = 'button';
+      iconBtn.className = 'cat-tool-btn cat-icon-btn';
+      iconBtn.innerHTML = ICON_IMAGE;
+      iconBtn.setAttribute('aria-label', 'Cambiar el icono de ' + c.name);
+      iconBtn.title = 'Cambiar icono';
+      iconBtn.addEventListener('click', function () { openIconPicker(c.id); });
+      row.appendChild(iconBtn);
     }
-    row.appendChild(tools);
     list.appendChild(row);
   });
   if (hiddenBox) hiddenBox.hidden = hiddenCount === 0;
+  updateCatReorgButtons();
 }
 
 /* Mover una categoría un lugar arriba (dir -1) o abajo (dir +1) y
@@ -5152,7 +5269,15 @@ function moveCategory(id, dir) {
  * sus misiones a Misiones Principales y guarda el slug en eliminadas
  * para que la importación no la recree. Las 4 base NO se pueden
  * eliminar (siempre existen); solo se pueden ocultar. */
-var ICON_EYE = ICON_OPEN + '<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="3"/>' + ICON_CLOSE;
+var ICON_EYE = ICON_OPEN + '<path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6-10-6-10-6z"/><circle cx="12" cy="12" r="2.8"/>' + ICON_CLOSE;
+/* Iconos de línea del editor de categorías (0.15.3): lápiz (nombre),
+   paleta de acuarela (color), 3 rayas (arrastrar), check (selección) e
+   imagen (cambiar icono). */
+var ICON_PENCIL = ICON_OPEN + '<path d="M4 20l1-4L16.5 4.5a2.1 2.1 0 0 1 3 3L8 19l-4 1z"/>' + ICON_CLOSE;
+var ICON_PALETTE = ICON_OPEN + '<path d="M12 3a9 9 0 1 0 0 18c1.4 0 2-1 1.4-2.4-.6-1.6.5-2.6 2.1-2.6H17a4 4 0 0 0 4-4c0-5-4-9-9-9z"/><circle cx="7.5" cy="11.5" r="1.1" fill="currentColor" stroke="none"/><circle cx="11" cy="7.5" r="1.1" fill="currentColor" stroke="none"/><circle cx="15" cy="9.5" r="1.1" fill="currentColor" stroke="none"/>' + ICON_CLOSE;
+var ICON_DRAG = ICON_OPEN + '<path d="M5 8h14M5 12h14M5 16h14"/>' + ICON_CLOSE;
+var ICON_CHECK = ICON_OPEN + '<path d="M4 12.5l5 5L20 6.5"/>' + ICON_CLOSE;
+var ICON_IMAGE = ICON_OPEN + '<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="1.6"/><path d="M4 18l5-5 3 3 4-4 4 4"/>' + ICON_CLOSE;
 var ICON_EYE_OFF = ICON_OPEN + '<path d="M9.9 4.2A9.5 9.5 0 0 1 12 4c6.5 0 10 8 10 8a17 17 0 0 1-2.2 3.2M6 6.5A16.6 16.6 0 0 0 2 12s3.5 8 10 8c1.4 0 2.7-.4 3.9-1"/><path d="m3 3 18 18"/>' + ICON_CLOSE;
 
 function hideCategory(id) {
@@ -5177,22 +5302,130 @@ function unhideCategory(id) {
 
 }
 
-function deleteCategory(id) {
+/* Aviso de eliminar categoría (0.15.3): el aviso dice que se eliminan
+   las misiones asignadas y los botones son CANCELAR (totalmente rosa,
+   destacado) y ACEPTAR (solo margen rosa). Las 4 base no se pueden
+   eliminar: ELIMINAR queda bloqueado si alguna está seleccionada. */
+var catDeletePending = []; /* ids pendientes de confirmar. */
+function askDeleteCategories(ids) {
+  var list = (ids || []).filter(function (id) { var c = categoryById(id); return c && !c.base; });
+  if (!list.length) return;
+  catDeletePending = list;
+  var names = list.map(function (id) { var c = categoryById(id); return c ? c.name : id; });
+  var n = 0;
+  list.forEach(function (id) { n += missions.filter(function (m) { return m.type === id; }).length; });
+  var txt = $('cat-del-confirm-text');
+  if (txt) txt.textContent = '¿ELIMINAR ' + (list.length === 1 ? 'LA CATEGORÍA "' + names[0].toUpperCase() + '"' : list.length + ' CATEGORÍAS') + '? ESTO ELIMINARÁ ' + (n === 0 ? 'NINGUNA MISIÓN ASIGNADA' : (n === 1 ? '1 MISIÓN ASIGNADA' : n + ' MISIONES ASIGNADAS')) + '.';
+  var box = $('cat-del-confirm');
+  if (box) {
+    box.hidden = false;
+    if (box.scrollIntoView) { try { box.scrollIntoView({ block: 'nearest' }); } catch (e) { /* Seguir. */ } }
+  }
+}
+function closeCatDelConfirm() {
+  catDeletePending = [];
+  var box = $('cat-del-confirm');
+  if (box) box.hidden = true;
+}
+function confirmDeleteCategories() {
+  var list = catDeletePending.slice();
+  closeCatDelConfirm();
+  if (!list.length) return;
+  list.forEach(function (id) { deleteCategoryNow(id); });
+  catSelected = {};
+  saveCategories();
+  renderCategorySettings();
+  renderAll();
+}
+function deleteCategoryNow(id) {
   var c = categoryById(id);
-  if (!c) return;
-  /* Las 4 base no se eliminan: son el invariante de siempre (siempre
-     existen, con o sin sesión); solo se pueden ocultar. */
-  if (c.base) { noteInline('note-cat', 'LAS 4 CATEGORÍAS BASE NO SE PUEDEN ELIMINAR. SOLO SE PUEDEN OCULTAR.'); return; }
-  if (!window.confirm('¿Eliminar la categoría "' + c.name + '"? Sus misiones pasarán a Misiones Principales y la importación no la volverá a crear.')) return;
-  missions.forEach(function (m) { if (m.type === id) m.type = 'misiones-principales'; });
+  if (!c || c.base) return;
+  /* 0.15.3: eliminar la categoría ELIMINA sus misiones asignadas (antes
+     pasaban a Misiones Principales); el aviso lo dice. El slug se guarda
+     en eliminadas para que la importación no la recree. */
+  missions = missions.filter(function (m) { return m.type !== id; });
   saveMissions();
   categories = categories.filter(function (x) { return x.id !== id; });
   if (!isCategoryDeleted(id)) { deletedCategories.push(id); saveDeletedCategories(); }
   if (filter === id) filter = 'todas';
+}
+function deleteCategory(id) {
+  /* 0.15.3: siempre con el aviso nuevo (CANCELAR destacado); la
+     eliminación borra también sus misiones. */
+  askDeleteCategories([id]);
+}
+/* Arrastre para reordenar (0.15.3): desde el handle de 3 rayas, con
+   Pointer Events (ratón y táctil). La fila sigue al puntero y se
+   intercambia en vivo con la de su posición; al soltar se guarda el
+   orden. Las ocultas conservan su sitio relativo. */
+function catRowIndexInList(row) {
+  var list = $('cat-list');
+  if (!list) return -1;
+  var rows = list.querySelectorAll('.cat-row');
+  for (var i = 0; i < rows.length; i++) { if (rows[i] === row) return i; }
+  return -1;
+}
+function moveCategoryTo(id, newVisibleIndex) {
+  var visible = categories.filter(function (c) { return !c.hidden; });
+  if (newVisibleIndex < 0) newVisibleIndex = 0;
+  if (newVisibleIndex >= visible.length) newVisibleIndex = visible.length - 1;
+  var cur = -1;
+  for (var i = 0; i < visible.length; i++) { if (visible[i].id === id) { cur = i; break; } }
+  if (cur < 0 || cur === newVisibleIndex) return;
+  var item = visible[cur];
+  visible.splice(cur, 1);
+  visible.splice(newVisibleIndex, 0, item);
+  var vi = 0;
+  categories = categories.map(function (c) {
+    if (c.hidden) return c;
+    return visible[vi++];
+  });
   saveCategories();
   renderCategorySettings();
   renderAll();
-
+}
+function enableCatDrag(handle, row, id) {
+  handle.addEventListener('pointerdown', function (e) {
+    e.preventDefault();
+    var list = $('cat-list');
+    if (!list || !row.parentNode) return;
+    var startIdx = catRowIndexInList(row);
+    if (startIdx < 0) return;
+    var rowH = row.offsetHeight || 48;
+    var drag = { id: id, row: row, startY: e.clientY, startIdx: startIdx };
+    row.classList.add('dragging');
+    try { handle.setPointerCapture(e.pointerId); } catch (err) { /* Seguir. */ }
+    var onMove = function (ev) {
+      var dy = ev.clientY - drag.startY;
+      drag.row.style.transform = 'translateY(' + dy + 'px)';
+      var rows = list.querySelectorAll('.cat-row');
+      var curIdx = catRowIndexInList(drag.row);
+      var rect = list.getBoundingClientRect();
+      var target = Math.floor((ev.clientY - rect.top) / rowH);
+      if (target < 0) target = 0;
+      if (target > rows.length - 1) target = rows.length - 1;
+      if (target !== curIdx && rows[target]) {
+        if (target < curIdx) list.insertBefore(drag.row, rows[target]);
+        else list.insertBefore(drag.row, rows[target].nextSibling);
+        /* La fila queda en su hueco nuevo; el arrastre sigue desde ahí. */
+        drag.startY = ev.clientY;
+        drag.row.style.transform = '';
+      }
+    };
+    var onUp = function () {
+      handle.removeEventListener('pointermove', onMove);
+      handle.removeEventListener('pointerup', onUp);
+      handle.removeEventListener('pointercancel', onUp);
+      drag.row.style.transform = '';
+      drag.row.classList.remove('dragging');
+      var finalIdx = catRowIndexInList(drag.row);
+      if (finalIdx !== drag.startIdx) moveCategoryTo(drag.id, finalIdx);
+      else renderCategorySettings();
+    };
+    handle.addEventListener('pointermove', onMove);
+    handle.addEventListener('pointerup', onUp);
+    handle.addEventListener('pointercancel', onUp);
+  });
 }
 
 /* Categoría para una misión importada (0.5.0): si la categoría de la
@@ -5727,7 +5960,6 @@ function setMapStyle(id) {
   var rb = $('btn-retry-style');
   if (rb) rb.hidden = true;
   if (map) map.setStyle(style.url); /* El 'style.load' repone pins y ruta. */
-  updateGpsDiag('cambio-estilo');
 }
 
 /* ---------------- Mapa Mapbox ---------------- */
@@ -5779,11 +6011,9 @@ function initMap() {
     /* Misma entrada que la petición directa de init() (0.0.18): al
        llegar el GPS se vuelve a pedir los POIs alrededor del usuario. */
     if (e && e.coords) onUserLocation(e.coords.longitude, e.coords.latitude, e.coords.accuracy, e.coords.speed);
-    updateGpsDiag('geolocate');
   });
   geo.on('error', function () {
-    showNoGpsNotice();
-    updateGpsDiag('geo-error');
+    /* Sin GPS: los POIs usan el centro visible del mapa. */
   });
   map.on('load', function () {
     /* 0.0.21: el estilo inicial ya cargó; las ráfagas de API pueden correr. */
@@ -5809,7 +6039,6 @@ function initMap() {
     try { geo.trigger(); } catch (e) { /* Sin permiso: se sigue sin ubicación. */ }
     attachGpsButtonFix(); /* 0.0.20: el botón ya existe tras el permiso; por si no existía al crear el mapa. */
     setTimeout(attachGpsButtonFix, 1000); /* 0.0.20: respaldo por si el permiso tardó en resolverse. */
-    updateGpsDiag('load');
   });
   map.on('style.load', function () {
     /* Cambiar de estilo borra las capas y fuentes propias (la ruta
@@ -5828,7 +6057,6 @@ function initMap() {
     if (currentRouteGeometry) drawRoute(currentRouteGeometry);
     renderPlaceLayer(); /* 0.11.0: el cambio de estilo borra la fuente del catálogo: reponerla. */
     schedulePoiFlush();
-    updateGpsDiag('style-load');
   });
   /* Red de seguridad (0.0.17): si el 'load' inicial no se dispara (p. ej.
      la carga del estilo falló con 429 y el mapa quedó sin pines ni
@@ -5918,7 +6146,6 @@ function initMap() {
     } else {
       noteMap('EL MAPA DE MAPBOX DIO UN ERROR SIN DETALLE. PRUEBA RECARGAR LA PÁGINA.', false);
     }
-    updateGpsDiag('error-mapa');
   });
 }
 
@@ -8109,13 +8336,11 @@ function init() {
     centerBtn.addEventListener('click', function () {
 
       centerOnUser();
-      updateGpsDiag('tap-propio');
     });
   }
   /* Reintento manual del estilo del mapa tras un 429 (0.0.21). */
   var retryStyleBtn = $('btn-retry-style');
   if (retryStyleBtn) retryStyleBtn.addEventListener('click', function () { retryStyleNow(); });
-  updateGpsDiag('init');
 
   /* Lupa de búsqueda (0.5.0): botón en el mapa que abre la barra de
      búsqueda de lugares; al elegir un resultado el mapa vuela hasta él
@@ -8253,14 +8478,43 @@ function init() {
      #btn-menu de la topbar queda oculta (la topbar ya no se muestra),
      pero su listener se conserva por si vuelve a verse. */
   var menuTop = $('btn-menu');
-  if (menuTop) menuTop.addEventListener('click', function () { setLegendOpen(true); });
-  /* 0.15.0: el botón M rosa del rail (antes solo el logo) abre el menú. */
+  if (menuTop) menuTop.addEventListener('click', function () { toggleLegend(); });
+  /* 0.15.3: el botón M rosa del rail es toggle: abre y contrae el menú. */
   var menuRailM = $('btn-menu-rail-m');
-  if (menuRailM) menuRailM.addEventListener('click', function () { setLegendOpen(true); });
-  /* 0.15.0: el ☰ flotante del teléfono abre el mismo menú. */
+  if (menuRailM) menuRailM.addEventListener('click', function () { toggleLegend(); });
+  /* 0.15.3: el ☰ flotante del teléfono también es toggle. */
   var menuPhone = $('btn-menu-phone');
-  if (menuPhone) menuPhone.addEventListener('click', function () { setLegendOpen(true); });
+  if (menuPhone) menuPhone.addEventListener('click', function () { toggleLegend(); });
   $('btn-legend-close').addEventListener('click', function () { setLegendOpen(false); });
+  /* 0.15.3: en teléfono, un toque afuera del menú lo contrae. En ancho
+     no aplica (el menú se cierra con la M o la ✕). El listener es de
+     captura y solo actúa con el menú abierto; los toques dentro del menú
+     o en los botones que lo abren no lo cierran (el toggle ya se encarga
+     de esos). */
+  document.addEventListener('click', function (e) {
+    var legend = $('legend');
+    if (!legend || !legend.classList.contains('open')) return;
+    if (isWideLayout()) return;
+    var t = e.target;
+    if (!t || !t.closest) return;
+    if (t.closest('#legend')) return;
+    if (t.closest('#btn-menu-phone') || t.closest('#btn-menu-rail-m') || t.closest('#btn-menu')) return;
+    setLegendOpen(false);
+  }, true);
+  /* 0.15.3 (acordeón): cada encabezado de sección contrae/despliega
+     su contenido. */
+  Array.prototype.forEach.call(document.querySelectorAll('[data-legend-toggle]'), function (head) {
+    head.addEventListener('click', function () { toggleLegendSection(head.getAttribute('data-legend-toggle')); });
+  });
+  /* 0.15.3: CONFIGURACIÓN > EQUIPOS abre la sección EQUIPOS del menú
+     (la expande y baja hasta ella). La vista es la actual, sin rediseño;
+     el rediseño total es 0.15.5. */
+  var cfgTeams = $('btn-config-teams');
+  if (cfgTeams) cfgTeams.addEventListener('click', function () {
+    setLegendSection('equipos', true);
+    var sec = document.querySelector('[data-legend-section="equipos"]');
+    if (sec && sec.scrollIntoView) { try { sec.scrollIntoView({ block: 'start' }); } catch (e) { /* Seguir. */ } }
+  });
   /* Panel derecho flotante (0.15.0, ≥ 768 px): contraer y reabrir. */
   ['misiones', 'rangos', 'perfil'].forEach(function (v) {
     var b = $('btn-collapse-' + v);
@@ -8289,6 +8543,11 @@ function init() {
     if (e.key === 'Enter') { e.preventDefault(); addCategoryFromInput(); }
   });
   $('btn-icon-close').addEventListener('click', function () { $('icon-picker').hidden = true; });
+  /* Botones de REORGANIZAR y del aviso de eliminar (0.15.3). */
+  $('btn-cat-hide-sel').addEventListener('click', hideSelectedCategories);
+  $('btn-cat-del-sel').addEventListener('click', function () { askDeleteCategories(catSelectedIds()); });
+  $('btn-cat-del-cancel').addEventListener('click', closeCatDelConfirm);
+  $('btn-cat-del-accept').addEventListener('click', confirmDeleteCategories);
 
   /* Modo Editar en la vista MISIÓNES (0.4.0): selección múltiple para
      OCULTAR o ELIMINAR en lote. */

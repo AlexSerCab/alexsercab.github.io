@@ -251,7 +251,7 @@
         <div id="user-profile" class="user-profile" hidden>
           <button id="btn-logout" type="button">SALIR</button>
         </div>
-        <p class="footer">TUS DATOS VIVEN SOLO EN ESTE DISPOSITIVO. NADA SE SUBE A UN SERVIDOR. · VERSIÓN 0.15.2</p>
+        <p class="footer">TUS DATOS VIVEN SOLO EN ESTE DISPOSITIVO. NADA SE SUBE A UN SERVIDOR. · VERSIÓN 0.15.3</p>
       </div>
     </section>
   </div>
@@ -265,49 +265,53 @@
       <span>MENÚ</span>
       <button id="btn-legend-close" type="button" class="legend-close" aria-label="Cerrar menú">✕</button>
     </div>
-    <!-- Orden del cajón (0.2.1, pedido de Alex 8 dic 2026): MISIONES,
-         LUGARES, CREAR CATEGORÍA, IMPORTAR DESDE, API KEY, y el
-         DIAGNÓSTICO GPS al final. El encabezado AJUSTES desaparece:
-         su contenido se redistribuye en estas secciones. -->
-    <div class="legend-section">
-      <h3>MISIONES</h3>
-      <nav id="filters" class="legend-filters" aria-label="Filtrar misiones por tipo"></nav>
+    <!-- Orden del cajón (0.15.3): MISIONES, PUNTOS DE INTERÉS,
+         DESCUBRIMIENTO, EQUIPOS y CONFIGURACIÓN (con EQUIPOS, EDITAR
+         CATEGORÍA, IMPORTAR DESDE, API KEY y MODO DEMO dentro). Cada
+         sección es un acordeón: todas nacen contraídas al abrir el
+         menú y se puede tener más de una abierta. -->
+    <div class="legend-section" data-legend-section="misiones">
+      <button type="button" class="legend-section-head" data-legend-toggle="misiones" aria-expanded="false"><span>MISIONES</span><span class="legend-section-caret"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></span></button>
+      <div class="legend-section-body" hidden>
+        <nav id="filters" class="legend-filters" aria-label="Filtrar misiones por tipo"></nav>
+      </div>
     </div>
-    <div id="legend-lugares" class="legend-section" hidden>
-      <h3>PUNTOS DE INTERÉS</h3>
-      <!-- Sección unificada (0.14.0; corrección de Alex): POIs en vivo +
-           catálogo en una sola sección, todos con interruptor. -->
-      <h4>EN VIVO</h4>
-      <div id="poi-toggles" class="poi-toggles"></div>
-      <div id="poi-hint" class="hint"></div>
-      <!-- Catálogo de lugares (0.11.0): datos reales de OpenStreetMap
-           sembrados en places.json (sin llamadas en vivo). Lista dentro
-           del drawer, como sección PUNTOS DE INTERÉS (corrección de Alex
-           9 dic 2026: sin botón "Lugares" en la vista del mapa ni panel
-           aparte): buscador, filtros por tipo CON CONTADOR y
-           MULTI-SELECCIÓN (0.14.0) y orden por distancia. Tocar un lugar
-           vuela el mapa a su pin. -->
-      <div id="places-catalog" class="places-catalog">
-        <h4>CATÁLOGO</h4>
-        <input id="places-search" type="search" placeholder="Buscar lugar…" autocomplete="off" aria-label="Buscar lugar">
-        <div id="places-filters" class="places-filters" aria-label="Filtrar lugares por tipo"></div>
-        <div id="places-list" class="places-list"></div>
-        <p id="places-count" class="hint">CARGANDO LUGARES…</p>
+    <div id="legend-lugares" class="legend-section" data-legend-section="lugares" hidden>
+      <button type="button" class="legend-section-head" data-legend-toggle="lugares" aria-expanded="false"><span>PUNTOS DE INTERÉS</span><span class="legend-section-caret"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></span></button>
+      <div class="legend-section-body" hidden>
+        <!-- Sección unificada (0.15.3): POIs en vivo + catálogo en una
+             sola sección, UN solo control por tipo (decisión A de Alex):
+             picar un tipo prende sus lugares en el mapa Y filtra la
+             lista del catálogo a la vez. -->
+        <div id="poi-unified" class="poi-toggles"></div>
+        <div id="poi-hint" class="hint"></div>
+        <!-- Catálogo de lugares (0.11.0): datos reales de OpenStreetMap
+             sembrados en places.json (sin llamadas en vivo). Lista
+             dentro del menú, con buscador y orden por distancia. Tocar
+             un lugar vuela el mapa a su pin. -->
+        <div id="places-catalog" class="places-catalog">
+          <input id="places-search" type="search" placeholder="Buscar lugar…" autocomplete="off" aria-label="Buscar lugar">
+          <div id="places-list" class="places-list"></div>
+          <p id="places-count" class="hint">CARGANDO LUGARES…</p>
+        </div>
       </div>
     </div>
     <!-- Descubrimiento de eventos (0.13.0, prototipo premium con datos
          de ejemplo en events.json; la búsqueda real con IA es backend):
          pins en el mapa y lista aquí, con la pregunta de asistir. -->
-    <div class="legend-section">
-      <h3>DESCUBRIMIENTO</h3>
-      <p id="discovery-hint" class="hint">EVENTOS CERCA DE TI (50 KM).</p>
-      <div id="discovery-list" class="discovery-list"></div>
+    <div class="legend-section" data-legend-section="descubrimiento">
+      <button type="button" class="legend-section-head" data-legend-toggle="descubrimiento" aria-expanded="false"><span>DESCUBRIMIENTO</span><span class="legend-section-caret"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></span></button>
+      <div class="legend-section-body" hidden>
+        <p id="discovery-hint" class="hint">EVENTOS CERCA DE TI (50 KM).</p>
+        <div id="discovery-list" class="discovery-list"></div>
+      </div>
     </div>
     <!-- Equipos (0.13.0, prototipo de interfaz con datos de prueba; lo
          real es backend): un Equipo principal y el resto solo equipos,
          con tabla de posiciones y asignación de misiones. -->
-    <div class="legend-section">
-      <h3>EQUIPOS</h3>
+    <div class="legend-section" data-legend-section="equipos">
+      <button type="button" class="legend-section-head" data-legend-toggle="equipos" aria-expanded="false"><span>EQUIPOS</span><span class="legend-section-caret"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></span></button>
+      <div class="legend-section-body" hidden>
       <div id="teams-list" class="teams-list"></div>
       <div class="cat-add">
         <input id="team-new-name" type="text" placeholder="Nombre del equipo" maxlength="40">
@@ -316,21 +320,41 @@
       <div id="team-suggestions" class="team-suggestions"></div>
       <p id="note-team" class="inline-note" hidden></p>
       <p class="hint">SUGERENCIAS DE NOMBRE: TOCA UNA PARA USARLA. LOS MIEMBROS SON DE PRUEBA.</p>
+      </div>
     </div>
-    <!-- CREAR CATEGORÍA (0.2.1): sección propia con el formulario para
-         agregar categoría manual. La lista de categorías para cambiar
-         iconos queda en esta misma sección, debajo del formulario
-         (todo lo de categorías junto, no repartido). -->
-    <div class="legend-section">
-      <h3>CREAR CATEGORÍA</h3>
-      <div class="cat-settings">
-        <!-- Un solo botón EDITAR (0.6.0, corrección de Alex: sin lápiz por
-             fila): pone la lista en modo edición y tocar una categoría
-             abre el editor de nombre y color. -->
-        <button id="btn-cat-edit-mode" type="button" class="btn cat-edit-mode-btn">EDITAR</button>
-        <p class="hint">TOCA UNA CATEGORÍA PARA CAMBIAR SU ICONO. CON EL BOTÓN EDITAR PUEDES CAMBIAR SU NOMBRE Y COLOR. LAS FLECHAS ↑ ↓ CAMBIAN EL ORDEN. EL OJO LA OCULTA (SUS MISIONES TAMPOCO SE VEN) Y LA ✕ LA ELIMINA; LAS 4 BASE SOLO SE PUEDEN OCULTAR.</p>
+    <!-- CONFIGURACIÓN (0.15.3): ajustes y herramientas del menú en una
+         sola sección: EQUIPOS (atajo a la sección), EDITAR CATEGORÍA
+         (antes CREAR CATEGORÍA), IMPORTAR DESDE, API KEY y MODO DEMO.
+         DIAGNÓSTICO GPS se elimina por completo. -->
+    <div class="legend-section" data-legend-section="configuracion">
+      <button type="button" class="legend-section-head" data-legend-toggle="configuracion" aria-expanded="false"><span>CONFIGURACIÓN</span><span class="legend-section-caret"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></span></button>
+      <div class="legend-section-body" hidden>
+        <button id="btn-config-teams" type="button" class="btn config-teams-btn">EQUIPOS</button>
+        <p class="hint">ABRE LA SECCIÓN EQUIPOS DEL MENÚ.</p>
+        <div class="config-sub">
+          <h4>EDITAR CATEGORÍA</h4>
+          <div class="cat-settings">
+        <!-- Botón REORGANIZAR (0.15.3; antes EDITAR, 0.6.0): la edición
+             (nombre, color, icono) es en vista normal; el botón habilita
+             la organización (reordenar, seleccionar, ocultar, eliminar). -->
+        <div class="cat-reorg-bar">
+          <button id="btn-cat-edit-mode" type="button" class="btn cat-edit-mode-btn">REORGANIZAR</button>
+          <div id="cat-reorg-actions" class="cat-reorg-actions" hidden>
+            <span id="cat-sel-count" class="cat-sel-count">0 SELECCIONADAS</span>
+            <button id="btn-cat-hide-sel" type="button" class="btn" disabled>OCULTAR</button>
+            <button id="btn-cat-del-sel" type="button" class="btn" disabled>ELIMINAR</button>
+          </div>
+        </div>
+        <p class="hint">LÁPIZ: CAMBIA EL NOMBRE. PALETA: CAMBIA EL COLOR. ICONO: CAMBIA EL ICONO. CON REORGANIZAR PUEDES REORDENAR, SELECCIONAR VARIAS Y OCULTARLAS O ELIMINARLAS; LAS 4 BASE SOLO SE PUEDEN OCULTAR.</p>
         <p id="note-cat" class="inline-note" hidden></p>
         <div id="cat-list" class="cat-list"></div>
+        <div id="cat-del-confirm" class="cat-del-confirm" hidden>
+          <p id="cat-del-confirm-text" class="cat-del-confirm-text"></p>
+          <div class="cat-del-confirm-actions">
+            <button id="btn-cat-del-cancel" type="button" class="btn btn-primary">CANCELAR</button>
+            <button id="btn-cat-del-accept" type="button" class="btn">ACEPTAR</button>
+          </div>
+        </div>
         <!-- Categorías ocultas (0.5.0): sección propia con MOSTRAR por
              fila para restaurarlas; las no-base también se pueden
              eliminar desde aquí. -->
@@ -364,14 +388,10 @@
             <button id="btn-cat-edit-close" type="button" class="btn">CERRAR</button>
           </div>
         </div>
-      </div>
-    </div>
-    <!-- IMPORTAR DESDE (0.2.1): las dos filas con los nombres exactos,
-         en cuarta posición del cajón; siguen siendo UNA sola entrada
-         de cada una, sin duplicados (0.2.1). Cada una con su insignia
-         de pendientes y su punto rosa de atención. -->
-    <div class="legend-section">
-      <h3>IMPORTAR DESDE</h3>
+          </div>
+        </div>
+        <div class="config-sub">
+          <h4>IMPORTAR DESDE</h4>
       <button id="btn-import-cal-top" type="button" class="menu-import">
         <span class="menu-import-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M8 3v4M16 3v4M3 10h18"/></svg></span>
         <span class="menu-import-name">IMPORTAR DESDE GOOGLE CALENDAR</span>
@@ -384,13 +404,10 @@
         <span class="sug-badge sug-badge-tasks" hidden>0</span>
         <span class="sug-dot sug-dot-tasks" hidden></span>
       </button>
-    </div>
-    <!-- API KEY (0.2.1): sección propia con el cambio de llave de
-         Mapbox. Conserva el id settings-panel para que openSettings()
-         siga bajando hasta aquí. -->
-    <div class="legend-section">
-      <h3>API KEY</h3>
-      <section id="settings-panel" class="form-wrap">
+        </div>
+        <div class="config-sub">
+          <h4>API KEY</h4>
+          <section id="settings-panel" class="form-wrap">
         <p id="settings-current-key" class="panel-meta">SIN LLAVE GUARDADA</p>
         <p class="hint">Tu llave de Mapbox vive solo en este navegador. Puedes cambiarla o borrarla cuando quieras.</p>
         <label>CAMBIAR LLAVE DE MAPBOX
@@ -404,25 +421,14 @@
         </div>
         <p class="hint">¿NO TIENES LLAVE? CRÉALA GRATIS EN <a href="https://www.mapbox.com" target="_blank" rel="noopener">MAPBOX.COM</a> → ACCOUNT → ACCESS TOKENS.</p>
       </section>
-    </div>
-    <!-- Diagnóstico GPS en vivo (0.0.21, conservado en el menú 0.2.1):
-         estado del botón GPS de Mapbox, de la ubicación y del mapa,
-         sin abrir la consola. Queda antes de MODO DEMO (orden aprobado 9 dic 2026). -->
-    <div class="legend-section">
-      <h3>DIAGNÓSTICO GPS</h3>
-      <div class="gps-diag">
-        <p id="gps-diag-text" class="panel-meta">SIN DATOS AÚN.</p>
-        <p id="note-gps" class="inline-note" hidden></p>
-        <p class="hint">SI EL BOTÓN GPS NO RESPONDE, LEE ESTO Y MÁNDAME CAPTURA.</p>
-      </div>
-    </div>
-    <!-- Modo demo (0.13.0, prototipo premium local; el gating real será
-         en servidor): APAGADO por defecto. Con él encendido se
-         desbloquean los prototipos premium con datos de prueba. Cada
-         pieza de economía tiene su propio interruptor, para decidir
-         después qué va encendido en gratuita, premium o demo. -->
-    <div class="legend-section">
-      <h3>MODO DEMO (PROTOTIPO PREMIUM)</h3>
+        </div>
+        <!-- Modo demo (0.13.0, prototipo premium local; el gating real será
+             en servidor): APAGADO por defecto. Con él encendido se
+             desbloquean los prototipos premium con datos de prueba. Cada
+             pieza de economía tiene su propio interruptor, para decidir
+             después qué va encendido en gratuita, premium o demo. -->
+        <div class="config-sub">
+          <h4>MODO DEMO (PROTOTIPO PREMIUM)</h4>
       <label class="demo-toggle-row">
         <input id="demo-toggle" type="checkbox">
         <span>MODO DEMO (PROTOTIPO PREMIUM)</span>
@@ -444,6 +450,8 @@
         <input id="cfg-eliteErrands" type="checkbox" checked>
         <span>ENCARGOS DE ÉLITE</span>
       </label>
+        </div>
+      </div>
     </div>
   </aside>
 
