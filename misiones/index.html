@@ -108,20 +108,15 @@
         <button id="btn-search-place" type="button" class="btn-search-place" aria-label="Buscar un lugar" title="Buscar un lugar">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.8-3.8"/></svg>
         </button>
-        <!-- Listado de misiones sin lugar (0.5.0, pedido de Alex 8 dic
-             2026, AMBAS formas): panel colapsable arriba a la izquierda
-             del mapa, donde no tapa los controles. Colapsado es solo el
-             encabezado con el conteo; desplegado muestra título + XP por
-             misión; tocar una abre su detalle. -->
-        <div id="placeless-panel" class="placeless-panel" hidden>
-          <button id="btn-placeless-toggle" type="button" class="placeless-head" aria-label="Misiones sin lugar">
-            <span class="placeless-head-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V21h14V9.5"/><path d="M9 21v-6h6v6"/></svg></span>
-            <span class="placeless-head-title">SIN LUGAR</span>
-            <span id="placeless-count" class="placeless-count">0</span>
-            <span id="placeless-chevron" class="placeless-chevron">▾</span>
-          </button>
-          <ul id="placeless-list" class="placeless-list" hidden></ul>
-        </div>
+        <!-- Botón de casa (0.15.4, pedido de Alex): mismo botón redondo
+             que la lupa y centrar GPS, en la misma columna de la derecha,
+             debajo de la lupa (la lupa termina a ~200 px desde arriba:
+             166 + 34 de alto; la casa va a 210 px). Vuela a la casa y
+             abre su tarjeta; sin casa, va a la pantalla de misiones. -->
+        <button id="btn-home" type="button" class="btn-home" aria-label="Ir a casa" title="Ir a casa">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V21h14V9.5"/><path d="M9 21v-6h6v6"/></svg>
+          <span id="btn-home-badge" class="btn-home-badge" hidden></span>
+        </button>
         <!-- Barra de búsqueda de lugar (0.5.0): se abre con la lupa;
              busca negocios reales y direcciones a menos de 30 km, igual
              que el formulario. Al elegir un resultado el mapa vuela
@@ -251,7 +246,7 @@
         <div id="user-profile" class="user-profile" hidden>
           <button id="btn-logout" type="button">SALIR</button>
         </div>
-        <p class="footer">TUS DATOS VIVEN SOLO EN ESTE DISPOSITIVO. NADA SE SUBE A UN SERVIDOR. · VERSIÓN 0.15.3</p>
+        <p class="footer">TUS DATOS VIVEN SOLO EN ESTE DISPOSITIVO. NADA SE SUBE A UN SERVIDOR. · VERSIÓN 0.15.4</p>
       </div>
     </section>
   </div>
@@ -281,26 +276,17 @@
       <div class="legend-section-body" hidden>
         <!-- Sección unificada (0.15.3): POIs en vivo + catálogo en una
              sola sección, UN solo control por tipo (decisión A de Alex):
-             picar un tipo prende sus lugares en el mapa Y filtra la
-             lista del catálogo a la vez. -->
+             picar un tipo prende sus lugares en el mapa. La lista del
+             catálogo con buscador se quitó en la 0.15.4. -->
         <div id="poi-unified" class="poi-toggles"></div>
         <div id="poi-hint" class="hint"></div>
-        <!-- Catálogo de lugares (0.11.0): datos reales de OpenStreetMap
-             sembrados en places.json (sin llamadas en vivo). Lista
-             dentro del menú, con buscador y orden por distancia. Tocar
-             un lugar vuela el mapa a su pin. -->
-        <div id="places-catalog" class="places-catalog">
-          <input id="places-search" type="search" placeholder="Buscar lugar…" autocomplete="off" aria-label="Buscar lugar">
-          <div id="places-list" class="places-list"></div>
-          <p id="places-count" class="hint">CARGANDO LUGARES…</p>
-        </div>
       </div>
     </div>
     <!-- Descubrimiento de eventos (0.13.0, prototipo premium con datos
          de ejemplo en events.json; la búsqueda real con IA es backend):
          pins en el mapa y lista aquí, con la pregunta de asistir. -->
     <div class="legend-section" data-legend-section="descubrimiento">
-      <button type="button" class="legend-section-head" data-legend-toggle="descubrimiento" aria-expanded="false"><span>DESCUBRIMIENTO</span><span class="legend-section-caret"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></span></button>
+      <button type="button" class="legend-section-head" data-legend-toggle="descubrimiento" aria-expanded="false"><span>DESCUBRIMIENTOS</span><span class="legend-section-caret"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></span></button>
       <div class="legend-section-body" hidden>
         <p id="discovery-hint" class="hint">EVENTOS CERCA DE TI (50 KM).</p>
         <div id="discovery-list" class="discovery-list"></div>
@@ -340,12 +326,16 @@
         <div class="cat-reorg-bar">
           <button id="btn-cat-edit-mode" type="button" class="btn cat-edit-mode-btn">REORGANIZAR</button>
           <div id="cat-reorg-actions" class="cat-reorg-actions" hidden>
-            <span id="cat-sel-count" class="cat-sel-count">0 SELECCIONADAS</span>
-            <button id="btn-cat-hide-sel" type="button" class="btn" disabled>OCULTAR</button>
-            <button id="btn-cat-del-sel" type="button" class="btn" disabled>ELIMINAR</button>
+            <button id="btn-cat-hide-sel" type="button" class="btn cat-reorg-icon-btn" disabled aria-label="Ocultar seleccionadas" title="Ocultar">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6-10-6-10-6z"/><circle cx="12" cy="12" r="2.8"/></svg>
+            </button>
+            <button id="btn-cat-del-sel" type="button" class="btn cat-reorg-icon-btn" disabled aria-label="Eliminar seleccionadas" title="Eliminar">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16"/><path d="M9 7V5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/><path d="M6 7l1 13a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1l1-13"/><path d="M10 11v6M14 11v6"/></svg>
+            </button>
           </div>
+          <span id="cat-sel-count" class="cat-sel-count" hidden>0 SELECCIONADAS</span>
         </div>
-        <p class="hint">LÁPIZ: CAMBIA EL NOMBRE. PALETA: CAMBIA EL COLOR. ICONO: CAMBIA EL ICONO. CON REORGANIZAR PUEDES REORDENAR, SELECCIONAR VARIAS Y OCULTARLAS O ELIMINARLAS; LAS 4 BASE SOLO SE PUEDEN OCULTAR.</p>
+        <p class="hint">LÁPIZ: CAMBIA EL NOMBRE. PALETA: CAMBIA EL COLOR. ICONO: CAMBIA EL ICONO. CON REORGANIZAR PUEDES REORDENAR CON LAS FLECHAS, SELECCIONAR VARIAS Y OCULTARLAS O ELIMINARLAS; LAS 4 BASE SOLO SE PUEDEN OCULTAR.</p>
         <p id="note-cat" class="inline-note" hidden></p>
         <div id="cat-list" class="cat-list"></div>
         <div id="cat-del-confirm" class="cat-del-confirm" hidden>
@@ -450,6 +440,24 @@
         <input id="cfg-eliteErrands" type="checkbox" checked>
         <span>ENCARGOS DE ÉLITE</span>
       </label>
+        </div>
+        <!-- Insignia del botón de casa (0.15.4): qué marca lleva el
+             botón de casa del mapa cuando hay misiones sin lugar. -->
+        <div class="config-sub">
+          <h4>BOTÓN DE CASA</h4>
+          <label class="demo-toggle-row">
+            <input type="radio" name="home-badge" value="contador" checked>
+            <span>CONTADOR DE MISIONES SIN LUGAR</span>
+          </label>
+          <label class="demo-toggle-row">
+            <input type="radio" name="home-badge" value="aviso">
+            <span>CASA CON "!" ROSA</span>
+          </label>
+          <label class="demo-toggle-row">
+            <input type="radio" name="home-badge" value="nada">
+            <span>SOLO LA CASA, SIN MARCADOR</span>
+          </label>
+          <p class="hint">LA INSIGNIA SOLO SE MUESTRA SI HAY AL MENOS 1 MISIÓN SIN LUGAR. CON MÁS DE 99, EL CONTADOR MUESTRA 99+.</p>
         </div>
       </div>
     </div>

@@ -356,6 +356,9 @@ function updateCatReorgButtons() {
   var sel = catSelectedIds();
   var countEl = $('cat-sel-count');
   if (countEl) countEl.textContent = sel.length + (sel.length === 1 ? ' SELECCIONADA' : ' SELECCIONADAS');
+  /* 0.15.4: el contador va DEBAJO de los botones (no a su altura):
+     se muestra solo en modo REORGANIZAR. */
+  if (countEl) countEl.hidden = !categoryEditMode;
   var hideBtn = $('btn-cat-hide-sel');
   if (hideBtn) hideBtn.disabled = sel.length === 0;
   var delBtn = $('btn-cat-del-sel');
@@ -475,7 +478,6 @@ var pendingGoogleAction = null; /* 'calendar' | 'tasks' | '__silent' | null: qu�
 var HOME_STORAGE_PREFIX = 'misiones:home:';
 var homeLocation = null; /* [lng, lat] de la casa, por usuario: ancla de las misiones sin lugar. */
 var homeMarker = null; /* Marcador del pin Casa en el mapa. */
-var placelessOpen = false; /* Listado de misiones sin lugar desplegado. */
 var longPressTimer = null; /* Temporizador del mantener-presionado para crear tocando el mapa. */
 var longPressStart = null; /* {x, y} del toque que puede ser long-press. */
 /* Tarjeta PIN COLOCADO (0.15.0): punto + tarjeta + pin temporal del long-press. */
@@ -1037,7 +1039,6 @@ function onUserLocation(lng, lat, accuracy, speedMps) {
   var lug = $('legend-lugares');
   if (lug && lug.hidden) renderPoiToggles();
   fetchPois(false);
-  renderPlacesList(); /* 0.11.0: con GPS preciso, las distancias del catálogo se reordenan. */
   checkNearbyErrands(); /* 0.12.0: oferta por cercanía con la posición nueva. */
 }
 
@@ -1559,8 +1560,12 @@ function togglePoiUnified(id) {
     renderPlaceLayer();
   }
   renderPoiUnified();
-  renderPlacesList();
   renderPoiHint();
+  /* 0.15.4: al cambiar el filtro, las ofertas del tipo apagado salen
+     de la píldora SIN contar como ofrecidas (sin la bandera, el
+     anti-spam de 24 h las bloquearía al volver a encender el tipo). */
+  skipErrandOfferLog = true;
+  checkNearbyErrands();
 }
 function togglePoiUnifiedAll() {
   var items = poiUnifiedItems();
@@ -1572,8 +1577,9 @@ function togglePoiUnifiedAll() {
   });
   renderPlaceLayer();
   renderPoiUnified();
-  renderPlacesList();
   renderPoiHint();
+  skipErrandOfferLog = true; /* 0.15.4: ver togglePoiUnified. */
+  checkNearbyErrands();
 }
 /* Prende/apaga una categoría en vivo (con su caché/fetch), como hacía
    togglePoiCategory antes de la unificación. */
@@ -1695,8 +1701,6 @@ var placesLoading = false;
    lugar visible (ni en la lista ni en el mapa). */
 var placeFilters = {};
 PLACE_TYPES.forEach(function (t) { placeFilters[t.id] = true; });
-var placeSearch = '';
-
 /* Proximidad de la oferta (0.14.0, corrección de Alex: el encargo a 15 km
    NO es bug — se decide con pruebas; los rangos cortos ahorran
    consultas al mapa y los largos sirven para planificar). Con GPS,
@@ -1747,24 +1751,9 @@ function placeDistanceText(p) {
   return 'A ' + d.toFixed(1).replace('.', ',') + ' KM';
 }
 
-/* Lugares visibles en la lista: filtros MULTI-SELECCIÓN por tipo (0.14.0)
-   + buscador por texto, ordenados por distancia al centro de ordenación.
-   Los lugares reportados (0.14.0) nunca se muestran. */
-function filteredPlaces() {
-  var q = (placeSearch || '').trim().toLowerCase();
-  var list = places.filter(function (p) {
-    if (isPlaceReported(p.id)) return false;
-    if (!placeFilters[p.type]) return false;
-    if (q && (p.name || '').toLowerCase().indexOf(q) === -1) return false;
-    return true;
-  });
-  list.sort(function (a, b) { return placeDistanceKm(a) - placeDistanceKm(b); });
-  return list;
-}
-
 /* Carga el catálogo local una sola vez. Sin llave de Mapbox no hace
-   falta nada: el JSON vive en el propio sitio. Si falla, la lista lo
-   dice y el mapa sigue funcionando (sin catálogo). */
+   falta nada: el JSON vive en el propio sitio. Si falla, el mapa sigue
+   funcionando (sin catálogo). */
 function loadPlaces() {
   if (placesLoaded || placesLoading) return;
   placesLoading = true;
@@ -1784,85 +1773,13 @@ function loadPlaces() {
     });
     placesLoaded = true;
     placesLoading = false;
-    renderPlacesList();
     renderPlaceLayer();
     renderPoiUnified(); /* 0.15.3: con el catálogo ya se saben los conteos por tipo de los chips unificados. */
     renderDiscoveryList(); /* 0.15.3: con el catálogo ya se pueden emparejar las fotos de los eventos. */
     checkNearbyErrands(); /* 0.12.0: con el catálogo cargado ya se puede ofrecer. */
   }).catch(function () {
     placesLoading = false;
-    renderPlacesList();
   });
-}
-
-/* Lista del drawer (sección LUGARES): buscador, filtros por tipo CON
-   CONTADOR (totales del catálogo por tipo) y filas con nombre, tipo y
-   distancia. Tocar una fila vuela el mapa a su pin y abre su ficha. */
-function renderPlacesList() {
-  var box = $('places-list');
-  var countEl = $('places-count');
-  if (!box) return;
-  /* 0.15.3: los chips de filtro viven en la sección unificada
-     (#poi-unified, renderPoiUnified): aquí solo van buscador, lista y
-     contador. Los filtros MULTI-SELECCIÓN siguen en placeFilters; cero
-     seleccionados = ningún lugar visible. */
-  /* Filas ordenadas por distancia. */
-  box.innerHTML = '';
-  if (!placesLoaded) {
-    if (countEl) countEl.textContent = placesLoading ? 'CARGANDO LUGARES…' : 'NO SE PUDO CARGAR EL CATÁLOGO.';
-    return;
-  }
-  var list = filteredPlaces();
-  if (countEl) {
-    countEl.textContent = list.length === places.length
-      ? places.length + ' LUGARES EN EL CATÁLOGO.'
-      : list.length + ' DE ' + places.length + ' LUGARES.';
-  }
-  if (!list.length) {
-    var empty = document.createElement('p');
-    empty.className = 'hint';
-    var anyOn = PLACE_TYPES.some(function (t) { return placeFilters[t.id]; });
-    empty.textContent = anyOn
-      ? 'SIN LUGARES QUE COINCIDAN.'
-      : 'NINGÚN TIPO SELECCIONADO: TOCA UN FILTRO PARA VER LUGARES.';
-    box.appendChild(empty);
-    return;
-  }
-  list.forEach(function (p) {
-    var t = findPlaceType(p.type);
-    var row = document.createElement('button');
-    row.type = 'button';
-    row.className = 'place-row';
-    row.setAttribute('data-place-id', p.id);
-    var dot = document.createElement('span');
-    dot.className = 'place-row-dot';
-    dot.style.background = t ? t.color : '#FF2D78';
-    var nm = document.createElement('span');
-    nm.className = 'place-row-name';
-    nm.textContent = p.name;
-    var meta = document.createElement('span');
-    meta.className = 'place-row-meta';
-    meta.textContent = (t ? t.label : p.type) + ' · ' + placeDistanceText(p);
-    row.appendChild(dot);
-    row.appendChild(nm);
-    row.appendChild(meta);
-    row.addEventListener('click', function () { focusPlace(p.id); });
-    box.appendChild(row);
-  });
-}
-
-/* Vuela el mapa al lugar y abre su ficha. Sin mapa (sin llave) no hay
-   a dónde volar: la sección LUGARES solo se muestra con llave. */
-function focusPlace(id) {
-  var p = placeById[id];
-  if (!p) return;
-  if (map) {
-    try {
-      var z = map.getZoom();
-      map.flyTo({ center: [p.lng, p.lat], zoom: Math.max(z, 15) });
-    } catch (e) { /* Sin mapa: seguir a la ficha. */ }
-  }
-  openPlacePopup(p);
 }
 
 /* GeoJSON del catálogo, solo con los lugares dentro de los límites
@@ -1990,6 +1907,12 @@ function closePlaceCard() {
    igual que la tarjeta de Casa. */
 function positionPlaceCard() {
   if (!placeCard || !map || !placeCardPlace) return;
+  /* 0.15.4: si el pin sale de la pantalla, la ficha se cierra (no se
+     queda flotando); salvo durante un vuelo de la app. */
+  if (!pinOnScreen(placeCardPlace.lng, placeCardPlace.lat)) {
+    if (!cameraFlying) closePlaceCard();
+    return;
+  }
   var p = null;
   try { p = map.project([placeCardPlace.lng, placeCardPlace.lat]); } catch (e) { p = null; }
   if (!p) return;
@@ -2353,7 +2276,6 @@ function reportPlace(p) {
   reportedPlaces.push({ id: p.id, name: p.name, reason: 'ya no existe / cerrado', at: Date.now() });
   saveReportedPlaces();
   closeMissionPopup();
-  renderPlacesList();
   renderPlaceLayer();
   checkNearbyErrands();
 
@@ -2429,6 +2351,10 @@ function findNearbyOffers() {
   for (var i = 0; i < places.length; i++) {
     var p = places[i];
     if (isPlaceReported(p.id)) continue; /* 0.14.0: reportado, fuera. */
+    /* 0.15.4: un tipo apagado en el filtro no ofrece sus encargos (ni
+       en la píldora ni en la lista); el encargo ya aceptado es misión
+       y no le afecta. */
+    if (!poiUnifiedOn(p.type)) continue;
     var o = offerForPlace(p);
     if (o) out.push(o);
   }
@@ -2448,17 +2374,24 @@ function findNearbyOffer() {
    oferta que sigue en la píldora no la suprime su propio registro.
    Se llama al llegar el GPS, al cargar el catálogo y al aceptar o
    rechazar. */
+/* 0.15.4: el próximo renderErrandPill NO registra como ofrecidas las
+   ofertas que salen de la píldora (lo pone el cambio de filtro de
+   POIs, no el usuario alejándose ni aceptando/rechazando). */
+var skipErrandOfferLog = false;
 function checkNearbyErrands() { renderErrandPill(); }
 function renderErrandPill() {
   var offers = findNearbyOffers();
   var old = pillOffers;
   pillOffers = offers;
   var logged = false;
-  old.forEach(function (o) {
-    var still = false;
-    offers.forEach(function (n) { if (n.place.id === o.place.id) still = true; });
-    if (!still) { errandOfferLog[o.place.id] = Date.now(); logged = true; }
-  });
+  if (!skipErrandOfferLog) {
+    old.forEach(function (o) {
+      var still = false;
+      offers.forEach(function (n) { if (n.place.id === o.place.id) still = true; });
+      if (!still) { errandOfferLog[o.place.id] = Date.now(); logged = true; }
+    });
+  }
+  skipErrandOfferLog = false;
   if (logged) saveErrandState();
   var pill = $('errand-pill');
   if (!pill) return;
@@ -3447,6 +3380,10 @@ function renderDiscoveryList() {
   visibleEvents().forEach(function (ev) {
     var row = document.createElement('div');
     row.className = 'discovery-row';
+    /* 0.15.4: picar la fila (no los botones) cierra el menú, vuela al
+       evento y abre su tarjeta. */
+    row.style.cursor = 'pointer';
+    row.addEventListener('click', function () { focusEvent(ev); });
     /* 0.15.3: foto de fondo muy tenue (estilo B) con desvanecido
        izquierda→derecha; solo si el lugar del evento tiene foto. */
     var photo = findEventPhoto(ev);
@@ -3468,12 +3405,12 @@ function renderDiscoveryList() {
     ok.type = 'button';
     ok.className = 'btn btn-primary';
     ok.textContent = 'ACEPTAR';
-    ok.addEventListener('click', function () { acceptEvent(ev); });
+    ok.addEventListener('click', function (e) { e.stopPropagation(); acceptEvent(ev); });
     var no = document.createElement('button');
     no.type = 'button';
     no.className = 'btn';
     no.textContent = 'RECHAZAR';
-    no.addEventListener('click', function () { rejectEvent(ev); });
+    no.addEventListener('click', function (e) { e.stopPropagation(); rejectEvent(ev); });
     actions.appendChild(ok);
     actions.appendChild(no);
     content.appendChild(actions);
@@ -3499,45 +3436,99 @@ function renderEventMarkers() {
     el.className = 'event-pin';
     el.textContent = ev.cost || 'GRATIS';
     el.title = ev.title;
-    el.addEventListener('click', function () { openEventPopup(ev); });
+    el.addEventListener('click', function () { openEventCard(ev); });
     var marker = new mapboxgl.Marker({ element: el })
       .setLngLat([ev.lng, ev.lat])
       .addTo(map);
     eventMarkers[ev.id] = marker;
   });
 }
-function openEventPopup(ev) {
-  if (!map || !ev) return;
+/* Tarjeta de evento (0.15.4): misma ficha .map-card que las de lugar
+   y encargo, anclada al pin del evento. Sin costos (el rango va con
+   símbolos solo en la fila del menú). Se abre desde la fila de
+   Descubrimientos (focusEvent) o desde el pin del mapa. */
+var eventCard = null;
+var eventCardEvent = null;
+var eventCardOutsideHandler = null;
+function closeEventCard() {
+  if (eventCard && eventCard.parentNode) eventCard.parentNode.removeChild(eventCard);
+  eventCard = null;
+  eventCardEvent = null;
+  if (eventCardOutsideHandler) {
+    try { document.removeEventListener('pointerdown', eventCardOutsideHandler, true); } catch (e) { /* Seguir. */ }
+    eventCardOutsideHandler = null;
+  }
+  refreshOverlayState();
+}
+function positionEventCard() {
+  if (!eventCard || !map || !eventCardEvent) return;
+  /* 0.15.4: si el pin sale de la pantalla, la ficha se cierra (no se
+     queda flotando); salvo durante un vuelo de la app. */
+  if (!pinOnScreen(eventCardEvent.lng, eventCardEvent.lat)) {
+    if (!cameraFlying) closeEventCard();
+    return;
+  }
+  var p = null;
+  try { p = map.project([eventCardEvent.lng, eventCardEvent.lat]); } catch (e) { p = null; }
+  if (!p) return;
+  clampMapCard(eventCard, p.x, p.y - 14);
+}
+function openEventCard(ev) {
+  if (!map || !ev || ev.lat == null || ev.lng == null) return;
   closeMissionPopup();
-  var box = document.createElement('div');
-  box.className = 'mission-popup place-popup';
-  var head = document.createElement('div');
-  head.className = 'mission-popup-head';
+  var layer = $('map-cards');
+  if (!layer) return;
+  var card = document.createElement('div');
+  card.className = 'map-card event-card';
+  card.id = 'event-card';
+  card.style.borderLeftColor = '#FF2D78';
+  var photo = findEventPhoto(ev);
+  if (photo) {
+    var ph = document.createElement('div');
+    ph.className = 'event-photo';
+    ph.style.backgroundImage = 'url("' + String(photo).replace(/"/g, '%22') + '")';
+    card.appendChild(ph);
+  }
+  var icon = document.createElement('span');
+  icon.className = 'map-card-icon';
+  icon.style.background = '#FF2D78';
+  icon.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M8 3v4M16 3v4M3 10h18"/></svg>';
+  var body = document.createElement('div');
+  body.className = 'map-card-body';
+  var headRow = document.createElement('div');
+  headRow.className = 'place-card-head';
+  var title = document.createElement('span');
+  title.className = 'map-card-title';
+  title.textContent = ev.title;
+  var closeBtn = document.createElement('button');
+  closeBtn.type = 'button';
+  closeBtn.className = 'place-card-close';
+  closeBtn.textContent = '✕';
+  closeBtn.setAttribute('aria-label', 'Cerrar ficha del evento');
+  closeBtn.addEventListener('click', function (e) { e.stopPropagation(); closeEventCard(); });
+  headRow.appendChild(title);
+  headRow.appendChild(closeBtn);
+  body.appendChild(headRow);
+  var meta = document.createElement('div');
+  meta.className = 'map-card-meta';
   var typeEl = document.createElement('span');
   typeEl.className = 'mission-popup-type';
   typeEl.textContent = 'EVENTO';
   typeEl.style.background = '#FF2D78';
-  var costEl = document.createElement('span');
-  costEl.className = 'mission-popup-xp';
-  costEl.textContent = ev.cost || 'GRATIS';
-  head.appendChild(typeEl);
-  head.appendChild(costEl);
-  var title = document.createElement('h3');
-  title.textContent = ev.title;
-  box.appendChild(head);
-  box.appendChild(title);
+  meta.appendChild(typeEl);
+  body.appendChild(meta);
   var desc = document.createElement('p');
   desc.className = 'mission-popup-desc';
   desc.textContent = ev.desc || 'SIN DESCRIPCIÓN REGISTRADA.';
-  box.appendChild(desc);
-  var meta = document.createElement('p');
-  meta.className = 'mission-popup-meta';
-  meta.textContent = ev.place + ' · ' + eventDateLabel(ev);
-  box.appendChild(meta);
+  body.appendChild(desc);
+  var place = document.createElement('p');
+  place.className = 'mission-popup-meta';
+  place.textContent = ev.place + ' · ' + eventDateLabel(ev);
+  body.appendChild(place);
   var q = document.createElement('p');
   q.className = 'place-popup-offer-title';
   q.textContent = '¿VAS A ASISTIR?';
-  box.appendChild(q);
+  body.appendChild(q);
   var actions = document.createElement('div');
   actions.className = 'mission-popup-actions';
   var ok = document.createElement('button');
@@ -3546,7 +3537,7 @@ function openEventPopup(ev) {
   ok.textContent = 'ACEPTAR';
   ok.addEventListener('click', function () {
     acceptEvent(ev);
-    closeMissionPopup();
+    closeEventCard();
   });
   var no = document.createElement('button');
   no.type = 'button';
@@ -3554,17 +3545,37 @@ function openEventPopup(ev) {
   no.textContent = 'RECHAZAR';
   no.addEventListener('click', function () {
     rejectEvent(ev);
-    closeMissionPopup();
+    closeEventCard();
   });
   actions.appendChild(ok);
   actions.appendChild(no);
-  box.appendChild(actions);
-  currentPopup = new mapboxgl.Popup({ offset: 15, maxWidth: '300px', closeButton: true })
-    .setLngLat([ev.lng, ev.lat])
-    .setDOMContent(box)
-    .addTo(map);
-  currentPopup.on('close', function () { currentPopup = null; refreshOverlayState(); });
+  body.appendChild(actions);
+  card.appendChild(icon);
+  card.appendChild(body);
+  layer.appendChild(card);
+  eventCard = card;
+  eventCardEvent = ev;
+  positionEventCard();
+  /* Tocar fuera cierra la tarjeta (como la de lugar y la de Casa). */
+  eventCardOutsideHandler = function (e) {
+    if (eventCard && eventCard.contains(e.target)) return;
+    closeEventCard();
+  };
+  document.addEventListener('pointerdown', eventCardOutsideHandler, true);
   refreshOverlayState();
+}
+/* 0.15.4: picar un descubrimiento en el menú cierra el menú, vuela
+   el mapa al evento y abre su tarjeta (la misma que abre el pin). */
+function focusEvent(ev) {
+  if (!ev || !map) return;
+  setLegendOpen(false);
+  cameraFlying = true; /* El vuelo es de la app: la tarjeta no se cierra a mitad de camino. */
+  try {
+    var z = 15;
+    try { z = Math.max(15, map.getZoom() || 15); } catch (e) { z = 15; }
+    map.flyTo({ center: [ev.lng, ev.lat], zoom: z });
+  } catch (e) { /* Seguir sin vuelo. */ }
+  openEventCard(ev);
 }
 
 /* ---------------- Grupos / equipos (0.13.0) ----------------
@@ -3931,6 +3942,11 @@ function anyPoiLoading() {
 
 function renderPoiCategory(cat, pois) {
   clearPoiCategory(cat.id);
+  /* 0.15.4: si la categoría se apagó mientras la petición estaba en
+     vuelo, no volver a dibujar sus marcadores: la capa del catálogo sí
+     respeta el filtro, pero los marcadores en vivo no lo hacían y el
+     círculo volvía solo. */
+  if (!poiEnabled[cat.id]) return;
   if (!map) return;
   poiMarkers[cat.id] = pois.map(function (p) {
     var el = document.createElement('div');
@@ -4154,13 +4170,15 @@ function regeocodeMissingCoords() {
 }
 
 /* ---------------- Misiones sin lugar, crear tocando el mapa y lupa (0.5.0) ----------------
- * (8 dic 2026, pedido de Alex: eligió AMBAS formas para las misiones sin lugar.)
  * Una misión "sin lugar" es una misión activa, visible, sin coordenadas
  * (lat/lng null): no tiene pin ni tarjeta porque no hay punto al que ir.
- * Ahora tiene presencia en el mapa de dos formas: el pin Casa (su ancla)
- * y un listado colapsable en un costado del mapa. Además se puede crear
- * una misión manteniendo presionado un punto vacío del mapa, y buscar un
- * lugar con la lupa para volar hasta él y crear ahí. */
+ * Tiene presencia en el mapa de dos formas: el pin Casa (su ancla) y el
+ * botón de casa bajo la lupa (0.15.4; antes un listado colapsable SIN
+ * LUGAR arriba a la izquierda, que se empalmaba con las tarjetas). Las
+ * misiones sin lugar de otros tipos se ven en la tarjeta de Casa, en su
+ * sección SIN LUGAR. Además se puede crear una misión manteniendo
+ * presionado un punto vacío del mapa, y buscar un lugar con la lupa para
+ * volar hasta él y crear ahí. */
 function homeStorageKey() { return HOME_STORAGE_PREFIX + userId; }
 
 function loadHome() {
@@ -4179,6 +4197,49 @@ function saveHome() {
     if (homeLocation) localStorage.setItem(homeStorageKey(), JSON.stringify({ lng: homeLocation[0], lat: homeLocation[1] }));
     else localStorage.removeItem(homeStorageKey());
   } catch (e) { /* Ignorar. */ }
+}
+
+/* Botón de casa en el mapa (0.15.4): debajo de la lupa. Con casa,
+   vuela a ella y abre su tarjeta; sin casa, va a la pantalla de
+   misiones. La insignia se elige en CONFIGURACIÓN (contador / aviso /
+   nada, por defecto contador) y se guarda en localStorage; solo se
+   muestra si hay al menos 1 misión sin lugar. */
+var HOME_BADGE_KEY = 'misiones:home-badge';
+var homeBadge = 'contador';
+function loadHomeBadge() {
+  try {
+    var v = localStorage.getItem(HOME_BADGE_KEY);
+    if (v === 'contador' || v === 'aviso' || v === 'nada') homeBadge = v;
+  } catch (e) { /* Seguir con el contador. */ }
+}
+function saveHomeBadge() {
+  try { localStorage.setItem(HOME_BADGE_KEY, homeBadge); } catch (e) { /* Ignorar. */ }
+}
+function updateHomeButton() {
+  var badge = $('btn-home-badge');
+  if (!badge) return;
+  var n = placelessMissions().length;
+  if (n < 1 || homeBadge === 'nada') { badge.hidden = true; return; }
+  badge.hidden = false;
+  badge.classList.toggle('badge-aviso', homeBadge === 'aviso');
+  badge.textContent = homeBadge === 'aviso' ? '!' : (n > 99 ? '99+' : String(n));
+}
+function renderHomeBadgeSetting() {
+  var radios = document.querySelectorAll('input[name="home-badge"]');
+  for (var i = 0; i < radios.length; i++) radios[i].checked = radios[i].value === homeBadge;
+}
+function goHome() {
+  if (homeLocation) {
+    cameraFlying = true; /* El vuelo es de la app: la tarjeta no se cierra a mitad de camino. */
+    try {
+      var z = 15;
+      try { z = Math.max(15, map.getZoom() || 15); } catch (e) { z = 15; }
+      map.flyTo({ center: [homeLocation[0], homeLocation[1]], zoom: z });
+    } catch (e) { /* Seguir sin vuelo. */ }
+    openHomePopup();
+    return;
+  }
+  setView('misiones');
 }
 
 /* Misiones sin lugar: activas, visibles, sin coordenadas, con el filtro
@@ -4318,6 +4379,42 @@ function openHomePopup() {
     }
   }
   body.appendChild(listEl);
+  /* 0.15.4: las misiones sin lugar de otros tipos también se ven en
+     la tarjeta de Casa (antes vivían en la barra SIN LUGAR, que se
+     quita). */
+  var placeless = placelessMissions().filter(function (m) { return m.type !== 'casa'; });
+  if (placeless.length) {
+    var plTitle = document.createElement('span');
+    plTitle.className = 'home-card-section';
+    plTitle.textContent = 'SIN LUGAR';
+    body.appendChild(plTitle);
+    var plList = document.createElement('div');
+    plList.className = 'home-card-list';
+    placeless.slice(0, 4).forEach(function (m) {
+      var row = document.createElement('button');
+      row.type = 'button';
+      row.className = 'home-card-row';
+      var t = document.createElement('span');
+      t.textContent = m.title;
+      var xp = document.createElement('span');
+      xp.className = 'home-card-xp';
+      xp.textContent = '+' + displayXp(m) + ' XP';
+      row.appendChild(t);
+      row.appendChild(xp);
+      row.addEventListener('click', function () {
+        closeHomeCard();
+        selectMission(m.id, false, true);
+      });
+      plList.appendChild(row);
+    });
+    if (placeless.length > 4) {
+      var more = document.createElement('span');
+      more.className = 'home-card-empty';
+      more.textContent = 'Y ' + (placeless.length - 4) + ' MÁS EN SIN LUGAR';
+      plList.appendChild(more);
+    }
+    body.appendChild(plList);
+  }
   var hint = document.createElement('span');
   hint.className = 'map-card-desc';
   hint.textContent = 'PARA MOVER TU CASA: MANTÉN PRESIONADO EL MAPA EN EL NUEVO LUGAR Y ELIGE ESTABLECER CASA.';
@@ -4362,44 +4459,6 @@ function openHomePopup() {
   refreshOverlayState();
 }
 
-/* Listado colapsable de misiones sin lugar sobre el mapa (0.5.0): arriba
-   a la izquierda, donde no tapa los controles (que están a la derecha y
-   abajo a la izquierda). Colapsado es solo el encabezado con el conteo;
-   desplegado muestra título + XP por misión; tocar una abre su detalle.
-   Solo existe si hay misiones sin lugar. */
-function renderPlacelessPanel() {
-  var panel = $('placeless-panel');
-  if (!panel) return;
-  var list = placelessMissions();
-  panel.hidden = list.length === 0;
-  if (!list.length) return;
-  var count = $('placeless-count');
-  if (count) count.textContent = String(list.length);
-  var chev = $('placeless-chevron');
-  if (chev) chev.textContent = placelessOpen ? '▴' : '▾';
-  var ul = $('placeless-list');
-  if (!ul) return;
-  ul.hidden = !placelessOpen;
-  ul.innerHTML = '';
-  list.forEach(function (m) {
-    var li = document.createElement('li');
-    var btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = 'placeless-row';
-    var t = document.createElement('span');
-    t.className = 'placeless-row-title';
-    t.textContent = m.title;
-    var xp = document.createElement('span');
-    xp.className = 'placeless-row-xp';
-    xp.textContent = '+' + displayXp(m) + ' XP';
-    btn.appendChild(t);
-    btn.appendChild(xp);
-    btn.addEventListener('click', function () { selectMission(m.id, false, true); });
-    li.appendChild(btn);
-    ul.appendChild(li);
-  });
-}
-
 /* Geocodificación inversa: nombre real del punto tocado en el mapa
    (calle / lugar), nunca inventado; sin resultado se usa la coordenada. */
 function reverseGeocode(lng, lat, callback) {
@@ -4436,7 +4495,7 @@ function setHomeFromForm() {
   saveHome();
   closePinPlacedCard();
   renderMarkers();
-  renderPlacelessPanel();
+  updateHomeButton();
 
 }
 
@@ -5112,17 +5171,31 @@ function preloadSuggestions() {
    se pueden reordenar. Se dibuja en init() y cada vez que se abre el
    cajón (bug 0.3.0: antes solo se llamaba desde openSettings(), que no
    tiene quien la llame, y la lista nacía vacía). */
+/* Posición de una categoría entre las visibles (para las flechas
+   ↑/↓ de 0.15.4): moveCategory salta las ocultas, así que la primera
+   y la última visibles no pueden subir ni bajar. */
+function visibleCategoryIds() {
+  return categories.filter(function (c) { return !c.hidden; }).map(function (c) { return c.id; });
+}
+function isFirstVisibleCategory(id) { var v = visibleCategoryIds(); return v.length > 0 && v[0] === id; }
+function isLastVisibleCategory(id) { var v = visibleCategoryIds(); return v.length > 0 && v[v.length - 1] === id; }
 /* Lista de categorías en la sección EDITAR CATEGORÍA del cajón
    (0.15.3): vista normal con lápiz (nombre), principal (icono),
    paleta (color) y botón de icono; sin flechas, ojo ni ✕ a simple
-   vista. En modo REORGANIZAR: handle de arrastre (3 rayas), checkbox
-   de selección, principal que también selecciona, y conteo "N
-   MISIONES" en lugar de paleta/icono. Las ocultas van en su propia
-   sección OCULTAS, con MOSTRAR por fila (para editar una oculta hay
-   que mostrarla primero). */
+   vista. En modo REORGANIZAR: flechas ↑/↓ (0.15.4; antes handle de
+   arrastre de 3 rayas), checkbox de selección, principal que también
+   selecciona, y conteo "N MISIONES" en lugar de paleta/icono. Los
+   recuadros de las filas solo existen en modo REORGANIZAR (CSS
+   #cat-list.reorg). Las ocultas van en su propia sección OCULTAS, con
+   MOSTRAR por fila (para editar una oculta hay que mostrarla
+   primero). */
 function renderCategorySettings() {
   var list = $('cat-list');
   if (!list) return;
+  /* 0.15.4: la clase reorg marca el modo REORGANIZAR: los recuadros
+     de las filas (CSS) solo existen con ella; en vista normal la fila
+     va limpia. */
+  list.classList.toggle('reorg', !!categoryEditMode);
   list.innerHTML = '';
   var hiddenBox = $('cat-hidden');
   var hiddenList = $('cat-hidden-list');
@@ -5164,16 +5237,32 @@ function renderCategorySettings() {
     row.className = 'cat-row' + (catSelected[c.id] ? ' selected' : '');
     row.setAttribute('data-category-id', c.id);
     if (categoryEditMode) {
-      /* Modo REORGANIZAR: handle (arrastrar), checkbox (seleccionar),
-         principal (tocar también selecciona) y conteo de misiones. */
-      var handle = document.createElement('button');
-      handle.type = 'button';
-      handle.className = 'cat-drag-handle';
-      handle.innerHTML = ICON_DRAG;
-      handle.setAttribute('aria-label', 'Arrastrar para reordenar ' + c.name);
-      handle.title = 'Arrastrar para reordenar';
-      enableCatDrag(handle, row, c.id);
-      row.appendChild(handle);
+      /* Modo REORGANIZAR: flechas ↑/↓ (0.15.4), checkbox
+         (seleccionar), principal (tocar también selecciona) y conteo
+         de misiones. */
+      /* 0.15.4: flechas ↑/↓ en vez de arrastre (el drag con 3 rayas
+         falló en el iPhone real; moveCategory salta las ocultas). */
+      var order = document.createElement('div');
+      order.className = 'cat-row-order';
+      var up = document.createElement('button');
+      up.type = 'button';
+      up.className = 'cat-order-btn';
+      up.textContent = '↑';
+      up.setAttribute('aria-label', 'Subir ' + c.name);
+      up.title = 'Subir';
+      up.disabled = isFirstVisibleCategory(c.id);
+      up.addEventListener('click', function () { moveCategory(c.id, -1); });
+      var down = document.createElement('button');
+      down.type = 'button';
+      down.className = 'cat-order-btn';
+      down.textContent = '↓';
+      down.setAttribute('aria-label', 'Bajar ' + c.name);
+      down.title = 'Bajar';
+      down.disabled = isLastVisibleCategory(c.id);
+      down.addEventListener('click', function () { moveCategory(c.id, 1); });
+      order.appendChild(up);
+      order.appendChild(down);
+      row.appendChild(order);
       var sel = document.createElement('button');
       sel.type = 'button';
       sel.className = 'cat-select' + (catSelected[c.id] ? ' on' : '');
@@ -5196,8 +5285,10 @@ function renderCategorySettings() {
       count.textContent = n + (n === 1 ? ' MISIÓN' : ' MISIONES');
       row.appendChild(count);
     } else {
-      /* Vista normal: lápiz (nombre), principal (icono), paleta
-         (color), botón de icono. */
+      /* Vista normal (0.15.4): lápiz (nombre), icono, nombre, punto de
+         color, paleta (color), botón de icono — todo sin recuadro. La
+         zona central ya no es un botón: picar el nombre no hace nada
+         (el icono se cambia con su propio botón). */
       var pencil = document.createElement('button');
       pencil.type = 'button';
       pencil.className = 'cat-tool-btn cat-pencil-btn';
@@ -5206,13 +5297,11 @@ function renderCategorySettings() {
       pencil.title = 'Cambiar nombre';
       pencil.addEventListener('click', function () { openCategoryEditor(c.id, 'name'); });
       row.appendChild(pencil);
-      var main2 = document.createElement('button');
-      main2.type = 'button';
+      var main2 = document.createElement('div');
       main2.className = 'cat-row-main';
       main2.innerHTML = '<span class="cat-row-icon">' + categoryIcon(c.id) + '</span>' +
         '<span class="cat-row-name">' + esc(c.name) + '</span>' +
         '<span class="cat-row-color" style="background:' + esc(c.color) + '"></span>';
-      main2.addEventListener('click', function () { openIconPicker(c.id); });
       row.appendChild(main2);
       var palette = document.createElement('button');
       palette.type = 'button';
@@ -5275,7 +5364,7 @@ var ICON_EYE = ICON_OPEN + '<path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6-10-6-
    imagen (cambiar icono). */
 var ICON_PENCIL = ICON_OPEN + '<path d="M4 20l1-4L16.5 4.5a2.1 2.1 0 0 1 3 3L8 19l-4 1z"/>' + ICON_CLOSE;
 var ICON_PALETTE = ICON_OPEN + '<path d="M12 3a9 9 0 1 0 0 18c1.4 0 2-1 1.4-2.4-.6-1.6.5-2.6 2.1-2.6H17a4 4 0 0 0 4-4c0-5-4-9-9-9z"/><circle cx="7.5" cy="11.5" r="1.1" fill="currentColor" stroke="none"/><circle cx="11" cy="7.5" r="1.1" fill="currentColor" stroke="none"/><circle cx="15" cy="9.5" r="1.1" fill="currentColor" stroke="none"/>' + ICON_CLOSE;
-var ICON_DRAG = ICON_OPEN + '<path d="M5 8h14M5 12h14M5 16h14"/>' + ICON_CLOSE;
+var ICON_TRASH = ICON_OPEN + '<path d="M4 7h16"/><path d="M9 7V5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/><path d="M6 7l1 13a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1l1-13"/><path d="M10 11v6M14 11v6"/>' + ICON_CLOSE;
 var ICON_CHECK = ICON_OPEN + '<path d="M4 12.5l5 5L20 6.5"/>' + ICON_CLOSE;
 var ICON_IMAGE = ICON_OPEN + '<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="1.6"/><path d="M4 18l5-5 3 3 4-4 4 4"/>' + ICON_CLOSE;
 var ICON_EYE_OFF = ICON_OPEN + '<path d="M9.9 4.2A9.5 9.5 0 0 1 12 4c6.5 0 10 8 10 8a17 17 0 0 1-2.2 3.2M6 6.5A16.6 16.6 0 0 0 2 12s3.5 8 10 8c1.4 0 2.7-.4 3.9-1"/><path d="m3 3 18 18"/>' + ICON_CLOSE;
@@ -5354,80 +5443,6 @@ function deleteCategory(id) {
      eliminación borra también sus misiones. */
   askDeleteCategories([id]);
 }
-/* Arrastre para reordenar (0.15.3): desde el handle de 3 rayas, con
-   Pointer Events (ratón y táctil). La fila sigue al puntero y se
-   intercambia en vivo con la de su posición; al soltar se guarda el
-   orden. Las ocultas conservan su sitio relativo. */
-function catRowIndexInList(row) {
-  var list = $('cat-list');
-  if (!list) return -1;
-  var rows = list.querySelectorAll('.cat-row');
-  for (var i = 0; i < rows.length; i++) { if (rows[i] === row) return i; }
-  return -1;
-}
-function moveCategoryTo(id, newVisibleIndex) {
-  var visible = categories.filter(function (c) { return !c.hidden; });
-  if (newVisibleIndex < 0) newVisibleIndex = 0;
-  if (newVisibleIndex >= visible.length) newVisibleIndex = visible.length - 1;
-  var cur = -1;
-  for (var i = 0; i < visible.length; i++) { if (visible[i].id === id) { cur = i; break; } }
-  if (cur < 0 || cur === newVisibleIndex) return;
-  var item = visible[cur];
-  visible.splice(cur, 1);
-  visible.splice(newVisibleIndex, 0, item);
-  var vi = 0;
-  categories = categories.map(function (c) {
-    if (c.hidden) return c;
-    return visible[vi++];
-  });
-  saveCategories();
-  renderCategorySettings();
-  renderAll();
-}
-function enableCatDrag(handle, row, id) {
-  handle.addEventListener('pointerdown', function (e) {
-    e.preventDefault();
-    var list = $('cat-list');
-    if (!list || !row.parentNode) return;
-    var startIdx = catRowIndexInList(row);
-    if (startIdx < 0) return;
-    var rowH = row.offsetHeight || 48;
-    var drag = { id: id, row: row, startY: e.clientY, startIdx: startIdx };
-    row.classList.add('dragging');
-    try { handle.setPointerCapture(e.pointerId); } catch (err) { /* Seguir. */ }
-    var onMove = function (ev) {
-      var dy = ev.clientY - drag.startY;
-      drag.row.style.transform = 'translateY(' + dy + 'px)';
-      var rows = list.querySelectorAll('.cat-row');
-      var curIdx = catRowIndexInList(drag.row);
-      var rect = list.getBoundingClientRect();
-      var target = Math.floor((ev.clientY - rect.top) / rowH);
-      if (target < 0) target = 0;
-      if (target > rows.length - 1) target = rows.length - 1;
-      if (target !== curIdx && rows[target]) {
-        if (target < curIdx) list.insertBefore(drag.row, rows[target]);
-        else list.insertBefore(drag.row, rows[target].nextSibling);
-        /* La fila queda en su hueco nuevo; el arrastre sigue desde ahí. */
-        drag.startY = ev.clientY;
-        drag.row.style.transform = '';
-      }
-    };
-    var onUp = function () {
-      handle.removeEventListener('pointermove', onMove);
-      handle.removeEventListener('pointerup', onUp);
-      handle.removeEventListener('pointercancel', onUp);
-      drag.row.style.transform = '';
-      drag.row.classList.remove('dragging');
-      var finalIdx = catRowIndexInList(drag.row);
-      if (finalIdx !== drag.startIdx) moveCategoryTo(drag.id, finalIdx);
-      else renderCategorySettings();
-    };
-    handle.addEventListener('pointermove', onMove);
-    handle.addEventListener('pointerup', onUp);
-    handle.addEventListener('pointercancel', onUp);
-  });
-}
-
 /* Categoría para una misión importada (0.5.0): si la categoría de la
    lista de Tasks o del calendario fue eliminada, NO se recrea: la
    misión va a Misiones Principales. */
@@ -6029,7 +6044,7 @@ function initMap() {
     fetchPois(true);
     renderPlaceLayer(); /* 0.11.0: capa del catálogo al cargar el mapa. */
     /* Al mover el mapa más de 3 km, recargar los POIs de la zona nueva. */
-    map.on('moveend', function () { fetchPois(false); renderPlaceLayer(); renderPlacesList(); });
+    map.on('moveend', function () { fetchPois(false); renderPlaceLayer(); });
     /* Misiones con lugar pero sin coordenadas (p. ej. la geocodificación
        falló cuando se guardaron): intentar ubicarlas ahora que hay mapa
        y llave, en secuencia para no saturar la API, para que también
@@ -6068,6 +6083,13 @@ function initMap() {
      que aparezcan las que entran en vista y desaparezcan las que salen). */
   ['move', 'zoom', 'rotate', 'resize'].forEach(function (ev) {
     map.on(ev, positionMapCards);
+  });
+  /* 0.15.4: el vuelo de la app terminó (ver cameraFlying): las fichas
+     ya pueden cerrarse si su pin quedó fuera de la pantalla. Se registra
+     ANTES del moveend de renderMapCards para que el re-posicionado de
+     ese mismo moveend ya vea la bandera limpia. */
+  map.on('moveend', function () {
+    if (cameraFlying) { cameraFlying = false; positionMapCards(); }
   });
   map.on('moveend', renderMapCards);
   map.on('zoomend', renderMapCards);
@@ -6209,6 +6231,36 @@ var mapCards = {}; /* id de misión -> elemento de tarjeta sobre el mapa */
    El botón circular "+" ocupa la esquina inferior derecha: si la
    tarjeta cae sobre su banda, se sube por encima de él. Sin medidas
    reales (jsdom) no se toca nada: el drive headless lo verifica. */
+/* 0.15.4: ¿el pin está a la vista? En vista inclinada getBounds() se
+   infla (el frustum proyectado sobre el suelo se estira hacia el
+   horizonte), así que se decide por la posición del pin EN PANTALLA
+   (map.project). Margen: el pin puede asomar un poco fuera sin que la
+   tarjeta desaparezca. Detrás de la cámara la proyección sale
+   reflejada: se detecta con el viaje de vuelta — unproject del punto
+   proyectado debe devolver (casi) el mismo punto. */
+var CARD_SCREEN_MARGIN = 80;
+var cameraFlying = false; /* Un vuelo de la app (flyTo) está en curso: las fichas no se cierran a mitad del vuelo. */
+function pinOnScreen(lng, lat) {
+  if (!map) return false;
+  var p = null;
+  try { p = map.project([lng, lat]); } catch (e) { return false; }
+  if (!p || !isFinite(p.x) || !isFinite(p.y)) return false;
+  var w = window.innerWidth || 0, h = window.innerHeight || 0;
+  try {
+    var cv = map.getCanvas ? map.getCanvas() : null;
+    if (cv && cv.clientWidth) w = cv.clientWidth;
+    if (cv && cv.clientHeight) h = cv.clientHeight;
+  } catch (e) { /* Seguir con la ventana. */ }
+  var m = CARD_SCREEN_MARGIN;
+  if (p.x < -m || p.x > w + m || p.y < -m || p.y > h + m) return false;
+  try {
+    var back = map.unproject([p.x, p.y]);
+    if (!back) return false;
+    if (Math.abs(back.lng - lng) > 0.05 || Math.abs(back.lat - lat) > 0.05) return false;
+  } catch (e) { return false; }
+  return true;
+}
+
 function clampMapCard(el, x, top) {
   var layer = $('map-cards');
   var r = layer ? layer.getBoundingClientRect() : null;
@@ -6255,6 +6307,12 @@ function clampMapCard(el, x, top) {
    positionMapCards en cada movimiento del mapa. */
 function positionHomeCard() {
   if (!homeCard || !map || !homeLocation) return;
+  /* 0.15.4: si el pin sale de la pantalla, la ficha se cierra (no se
+     queda flotando); salvo durante un vuelo de la app. */
+  if (!pinOnScreen(homeLocation[0], homeLocation[1])) {
+    if (!cameraFlying) closeHomeCard();
+    return;
+  }
   var p = null;
   try { p = map.project([homeLocation[0], homeLocation[1]]); } catch (e) { p = null; }
   if (!p) return;
@@ -6269,8 +6327,6 @@ function renderMapCards() {
     if (old && old.parentNode) old.parentNode.removeChild(old);
   });
   mapCards = {};
-  var bounds = null;
-  try { bounds = map.getBounds(); } catch (e) { bounds = null; }
   var zoom = MIN_CARD_ZOOM;
   try { zoom = map.getZoom(); } catch (e) { zoom = MIN_CARD_ZOOM; }
   if (zoom < MIN_CARD_ZOOM) return; /* Alejado: sin tarjetas (0.0.17). */
@@ -6284,7 +6340,9 @@ function renderMapCards() {
     if (schedCard === 'far') return;
     /* 0.1.1: la leyenda filtra también el mapa (igual que los pines). */
     if (filter !== 'todas' && m.type !== filter) return;
-    if (bounds && !bounds.contains([m.lng, m.lat])) return;
+    /* 0.15.4: a la vista por posición en pantalla del pin (pinOnScreen),
+       no por límites: en vista inclinada los límites se inflan. */
+    if (!pinOnScreen(m.lng, m.lat)) return;
     var el = document.createElement('div');
     el.className = 'map-card' + (schedCard === 'soon' ? ' scheduled-soon' : '');
     el.style.borderLeftColor = schedCard === 'soon' ? '#3d3d3d' : categoryColor(m.type);
@@ -6357,8 +6415,6 @@ function positionMapCards() {
   if (!layer || !map) return;
   var zoom = MIN_CARD_ZOOM;
   try { zoom = map.getZoom(); } catch (e) { zoom = MIN_CARD_ZOOM; }
-  var bounds = null;
-  try { bounds = map.getBounds(); } catch (e) { bounds = null; }
   var placed = []; /* anclas ya puestas, para no tapar una tarjeta con otra */
   Object.keys(mapCards).forEach(function (id) {
     var m = getMission(id);
@@ -6369,8 +6425,11 @@ function positionMapCards() {
     if (isCategoryHidden(m.type)) { el.style.display = 'none'; return; }
     /* Al alejar (zoom < 12) o fuera de la zona visible, la tarjeta se
        oculta (0.0.17): antes se quedaba puesta aunque el pin ya no se
-       viera, y al alejar mucho se seguían viendo todas. */
-    if (zoom < MIN_CARD_ZOOM || (bounds && !bounds.contains([m.lng, m.lat]))) { el.style.display = 'none'; return; }
+       viera, y al alejar mucho se seguían viendo todas. 0.15.4: la zona
+       visible se decide por la posición en pantalla del pin
+       (pinOnScreen), no por los límites: en vista inclinada los límites
+       se inflan y la tarjeta se quedaba pegada. */
+    if (zoom < MIN_CARD_ZOOM || !pinOnScreen(m.lng, m.lat)) { el.style.display = 'none'; return; }
     var p = map.project([m.lng, m.lat]);
     var x = p.x, top = p.y - 14; /* anclada encima de su pin */
     var tries = 0;
@@ -6385,6 +6444,7 @@ function positionMapCards() {
   });
   positionHomeCard();
   positionPlaceCard(); /* 0.15.2: la ficha de lugar/encargo sigue a su pin. */
+  positionEventCard(); /* 0.15.4: la tarjeta de evento también sigue a su pin (y se cierra si sale de la pantalla). */
 }
 
 /* Ficha de misión estilo GTA al tocar un pin (8 dic 2026, pedido de Alex):
@@ -6403,7 +6463,7 @@ function refreshOverlayState() {
   var mapShown = isWideLayout() || currentView === 'mapa';
   var open = !$('mission-form-wrap').hidden ||
     !$('mission-panel').hidden ||
-    (mapShown && (!!currentPopup || !!homeCard || !!pinPlacedCard || !!placeCard));
+    (mapShown && (!!currentPopup || !!homeCard || !!pinPlacedCard || !!placeCard || !!eventCard));
   app.classList.toggle('overlay-open', open);
 }
 
@@ -6411,6 +6471,7 @@ function closeMissionPopup() {
   if (currentPopup) { currentPopup.remove(); currentPopup = null; }
   closeHomeCard();
   closePlaceCard(); /* 0.15.2: la ficha de lugar/encargo también se cierra aquí. */
+  closeEventCard(); /* 0.15.4: la tarjeta de evento también se cierra aquí. */
   refreshOverlayState();
 }
 
@@ -8239,7 +8300,7 @@ function renderAll() {
   renderFilters();
   renderList();
   renderMarkers();
-  renderPlacelessPanel(); /* 0.5.0: listado de misiones sin lugar sobre el mapa. */
+  updateHomeButton(); /* 0.15.4: insignia del botón de casa. */
   updateSuggestionBadges(); /* 0.2.0: borrar/completar una misión puede volver a dejar su sugerencia pendiente. */
 }
 
@@ -8294,6 +8355,7 @@ function init() {
   loadTeams(); /* 0.13.0: equipos de prueba, por usuario. */
   loadRejectedEvents(); /* 0.13.0: eventos descubiertos rechazados, por usuario. */
   loadHome(); /* 0.5.0: casa del usuario que entra (invitado o sesión). */
+  loadHomeBadge(); /* 0.15.4: insignia del botón de casa. */
   /* Misiones con lugar pero sin coordenadas (creadas antes del
      geocodificado, o con geocodificado fallido): ubicarlas en
      secuencia para que tengan pin y tarjeta en el mapa. */
@@ -8303,14 +8365,6 @@ function init() {
   loadPlaces(); /* 0.11.0: catálogo local, sin llave ni red externa. */
   loadEvents(); /* 0.13.0: eventos de ejemplo (JSON local, sin IA). */
   if (demoModeOn) seedDemoTeams(); /* 0.13.0: equipos de prueba al arrancar con demo. */
-  /* Buscador del catálogo (0.11.0): filtra la lista del drawer por texto. */
-  var placesSearchInput = $('places-search');
-  if (placesSearchInput) {
-    placesSearchInput.addEventListener('input', function () {
-      placeSearch = placesSearchInput.value || '';
-      renderPlacesList();
-    });
-  }
   renderUserBox();
   renderAll();
   initMap();
@@ -8351,13 +8405,18 @@ function init() {
   if (searchCloseBtn) searchCloseBtn.addEventListener('click', closePlaceSearch);
   var searchInput = $('place-search-input');
   if (searchInput) searchInput.addEventListener('input', onPlaceSearchInput);
-  /* Listado de misiones sin lugar (0.5.0): el encabezado colapsa y
-     despliega la lista sobre el mapa. */
-  var placelessToggle = $('btn-placeless-toggle');
-  if (placelessToggle) placelessToggle.addEventListener('click', function () {
-    placelessOpen = !placelessOpen;
-    renderPlacelessPanel();
-  });
+  /* Botón de casa (0.15.4): vuela a la casa y abre su tarjeta (o va
+     a la pantalla de misiones si no hay casa). */
+  var homeBtn = $('btn-home');
+  if (homeBtn) homeBtn.addEventListener('click', goHome);
+  var homeBadgeRadios = document.querySelectorAll('input[name="home-badge"]');
+  for (var i = 0; i < homeBadgeRadios.length; i++) {
+    homeBadgeRadios[i].addEventListener('change', function () {
+      var v = document.querySelector('input[name="home-badge"]:checked');
+      if (v) { homeBadge = v.value; saveHomeBadge(); updateHomeButton(); }
+    });
+  }
+  renderHomeBadgeSetting();
   /* Selector de estilo del mapa (oscuro / calles / satélite): el estilo
      elegido se guarda y se recuerda al reabrir. El botón de capas
      abre/cierra el menú; al elegir un estilo el menú se cierra. */

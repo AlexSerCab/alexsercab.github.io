@@ -5,7 +5,7 @@
 
 'use strict';
 
-var CACHE_NAME = 'misiones-v0.15.3'; /* 0.15.3 (10 dic 2026): menú contraíble + acordeón con CONFIGURACIÓN (sin DIAGNÓSTICO GPS), POIs mezclados con un control por tipo, descubrimiento con foto tenue de fondo y ACEPTAR/RECHAZAR, menú portrait corto con 16 px de margen, editor de categorías con REORGANIZAR (selección múltiple, arrastre, OCULTAR/ELIMINAR con aviso). */
+var CACHE_NAME = 'misiones-v0.15.4'; /* 0.15.4 (10 dic 2026): editor de categorías sin recuadros en vista normal y con flechas ↑/↓ (sin arrastre) + ojo/bote en REORGANIZAR, Descubrimientos con tarjeta de evento al picar la fila o el pin, tarjetas que se cierran al salir de la pantalla (posición en pantalla, no límites), filtro de POIs que oculta círculos y encargos, botón de casa bajo la lupa con insignia en CONFIGURACIÓN, menú sin búsqueda de POIs. */
 var APP_SHELL = [
   './',
   './index.html',

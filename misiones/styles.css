@@ -463,6 +463,52 @@ button { cursor: pointer; }
 .btn-search-place svg { width: 20px; height: 20px; display: block; }
 .btn-search-place:active { background: var(--xp); color: #000; }
 
+/* Botón de casa (0.15.4): mismo botón redondo que centrar y lupa, en
+   la misma columna de la derecha, debajo de la lupa (la lupa termina
+   a ~200 px desde arriba: 166 + 34 de alto; la casa va a 210 px). */
+.btn-home {
+  position: absolute;
+  top: 210px;
+  right: 10px;
+  z-index: 3;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  background: rgba(11, 8, 18, 0.92);
+  border: 2px solid var(--xp);
+  color: #ffd60a;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  padding: 0;
+}
+.btn-home svg { width: 20px; height: 20px; display: block; }
+.btn-home:active { background: var(--xp); color: #000; }
+/* Insignia del botón de casa (0.15.4): círculo con el conteo de
+   misiones sin lugar (o "!" rosa en modo aviso), mismo estilo que la
+   lupa y centrar GPS. */
+.btn-home-badge {
+  position: absolute;
+  top: -7px;
+  right: -7px;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: rgba(11, 8, 18, 0.92);
+  border: 2px solid var(--xp);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 900;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+}
+.btn-home-badge[hidden] { display: none; }
+.btn-home-badge.badge-aviso { background: var(--sunset); border-color: var(--sunset); }
+
 /* Pin Casa (0.5.0): casa amarilla, más grande que un pin normal (34 px
    frente a 28 px) para que se distinga como el lugar tranquilo donde se
    juntan las misiones sin lugar. Icono oscuro sobre amarillo. */
@@ -474,83 +520,9 @@ button { cursor: pointer; }
 }
 .map-pin.home-pin svg { width: 20px; height: 20px; }
 
-/* Listado de misiones sin lugar sobre el mapa (0.5.0): arriba a la
-   izquierda, donde no tapa los controles (derecha y abajo a la
-   izquierda). Colapsado es solo el encabezado con el conteo; desplegado
-   muestra la lista con scroll (máx. 180 px) para no tapar el mapa.
-   Por encima de las tarjetas (z-index 1) y por debajo de las hojas
-   (960) y de la barra de búsqueda (9). */
-.placeless-panel {
-  position: absolute;
-  top: 12px;
-  left: 12px;
-  z-index: 5;
-  width: min(240px, 62%);
-  background: rgba(11, 8, 18, 0.94);
-  border: 2px solid var(--line);
-  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.5);
-}
-.placeless-head {
-  width: 100%;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-height: 40px;
-  padding: 8px 10px;
-  background: transparent;
-  border: none;
-  color: #fff;
-  font-size: 13px;
-  font-weight: 900;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  cursor: pointer;
-}
-.placeless-head-icon { flex: none; width: 20px; height: 20px; display: flex; color: #ffd60a; }
-.placeless-head-icon svg { width: 20px; height: 20px; display: block; }
-.placeless-head-title { flex: 1; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.placeless-count {
-  flex: none;
-  min-width: 22px;
-  height: 22px;
-  padding: 0 6px;
-  border-radius: 999px;
-  background: var(--sunset);
-  color: #fff;
-  font-size: 12px;
-  font-weight: 900;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-.placeless-chevron { flex: none; color: var(--muted); font-size: 14px; }
-.placeless-list {
-  list-style: none;
-  margin: 0;
-  padding: 0 6px 6px;
-  max-height: 180px;
-  overflow-y: auto;
-}
-.placeless-row {
-  width: 100%;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 8px 6px;
-  background: transparent;
-  border: none;
-  border-top: 1px solid var(--line);
-  color: #fff;
-  font-size: 13px;
-  text-align: left;
-  cursor: pointer;
-}
-.placeless-row-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-transform: uppercase; letter-spacing: 0.02em; }
-.placeless-row-xp { flex: none; color: var(--xp); font-size: 12px; font-weight: 900; white-space: nowrap; }
-
 /* Barra de búsqueda de lugar (0.5.0): arriba del mapa, a lo ancho
-   menos la columna de controles de la derecha (56 px). Por encima del
-   listado de misiones sin lugar (z-index 9 > 5) mientras se busca. */
+   menos la columna de controles de la derecha (56 px). Por encima de
+   las tarjetas (z-index 9) mientras se busca. */
 .place-search {
   position: absolute;
   top: 12px;
@@ -925,6 +897,9 @@ button { cursor: pointer; }
   white-space: nowrap;
 }
 .home-card-list { display: flex; flex-direction: column; gap: 2px; margin-top: 2px; }
+/* 0.15.4: encabezado de la sección SIN LUGAR dentro de la tarjeta de
+   Casa (misiones sin lugar de otros tipos). */
+.home-card-section { display: block; margin-top: 8px; font-size: 12px; font-weight: 900; letter-spacing: 0.04em; color: var(--muted); }
 .home-card-row {
   display: flex;
   align-items: center;
@@ -1310,58 +1285,6 @@ button { cursor: pointer; }
 }
 
 /* ---------- Catálogo de lugares (0.11.0) ---------- */
-/* Lista dentro del drawer, sección LUGARES: buscador, filtros por tipo
-   CON CONTADOR y filas con nombre, tipo y distancia. Mismo estilo que
-   los interruptores de POI: chips pequeños, rosa sólido al activar. */
-.places-catalog { margin-top: 12px; border-top: 2px solid var(--line); padding-top: 10px; }
-
-.places-catalog h4 {
-  font-size: 12px;
-  letter-spacing: 0.08em;
-  color: var(--muted);
-  margin: 0 0 6px;
-}
-
-.places-search {
-  width: 100%;
-  background: var(--panel-2);
-  color: var(--text);
-  border: 2px solid var(--line);
-  padding: 8px 10px;
-  font-size: 13px;
-  text-transform: uppercase;
-  margin-bottom: 8px;
-}
-
-.places-filters {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin-bottom: 8px;
-}
-
-.place-filter {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  background: var(--panel-2);
-  color: var(--text);
-  border: 2px solid var(--line);
-  padding: 5px 8px;
-  font-size: 10px;
-  font-weight: 900;
-  text-transform: uppercase;
-  letter-spacing: 0.03em;
-  cursor: pointer;
-}
-
-.place-filter.active {
-  border-color: var(--vice-pink);
-  box-shadow: 0 0 8px rgba(255, 45, 120, 0.35);
-}
-
-.place-filter:not(.active) { opacity: 0.55; }
-
 .place-count {
   background: var(--vice-pink);
   color: #fff;
@@ -1372,51 +1295,6 @@ button { cursor: pointer; }
 }
 
 .place-filter:not(.active) .place-count { background: var(--muted); }
-
-.places-list {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  max-height: 260px;
-  overflow-y: auto;
-}
-
-.place-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  width: 100%;
-  background: var(--panel-2);
-  color: var(--text);
-  border: 2px solid transparent;
-  padding: 7px 8px;
-  font-size: 12px;
-  text-align: left;
-  cursor: pointer;
-}
-
-.place-row-dot {
-  width: 10px;
-  height: 10px;
-  border-radius: 50%;
-  flex: none;
-}
-
-.place-row-name {
-  font-weight: 700;
-  text-transform: uppercase;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  flex: 1;
-}
-
-.place-row-meta {
-  color: var(--muted);
-  font-size: 11px;
-  text-transform: uppercase;
-  white-space: nowrap;
-}
 
 /* Ficha del lugar: foto cuando existe + etiqueta del encargo que le
    corresponde (informativa; el flujo llega en la 0.12.0/0.14.0). */
@@ -2277,7 +2155,6 @@ button { cursor: pointer; }
 .import-auth-gate .hint { margin-bottom: 10px; }
 
 /* ---------- Editor de categoría (0.6.0) ---------- */
-.cat-edit-mode-btn { margin-bottom: 10px; }
 /* En modo edición la fila principal se marca en rosa, para que se vea
    que tocarla edita en vez de abrir el selector de icono. */
 .cat-row.editing .cat-row-main { border-color: var(--sunset); }
@@ -2640,6 +2517,7 @@ button { cursor: pointer; }
   display: flex;
   gap: 10px;
   align-items: flex-start;
+  cursor: pointer; /* 0.15.4: picar la fila vuela al evento y abre su tarjeta. */
 }
 .discovery-cost {
   flex: none;
@@ -2850,10 +2728,8 @@ button { cursor: pointer; }
      del botón + 12 px de separación). */
   .mapboxgl-ctrl-bottom-left,
   .mapboxgl-ctrl-bottom-right { bottom: 152px; }
-  /* El listado de misiones sin lugar y la barra de búsqueda bajan
-     debajo del ☰ flotante (top: 12 px, 44 px de alto + 12 px de
-     separación), para que no queden tapados por él. */
-  .placeless-panel { top: 68px; }
+  /* La barra de búsqueda baja debajo del ☰ flotante (top: 12 px, 44 px
+     de alto + 12 px de separación), para que no quede tapada por él. */
   .place-search { top: 68px; }
 }
 
@@ -3018,12 +2894,12 @@ button { cursor: pointer; }
   .map-style { right: 404px; }
   .btn-center-gps { right: 404px; }
   .btn-search-place { right: 404px; }
+  .btn-home { right: 404px; }
   .btn-new-mission { right: 404px; bottom: 12px; }
   /* Elementos superiores del mapa: se despejan de la píldora del rail
      (izquierda, 100 px) y del panel derecho (derecha, 404 px). Los
      botones de ruta se centran sobre el mapa visible, no sobre toda
      la ventana. */
-  .placeless-panel { left: 100px; }
   .place-search { left: 100px; right: 448px; }
   /* 0.15.2: la píldora NAVEGAR está eliminada; solo CANCELAR RUTA se
      centra sobre el mapa visible. */
@@ -3043,6 +2919,7 @@ button { cursor: pointer; }
   #app.panel-collapsed .map-style { right: 10px; top: 132px; }
   #app.panel-collapsed .btn-center-gps { right: 10px; top: 178px; }
   #app.panel-collapsed .btn-search-place { right: 10px; top: 222px; }
+  #app.panel-collapsed .btn-home { right: 10px; top: 266px; }
   #app.panel-collapsed .btn-new-mission { right: 12px; }
   #app.panel-collapsed .place-search { right: 56px; }
   #app.panel-collapsed .btn-cancel-route { left: 50%; }
@@ -3133,6 +3010,20 @@ button { cursor: pointer; }
   mask-image: linear-gradient(to right, rgba(0, 0, 0, 1) 0%, rgba(0, 0, 0, 0.55) 55%, rgba(0, 0, 0, 0) 100%);
   pointer-events: none;
 }
+/* Tarjeta de evento (0.15.4): misma .map-card que lugar/encargo, con
+   la foto del lugar de fondo muy tenue (estilo B, como la fila). */
+.event-card { overflow: hidden; }
+.event-photo {
+  position: absolute;
+  inset: 0;
+  background-size: cover;
+  background-position: center;
+  opacity: 0.14;
+  -webkit-mask-image: linear-gradient(to right, rgba(0, 0, 0, 1) 0%, rgba(0, 0, 0, 0.55) 55%, rgba(0, 0, 0, 0) 100%);
+  mask-image: linear-gradient(to right, rgba(0, 0, 0, 1) 0%, rgba(0, 0, 0, 0.55) 55%, rgba(0, 0, 0, 0) 100%);
+  pointer-events: none;
+}
+.event-card .map-card-body { position: relative; }
 .discovery-content {
   position: relative;
   display: flex;
@@ -3144,38 +3035,45 @@ button { cursor: pointer; }
 .discovery-content .mission-popup-actions { flex-direction: row; gap: 8px; }
 .discovery-content .mission-popup-actions .btn { flex: 1 1 0; min-width: 0; }
 
-/* --- Editor de categorías (0.15.3): vista normal con lápiz/paleta/
-   icono; modo REORGANIZAR con handle, checkbox, conteo y barra de
-   OCULTAR/ELIMINAR + contador; aviso de eliminar con CANCELAR rosa. --- */
-.cat-reorg-bar { margin-bottom: 10px; }
+/* --- Editor de categorías (0.15.4): vista normal con lápiz/paleta/
+   icono SIN recuadros (la fila va limpia; los recuadros solo existen
+   en modo REORGANIZAR, #cat-list.reorg, como marcadores de
+   selección); modo REORGANIZAR con flechas ↑/↓, checkbox, conteo y
+   barra de ojo/bote + contador debajo; aviso de eliminar con
+   CANCELAR rosa. --- */
+.cat-reorg-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 10px; }
+.cat-edit-mode-btn { margin-bottom: 0; }
 .cat-reorg-actions {
   display: flex;
   align-items: center;
   gap: 8px;
-  margin-top: 8px;
-  flex-wrap: wrap;
 }
 .cat-reorg-actions[hidden] { display: none; }
-.cat-sel-count { font-size: 11px; font-weight: 900; color: var(--muted); letter-spacing: 0.04em; }
-.cat-reorg-actions .btn:disabled { opacity: 0.45; cursor: not-allowed; }
-.cat-row.selected .cat-row-main { border-color: var(--sunset); }
-.cat-row > .cat-tool-btn { flex: none; }
-.cat-drag-handle {
+/* 0.15.4: ojo (ocultar) y bote (eliminar) como iconos, para que quepan
+   al lado de TERMINAR en la misma fila. */
+.cat-reorg-icon-btn {
+  width: 34px;
+  height: 34px;
   flex: none;
-  align-self: center;
-  width: 28px;
+  background: var(--panel-2);
+  border: 2px solid var(--line);
+  color: var(--text);
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  background: none;
-  border: none;
-  color: var(--muted);
-  cursor: grab;
-  touch-action: none;
   padding: 0;
 }
-.cat-drag-handle svg { width: 18px; height: 18px; display: block; }
-.cat-row.dragging { opacity: 0.85; box-shadow: 0 4px 14px rgba(0, 0, 0, 0.18); position: relative; z-index: 2; }
+.cat-reorg-icon-btn svg { width: 18px; height: 18px; display: block; }
+.cat-sel-count { flex: 1 1 100%; font-size: 11px; font-weight: 900; color: var(--muted); letter-spacing: 0.04em; }
+.cat-sel-count[hidden] { display: none; }
+.cat-reorg-actions .btn:disabled { opacity: 0.45; cursor: not-allowed; }
+/* 0.15.4: en vista normal la fila va LIMPIA, sin recuadros (ni el
+   principal ni las herramientas llevan caja); los recuadros solo
+   existen en modo REORGANIZAR. */
+#cat-list:not(.reorg) .cat-row-main { background: none; border-color: transparent; }
+#cat-list:not(.reorg) .cat-tool-btn { background: none; border-color: transparent; }
+.cat-row.selected .cat-row-main { border-color: var(--sunset); }
+.cat-row > .cat-tool-btn { flex: none; }
 .cat-select {
   flex: none;
   align-self: center;
