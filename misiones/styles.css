@@ -264,16 +264,17 @@ button { cursor: pointer; }
 }
 .view-head .view-title { margin-bottom: 0; }
 
-/* Botón flotante `>` para reabrir el panel derecho (0.15.0): solo en
-   ≥ 768 px y solo con el panel contraído (lo decide setView con el
-   atributo hidden). Círculo en el borde derecho del mapa, centrado
-   verticalmente; por encima del aviso (z-index 70 > 60) para que
-   nunca quede tapado por él. */
+/* Botón flotante post-it para reabrir el panel derecho (0.15.0, icono
+   v4 en la 0.15.2, APROBADO por Alex 10 dic 2026): solo en ≥ 768 px y
+   solo con el panel contraído (lo decide setView con el atributo
+   hidden). Arriba a la derecha, ENCIMA de los botones + / − del zoom
+   (la columna de controles baja 56 px con el panel contraído, ver el
+   media query de abajo). Círculo en la esquina, por encima del aviso
+   (z-index 70 > 60) para que nunca quede tapado por él. */
 .panel-reopen {
   position: fixed;
   right: 12px;
-  top: 50%;
-  transform: translateY(-50%);
+  top: 12px;
   z-index: 70;
   display: none;
   width: 44px;
@@ -284,12 +285,14 @@ button { cursor: pointer; }
   border: 2px solid var(--line);
   border-radius: 50%;
   color: var(--text);
-  font-size: 22px;
-  font-weight: 900;
-  line-height: 1;
   padding: 0;
 }
+.panel-reopen svg { width: 24px; height: 24px; display: block; }
 .panel-reopen:active { background: var(--sunset); color: #000; }
+
+/* Mientras se navega, la barra de navegación ocupa la esquina superior
+   derecha: el post-it se esconde para no flotar encima de ella. */
+#app.navigating .panel-reopen { display: none; }
 
 /* 0.15.1: los avisos ya no flotan sobre el mapa (ver .inline-note y
    #map-error arriba). El botón de reintento de Google vive en PERFIL
@@ -651,36 +654,10 @@ button { cursor: pointer; }
 }
 .btn-cancel-route:active { background: var(--sunset); }
 
-/* Botón flotante para entrar al modo navegación (0.3.0, aprobado por
-   Alex 8 dic 2026): píldora rosa sólida, arriba al centro debajo de
-   CANCELAR RUTA (top 60 px: 12 + 40 de alto + 8 de separación), z-index
-   7 como el de cancelar. Solo existe mientras hay ruta dibujada y no
-   se está navegando: se muestra en drawRoute y se esconde en
-   clearRoute y al entrar a navegar. */
-.btn-navigate {
-  position: absolute;
-  top: 60px;
-  left: 50%;
-  transform: translateX(-50%);
-  z-index: 7;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-height: 40px;
-  padding: 8px 20px;
-  background: var(--sunset);
-  border: none;
-  border-radius: 999px;
-  color: #fff;
-  font-size: 14px;
-  font-weight: 900;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  cursor: pointer;
-  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.5);
-  white-space: nowrap;
-}
-.btn-navigate:active { background: #e0105f; }
+/* 0.15.2: la píldora flotante NAVEGAR (0.3.0) está eliminada: la
+   entrada al modo navegación vive en la sección de ruta del panel
+   como el botón grande "NAVEGAR EN LA APP" (ver .map-apps-navigate).
+   El botón CANCELAR RUTA flotante se conserva (ruta sin panel). */
 
 /* Barra superior de navegación (0.3.0): panel oscuro con franja rosa
    a la izquierda, pegada arriba del mapa, por encima de los controles
@@ -932,6 +909,14 @@ button { cursor: pointer; }
 /* Tarjeta de Casa (0.15.1): .map-card anclada al pin amarillo, con
    distancia, misiones de Casa pendientes y dos acciones. */
 .home-card { width: 230px; }
+/* 0.15.2: el aviso de mover la casa hace wrap en todas sus líneas
+   (la .map-card-desc recorta a 2 líneas con elipsis y el texto se
+   cortaba: "MANTÉN PRESIONADO EL MA…"). */
+.home-card .map-card-desc {
+  display: block;
+  -webkit-line-clamp: unset;
+  overflow: visible;
+}
 .home-card .map-card-body { gap: 4px; }
 .home-card-dist {
   font-size: 11px;
@@ -955,7 +940,7 @@ button { cursor: pointer; }
   text-align: left;
   padding: 4px 0;
 }
-.home-card-row span:first-child { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.home-card-row span:first-child { flex: 1; min-width: 0; overflow: visible; text-overflow: clip; white-space: normal; } /* 0.15.2: el título de la misión de Casa parte en varias líneas dentro de la tarjeta (antes se recortaba a una línea: "LIMPIA…"). */
 .home-card-row .home-card-xp { flex: none; color: var(--xp); font-size: 11px; font-weight: 900; white-space: nowrap; }
 .home-card-empty { font-size: 12px; color: var(--muted); }
 .home-card .map-card-actions { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; }
@@ -972,6 +957,32 @@ button { cursor: pointer; }
   line-height: 1;
   padding: 0;
 }
+
+/* Tarjeta de lugar/encargo unificada (0.15.2): mismo .map-card que las
+   tarjetas de misión (mismo componente, mismo clamp, mismo scroll).
+   Más ancha que la .map-card de misión para que quepa el bloque de
+   encargo; altura máxima con scroll interno en todos los viewports
+   (en vista inclinada el contenido largo no se corta por abajo). */
+.place-card { width: 280px; max-width: calc(100vw - 24px); max-height: min(520px, calc(100dvh - 200px)); overflow-y: auto; }
+.place-card .map-card-body { gap: 4px; }
+.place-card-head { display: flex; align-items: center; gap: 8px; }
+.place-card-head .map-card-title { flex: 1; min-width: 0; }
+.place-card-close {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  background: transparent;
+  border: none;
+  color: var(--muted);
+  font-size: 16px;
+  line-height: 1;
+  padding: 0;
+}
+.place-card .mission-popup-desc { font-size: 12px; }
+.place-card .mission-popup-meta { font-size: 11px; }
+.place-card .mission-popup-actions { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; }
+.place-card .mission-popup-actions .btn { width: 100%; padding: 8px 10px; font-size: 13px; }
+.place-card .place-report-btn { width: 100%; margin-top: 8px; }
 
 .poi-toggles {
   display: flex;
@@ -1903,8 +1914,28 @@ button { cursor: pointer; }
 
 .map-apps { margin-top: 14px; }
 .map-apps h3 { font-size: 15px; margin-bottom: 8px; }
-.map-apps-btns { display: flex; flex-wrap: wrap; gap: 8px; }
-.map-apps-btns .btn { flex: 1; min-width: 120px; }
+/* Sección de ruta (0.15.2, rediseño aprobado por Alex): 3 botones
+   pequeños en fila, solo con los logos de marca, sin texto; debajo el
+   botón grande para navegar dentro de la app y CANCELAR RUTA desde la
+   tarjeta. */
+.map-apps-btns { display: flex; gap: 8px; }
+.map-app-btn {
+  flex: 1;
+  min-width: 0;
+  min-height: 48px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--panel-2);
+  border: 2px solid var(--line);
+  padding: 6px;
+  cursor: pointer;
+}
+.map-app-btn:active { border-color: var(--sunset); }
+.map-app-btn svg { width: 28px; height: 28px; display: block; }
+.map-apps-navigate { width: 100%; margin-top: 8px; padding: 12px 10px; font-size: 15px; }
+.map-apps-navigate:disabled { opacity: 0.45; }
+.map-apps-cancel { width: 100%; margin-top: 8px; }
 
 /* ---------- Botín ---------- */
 .panel-loot { border-top: 1px solid var(--line); margin-top: 12px; padding-top: 12px; }
@@ -2792,6 +2823,14 @@ button { cursor: pointer; }
      de Real Gym Tampico se salía por abajo detrás del botón rosa y
      la píldora inferior. */
   .mapboxgl-popup-content { max-height: calc(100dvh - 240px); }
+  /* Tarjeta de lugar/encargo en teléfono (0.15.2): misma altura máxima
+     con scroll que la de misión; más ancha que los 170 px de la
+     .map-card para que el encargo quepa. */
+  .place-card { width: min(320px, calc(100vw - 24px)); }
+  /* Tarjeta de Casa en teléfono (0.15.2): la regla .map-card de 170 px
+     la estrechaba (misma especificidad, llega después); la Casa vuelve
+     a sus 230 px, sin salirse de la pantalla. */
+  .home-card { width: min(230px, calc(100vw - 32px)); }
   /* Tarjeta de misión/encargo en teléfono (0.15.1): altura máxima con
      scroll interno, por si el contenido es más alto que la pantalla. */
   .map-card { max-height: calc(100dvh - 240px); overflow-y: auto; }
@@ -2884,9 +2923,13 @@ button { cursor: pointer; }
     align-items: stretch;
     justify-content: flex-start;
     gap: 4px;
-    padding: 12px 8px;
+    padding: 12px 6px;
   }
-  .bottom-nav-item { padding: 10px 2px; }
+  /* 0.15.2: "RECOMPENSAS" no cabe a 10 px en el rail de 76 px
+     (52 px útiles, el texto mide ~72 px): las etiquetas del rail
+     bajan a 8 px con tracking 0.01em y el padding lateral del rail
+     de 8 px a 6 px. Sin abreviatura. */
+  .bottom-nav-item { padding: 10px 1px; font-size: 8px; letter-spacing: 0.01em; }
 
   /* Cabeza del rail: solo la M rosa, que AHORA ES UN BOTÓN que abre
      el menú (el ☰ separado #btn-menu-rail se eliminó en la 0.15.0). */
@@ -2941,16 +2984,22 @@ button { cursor: pointer; }
     width: min(680px, calc(100vw - 120px));
     max-height: calc(100dvh - 48px);
   }
+  /* 0.15.2: el panel de detalle ocupa EXACTAMENTE el mismo rectángulo
+     que las vistas (380 px, mismo radio, misma sombra): al abrir una
+     misión desde la lista parece que el menú cambió al detalle, no que
+     se abrió una tarjeta empalmada encima. */
   #mission-panel.sheet {
     left: auto;
     right: 12px;
     top: 12px;
     bottom: 12px;
     transform: none;
-    width: 356px;
-    max-width: calc(100vw - 100px);
+    width: 380px;
+    max-width: calc(100vw - 112px);
     max-height: none;
     margin: 0;
+    border-radius: 16px;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.6);
   }
 
   /* 0.15.1: sin avisos flotantes (ver .inline-note / #map-error):
@@ -2976,7 +3025,9 @@ button { cursor: pointer; }
      la ventana. */
   .placeless-panel { left: 100px; }
   .place-search { left: 100px; right: 448px; }
-  .btn-cancel-route, .btn-navigate { left: calc((100vw - 404px) / 2); }
+  /* 0.15.2: la píldora NAVEGAR está eliminada; solo CANCELAR RUTA se
+     centra sobre el mapa visible. */
+  .btn-cancel-route { left: calc((100vw - 404px) / 2); }
   .nav-bar { left: 100px; right: 404px; }
 
   /* Panel contraído: el mapa queda libre y todo vuelve a ocupar el
@@ -2984,13 +3035,16 @@ button { cursor: pointer; }
      columna de controles: 56 px = 10 px de margen + 34 px del botón
      + 12 px de separación). */
   #app.panel-collapsed .errand-pill { right: 12px; }
-  #app.panel-collapsed .mapboxgl-ctrl-top-right { right: 10px; }
-  #app.panel-collapsed .map-style { right: 10px; }
-  #app.panel-collapsed .btn-center-gps { right: 10px; }
-  #app.panel-collapsed .btn-search-place { right: 10px; }
+  /* 0.15.2: el post-it de reabrir va arriba a la derecha (top 12 px,
+     44 px de alto): con el panel contraído la columna de controles
+     baja 56 px para no quedar debajo de él (zoom 56, capas 132,
+     centrar 178, lupa 222). */
+  #app.panel-collapsed .mapboxgl-ctrl-top-right { right: 10px; top: 56px; }
+  #app.panel-collapsed .map-style { right: 10px; top: 132px; }
+  #app.panel-collapsed .btn-center-gps { right: 10px; top: 178px; }
+  #app.panel-collapsed .btn-search-place { right: 10px; top: 222px; }
   #app.panel-collapsed .btn-new-mission { right: 12px; }
   #app.panel-collapsed .place-search { right: 56px; }
-  #app.panel-collapsed .btn-cancel-route,
-  #app.panel-collapsed .btn-navigate { left: 50%; }
+  #app.panel-collapsed .btn-cancel-route { left: 50%; }
   #app.panel-collapsed .nav-bar { right: 12px; }
 }

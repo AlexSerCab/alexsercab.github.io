@@ -5,7 +5,7 @@
 
 'use strict';
 
-var CACHE_NAME = 'misiones-v0.15.1'; /* 0.15.1 (9 dic 2026): botón circular "+", tarjetas limitadas al viewport, editor de lista de compras, sin pastillas toast, pestañas a pantalla completa en teléfono, tarjeta de Casa, RECOMPENSAS y XP del sistema. */
+var CACHE_NAME = 'misiones-v0.15.2'; /* 0.15.2 (10 dic 2026): RECOMPENSAS en el rail, tarjeta de Casa sin cortes, búsqueda con distancia y aviso de aproximado, CÓMO LLEGAR con logos + NAVEGAR EN LA APP, navegación con pitch 55°, tarjeta de encargo unificada como .map-card, post-it de reabrir y misión dentro del panel. */
 var APP_SHELL = [
   './',
   './index.html',

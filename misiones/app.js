@@ -1255,11 +1255,18 @@ function geocode(query, callback) {
     (data.features || []).forEach(function (f) {
       var lng = f.center[0], lat = f.center[1];
       if (!inSearchZone(lng, lat)) return; /* Fuera del radio de 30 km: descartar. */
+      /* 0.15.2: el tipo del resultado (address / poi / place / street…)
+         y su precisión deciden si el pin es exacto o aproximado: el v5
+         en esta zona devuelve calles y localidades cuyo `center` puede
+         ser el punto medio de la calle, no el número exacto. */
+      var props = f.properties || {};
       out.push({
         name: f.place_name || f.text,
         short: f.text,
         lat: lat,
-        lng: lng
+        lng: lng,
+        placeType: (f.place_type && f.place_type[0]) || '',
+        accuracy: props.accuracy || ''
       });
     });
     callback(out);
@@ -1300,7 +1307,11 @@ function searchPlaces(query, callback, limit) {
     (data.suggestions || []).forEach(function (s) {
       var addr = s.full_address || s.address || '';
       if (!addr || !s.mapbox_id) return; /* Categoría o marca: sin lugar concreto. */
-      out.push({ name: s.name, address: addr, mapbox_id: s.mapbox_id });
+      /* 0.15.2: la distancia que devuelve Search Box (metros desde la
+         proximidad) se muestra en el resultado; si no viene, no se
+         inventa. */
+      out.push({ name: s.name, address: addr, mapbox_id: s.mapbox_id,
+        distanceM: (typeof s.distance === 'number' ? s.distance : null) });
     });
     callback(out);
   }).catch(function () { callback([]); });
@@ -1327,6 +1338,35 @@ function retrievePlace(mapboxId, callback) {
       lng: lng
     });
   }).catch(function () { callback(null); });
+}
+
+/* ---------------- Búsqueda: distancia y aproximación (0.15.2) ----------------
+ * Un resultado de búsqueda se elige mejor con su dirección completa y su
+ * distancia, y sabiendo si el pin es exacto o aproximado. La distancia
+ * solo se calcula con GPS real (sin GPS no se inventa) y solo con
+ * coordenadas reales (las de retrieve o el center del geocodificador). */
+function searchDistanceText(lat, lng) {
+  if (lat == null || lng == null || !userLocation) return '';
+  var d = distanceKm(userLocation[0], userLocation[1], lng, lat);
+  if (d < 1) return 'A ' + Math.round(d * 1000) + ' M';
+  return 'A ' + d.toFixed(1).replace('.', ',') + ' KM';
+}
+/* Distancia en metros (la que devuelve Search Box) con el mismo formato. */
+function searchDistanceTextM(meters) {
+  if (meters == null || !isFinite(meters)) return '';
+  if (meters < 1000) return 'A ' + Math.round(meters) + ' M';
+  return 'A ' + (meters / 1000).toFixed(1).replace('.', ',') + ' KM';
+}
+/* ¿El resultado del geocodificador v5 es aproximado? Solo una dirección
+ * ('address') o un POI ('poi') tienen coordenadas del punto; una calle,
+ * localidad, barrio o código postal da el centro de esa zona, no el
+ * número exacto. */
+function isApproxGeocodeResult(r) {
+  if (!r) return false;
+  var t = String(r.placeType || '').toLowerCase();
+  if (t === 'address' || t === 'poi') return false;
+  if (r.accuracy === 'rooftop' || r.accuracy === 'point') return false;
+  return true;
 }
 
 /* ---------------- Puntos de interés (POI) ----------------
@@ -1884,51 +1924,105 @@ function renderPlaceLayer() {
   } catch (e) { /* Sin mapa o estilo sin cargar: el próximo render lo repone. */ }
 }
 
-/* Ficha de un lugar del catálogo (Popup de Mapbox, mismo estilo GTA que
-   las fichas de misión y de POI; solo una abierta a la vez). Muestra
-   qué tipo de encargo le corresponde según su tipo, como etiqueta
-   informativa: el flujo de aceptar/rechazar encargos y retos llega en
-   la 0.12.0 y la 0.14.0, NO en esta versión. */
+/* Ficha de un lugar del catálogo (0.15.2: MISMA tarjeta .map-card que
+   las de misión, Casa y PIN COLOCADO — ya no es un Popup de Mapbox).
+   Misma estructura (icono de color + cuerpo), mismo clampMapCard
+   (arriba/abajo, píldora, FAB, columna de controles), misma altura
+   máxima con scroll y mismo cierre (✕ propia + tocar fuera). El
+   contenido de encargo (ENCARGO: plantilla, ACEPTAR/RECHAZAR, misión
+   bonus, élite, CÓMO LLEGAR, ABRIR EN MAPS, REPORTAR) se mantiene
+   intacto; solo cambia el contenedor. El disparador sigue siendo solo
+   al tocar el pin del lugar: los encargos no aparecen solos. */
+var placeCard = null; /* Tarjeta de lugar/encargo abierta (0.15.2). */
+var placeCardPlace = null; /* Lugar cuya tarjeta está abierta. */
+var placeCardOutsideHandler = null;
+
+/* Cierra la tarjeta de lugar/encargo (0.15.2). */
+function closePlaceCard() {
+  if (placeCard && placeCard.parentNode) placeCard.parentNode.removeChild(placeCard);
+  placeCard = null;
+  placeCardPlace = null;
+  if (placeCardOutsideHandler) {
+    try { document.removeEventListener('pointerdown', placeCardOutsideHandler, true); } catch (e) { /* Seguir. */ }
+    placeCardOutsideHandler = null;
+  }
+  refreshOverlayState();
+}
+
+/* Reposiciona la tarjeta de lugar junto a su pin (0.15.2): la llama
+   positionMapCards en cada movimiento del mapa (con pitch y sin él),
+   igual que la tarjeta de Casa. */
+function positionPlaceCard() {
+  if (!placeCard || !map || !placeCardPlace) return;
+  var p = null;
+  try { p = map.project([placeCardPlace.lng, placeCardPlace.lat]); } catch (e) { p = null; }
+  if (!p) return;
+  clampMapCard(placeCard, p.x, p.y - 14);
+}
+
 function openPlacePopup(p) {
   if (!map || !p || p.lat == null || p.lng == null) return;
   closeMissionPopup();
+  var layer = $('map-cards');
+  if (!layer) return;
   var t = findPlaceType(p.type);
-  var box = document.createElement('div');
-  box.className = 'mission-popup place-popup';
-  var head = document.createElement('div');
-  head.className = 'mission-popup-head';
+  var color = t ? t.color : '#FF2D78';
+  var card = document.createElement('div');
+  card.className = 'map-card place-card';
+  card.id = 'place-card';
+  card.style.borderLeftColor = color;
+  var icon = document.createElement('span');
+  icon.className = 'map-card-icon';
+  icon.style.background = color;
+  icon.innerHTML = t ? t.icon : '';
+  var body = document.createElement('div');
+  body.className = 'map-card-body';
+  var headRow = document.createElement('div');
+  headRow.className = 'place-card-head';
+  var title = document.createElement('span');
+  title.className = 'map-card-title';
+  title.textContent = p.name;
+  var closeBtn = document.createElement('button');
+  closeBtn.type = 'button';
+  closeBtn.className = 'place-card-close';
+  closeBtn.textContent = '✕';
+  closeBtn.setAttribute('aria-label', 'Cerrar ficha del lugar');
+  closeBtn.addEventListener('click', function (e) { e.stopPropagation(); closePlaceCard(); });
+  headRow.appendChild(title);
+  headRow.appendChild(closeBtn);
+  body.appendChild(headRow);
+  var meta = document.createElement('div');
+  meta.className = 'map-card-meta';
   var typeEl = document.createElement('span');
   typeEl.className = 'mission-popup-type';
   typeEl.textContent = t ? t.label : (p.type || '').toUpperCase();
-  /* Como la ficha de misión: la etiqueta lleva el color del tipo de
-     fondo con el texto en negro; sin fondo no se lee sobre el panel. */
-  typeEl.style.background = t ? t.color : '#FF2D78';
-  var distEl = document.createElement('span');
-  distEl.className = 'mission-popup-xp';
-  distEl.textContent = placeDistanceText(p);
-  head.appendChild(typeEl);
-  head.appendChild(distEl);
-  var title = document.createElement('h3');
-  title.textContent = p.name;
-  box.appendChild(head);
-  box.appendChild(title);
+  typeEl.style.background = color;
+  meta.appendChild(typeEl);
+  var dist = placeDistanceText(p);
+  if (dist) {
+    var distEl = document.createElement('span');
+    distEl.className = 'map-card-dist';
+    distEl.textContent = dist;
+    meta.appendChild(distEl);
+  }
+  body.appendChild(meta);
   if (p.photo) {
     var img = document.createElement('img');
     img.className = 'place-popup-photo';
     img.src = p.photo;
     img.alt = p.name;
     img.loading = 'lazy';
-    box.appendChild(img);
+    body.appendChild(img);
   }
   var desc = document.createElement('p');
   desc.className = 'mission-popup-desc';
   desc.textContent = p.description || 'SIN DESCRIPCIÓN REGISTRADA.';
-  box.appendChild(desc);
+  body.appendChild(desc);
   /* 0.12.0: el aviso "LOS ENCARGOS LLEGAN EN LA 0.12.0." se sustituye
      por el flujo real: encargo con ACEPTAR / RECHAZAR y misión bonus. */
-  box.appendChild(placeErrandBlock(p));
-  box.appendChild(placeChallengeBlock(p));
-  box.appendChild(placeEliteBlock(p)); /* 0.13.0: encargo de élite (nivel 8+). */
+  body.appendChild(placeErrandBlock(p));
+  body.appendChild(placeChallengeBlock(p));
+  body.appendChild(placeEliteBlock(p)); /* 0.13.0: encargo de élite (nivel 8+). */
   var actions = document.createElement('div');
   actions.className = 'mission-popup-actions';
   var errLine = document.createElement('p');
@@ -1958,8 +2052,8 @@ function openPlacePopup(p) {
   });
   actions.appendChild(btnRoute);
   actions.appendChild(btnMaps);
-  box.appendChild(actions);
-  box.appendChild(errLine);
+  body.appendChild(actions);
+  body.appendChild(errLine);
   /* 0.14.0: REPORTAR un lugar que ya no existe o está cerrado: se oculta
      para este usuario y el reporte queda guardado para el backend. */
   var btnReport = document.createElement('button');
@@ -1971,12 +2065,21 @@ function openPlacePopup(p) {
       reportPlace(p);
     }
   });
-  box.appendChild(btnReport);
-  currentPopup = new mapboxgl.Popup({ offset: 15, maxWidth: '300px', closeButton: true })
-    .setLngLat([p.lng, p.lat])
-    .setDOMContent(box)
-    .addTo(map);
-  currentPopup.on('close', function () { currentPopup = null; refreshOverlayState(); });
+  body.appendChild(btnReport);
+  card.appendChild(icon);
+  card.appendChild(body);
+  layer.appendChild(card);
+  placeCard = card;
+  placeCardPlace = p;
+  positionPlaceCard();
+  /* Tocar fuera cierra la tarjeta (como la de Casa; la ✕ también la
+     cierra). Los pines de lugar son capas del mapa: el pointerdown que
+     abre otro lugar cierra primero esta y el click abre la nueva. */
+  placeCardOutsideHandler = function (e) {
+    if (placeCard && placeCard.contains(e.target)) return;
+    closePlaceCard();
+  };
+  document.addEventListener('pointerdown', placeCardOutsideHandler, true);
   refreshOverlayState();
 }
 
@@ -4454,7 +4557,13 @@ function placeSearchResultItem(title, sub, onPick) {
   return li;
 }
 
-function flyToPlaceAndCreate(name, lat, lng) {
+/* Vuela hasta un lugar elegido y abre el formulario con él puesto.
+ * `approx` (0.15.2): el punto viene del geocodificador v5 y es el
+ * centro de una calle o localidad, no el número exacto: se avisa inline
+ * en el formulario para que Alex revise el pin antes de guardar. El
+ * aviso se pone DESPUÉS de abrir el formulario (openForm limpia
+ * note-form al abrir). */
+function flyToPlaceAndCreate(name, lat, lng, approx) {
   closePlaceSearch();
   if (map) {
     try { map.flyTo({ center: [lng, lat], zoom: Math.max(map.getZoom(), 15) }); } catch (e) { /* Sin mapa: seguir. */ }
@@ -4469,6 +4578,9 @@ function flyToPlaceAndCreate(name, lat, lng) {
     } catch (e) { anchor = null; }
   }
   openFormWithPlace(name, lat, lng, anchor);
+  if (approx) {
+    noteInline('note-form', 'UBICACIÓN APROXIMADA (CENTRO DE CALLE O LOCALIDAD): REVISA EL PIN EN EL MAPA ANTES DE GUARDAR.');
+  }
 }
 
 function onPlaceSearchInput() {
@@ -4489,15 +4601,29 @@ function onPlaceSearchInput() {
             return;
           }
           geoResults.forEach(function (r) {
-            ul.appendChild(placeSearchResultItem(r.short, r.name, function () {
-              flyToPlaceAndCreate(r.name, r.lat, r.lng);
+            /* 0.15.2: dirección completa + distancia + marca de
+               aproximado (el `center` del v5 puede ser el punto medio
+               de la calle, no el número exacto). */
+            var approx = isApproxGeocodeResult(r);
+            var sub = r.name;
+            var dist = searchDistanceText(r.lat, r.lng);
+            if (dist) sub += ' · ' + dist;
+            if (approx) sub += ' · UBICACIÓN APROXIMADA';
+            ul.appendChild(placeSearchResultItem(r.short, sub, function () {
+              flyToPlaceAndCreate(r.name, r.lat, r.lng, approx);
             }));
           });
         });
         return;
       }
       results.forEach(function (r) {
-        ul.appendChild(placeSearchResultItem(r.name, r.address, function () {
+        /* 0.15.2: dirección completa + distancia (la que devuelve
+           Search Box; si no viene, no se inventa). Las coordenadas
+           llegan con retrieve, no con el center del geocodificador. */
+        var sub = r.address;
+        var dist = searchDistanceTextM(r.distanceM);
+        if (dist) sub += ' · ' + dist;
+        ul.appendChild(placeSearchResultItem(r.name, sub, function () {
           ul.innerHTML = '<li>Ubicando "' + esc(r.name) + '"…</li>';
           retrievePlace(r.mapbox_id, function (place) {
             if (place) flyToPlaceAndCreate(place.name + ', ' + place.address, place.lat, place.lng);
@@ -4746,9 +4872,9 @@ function setView(name) {
       el.hidden = (v !== name && v !== 'mapa');
     }
   });
-  /* Botón flotante `>` para reabrir el panel (0.15.0): solo en ancho
-     y solo con el panel contraído; lleva el nombre de la vista que
-     estaba abierta. */
+  /* Botón post-it para reabrir el panel (0.15.0; icono v4 en la
+     0.15.2): solo en ancho y solo con el panel contraído; vuelve a la
+     misma vista que estaba abierta. */
   var reopen = $('btn-reopen-panel');
   if (reopen) reopen.hidden = !(panelCollapsed && wide);
   var navMap = { mapa: 'btn-nav-map', misiones: 'btn-nav-missions', rangos: 'btn-nav-rangos', perfil: 'btn-nav-perfil' };
@@ -5323,7 +5449,7 @@ function scrollSelectedRowIntoView() {
 function selectMission(id, centerMap, scrollToPanel) {
   selectedId = id;
   var m = getMission(id);
-  if (!m) { $('mission-panel').hidden = true; renderList(); return; }
+  if (!m) { $('mission-panel').hidden = true; renderList(); refreshOverlayState(); return; }
   $('mission-panel').hidden = false;
   $('map-apps').hidden = true;
   $('panel-title').textContent = m.title;
@@ -5362,6 +5488,8 @@ function selectMission(id, centerMap, scrollToPanel) {
   if (centerMap && map && m.lat != null && m.lng != null) {
     map.flyTo({ center: [m.lng, m.lat], zoom: 14 });
   }
+  refreshOverlayState(); /* 0.15.2: con el detalle abierto la píldora de
+    encargos se esconde (en teléfono tapaba los botones del panel). */
 }
 
 function renderLoot(m) {
@@ -5424,7 +5552,10 @@ function renderPlaceSuggestions(m) {
     results.forEach(function (r) {
       var li = document.createElement('li');
       var span = document.createElement('span');
-      span.textContent = r.name + ' · ' + r.address;
+      /* 0.15.2: nombre + dirección completa + distancia (la que devuelve
+         Search Box; sin ella no se inventa). */
+      var dist = searchDistanceTextM(r.distanceM);
+      span.textContent = r.name + ' · ' + r.address + (dist ? ' · ' + dist : '');
       var btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'btn';
@@ -6026,6 +6157,7 @@ function positionMapCards() {
     clampMapCard(el, x, top);
   });
   positionHomeCard();
+  positionPlaceCard(); /* 0.15.2: la ficha de lugar/encargo sigue a su pin. */
 }
 
 /* Ficha de misión estilo GTA al tocar un pin (8 dic 2026, pedido de Alex):
@@ -6043,13 +6175,15 @@ function refreshOverlayState() {
   if (!app) return;
   var mapShown = isWideLayout() || currentView === 'mapa';
   var open = !$('mission-form-wrap').hidden ||
-    (mapShown && (!!currentPopup || !!homeCard || !!pinPlacedCard));
+    !$('mission-panel').hidden ||
+    (mapShown && (!!currentPopup || !!homeCard || !!pinPlacedCard || !!placeCard));
   app.classList.toggle('overlay-open', open);
 }
 
 function closeMissionPopup() {
   if (currentPopup) { currentPopup.remove(); currentPopup = null; }
   closeHomeCard();
+  closePlaceCard(); /* 0.15.2: la ficha de lugar/encargo también se cierra aquí. */
   refreshOverlayState();
 }
 
@@ -6138,7 +6272,10 @@ function drawRoute(geometry) {
   if (!map) return;
   currentRouteGeometry = geometry; /* Guardarla: al cambiar de estilo hay que re-dibujarla. */
   setCancelRouteVisible(true); /* 0.2.1: con ruta dibujada aparece el botón para cancelarla. */
-  setNavigateVisible(!navActive); /* 0.3.0: con ruta dibujada aparece NAVEGAR (salvo que ya se esté navegando). */
+  /* 0.15.2: la píldora flotante NAVEGAR está eliminada; el botón grande
+     "NAVEGAR EN LA APP" de la sección de ruta se habilita al dibujarse. */
+  var navBtn = $('btn-navigate-in-app');
+  if (navBtn) navBtn.disabled = false;
   if (map.getSource('route')) {
     map.getSource('route').setData({ type: 'Feature', geometry: geometry, properties: {} });
     return;
@@ -6195,7 +6332,10 @@ function clearRoute() {
   currentRouteInfo = null; /* 0.3.0: sin ruta no hay pasos ni destino que seguir. */
   navDest = null;
   setCancelRouteVisible(false);
-  setNavigateVisible(false); /* 0.3.0: sin ruta no hay a dónde navegar. */
+  /* 0.15.2: sin ruta no hay a dónde navegar: el botón grande de la
+     sección de ruta vuelve a deshabilitarse. */
+  var navBtn = $('btn-navigate-in-app');
+  if (navBtn) navBtn.disabled = true;
 
 }
 
@@ -6290,20 +6430,16 @@ function requestRoute(m, onOk, onFail) {
 
 /* ---------------- Modo navegación (0.3.0, aprobado por Alex 8 dic
    2026; diseño original spec ítem 27, tasks 57–60) ----------------
- * Tras trazar una ruta aparece NAVEGAR; al tocarlo el mapa sigue al
- * usuario en vivo (watchPosition de alta precisión) y la barra
- * superior muestra la siguiente indicación en español, la distancia
- * a ese giro y lo que falta. Llegada a ~30 m del destino, SALIR en
- * cualquier momento, re-ruta si se desvía más de 50 m. Sin voz en v1
- * (solo visual). SALIR deja la ruta dibujada: solo CANCELAR RUTA la
- * borra (y si se toca durante la navegación, también la termina). */
-
-/* Mostrar u ocultar el botón flotante NAVEGAR (0.3.0): solo mientras
-   hay ruta dibujada y no se está navegando. */
-function setNavigateVisible(show) {
-  var b = $('btn-navigate');
-  if (b) b.hidden = !show;
-}
+ * Tras trazar una ruta, el botón grande "NAVEGAR EN LA APP" de la
+   sección de ruta entra al modo: el mapa sigue al usuario en vivo
+ * (watchPosition de alta precisión) y la barra superior muestra la
+ * siguiente indicación en español, la distancia a ese giro y lo que
+ * falta. Llegada a ~30 m del destino, SALIR en cualquier momento,
+ * re-ruta si se desvía más de 50 m. Sin voz en v1 (solo visual).
+ * SALIR deja la ruta dibujada: solo CANCELAR RUTA la borra (y si se
+ * toca durante la navegación, también la termina). La píldora
+ * flotante NAVEGAR de la 0.3.0 se eliminó en la 0.15.2 (ver spec
+ * punto 4). */
 
 /* Pasos de la ruta tal como los devuelve Directions (legs[0].steps),
    reducidos a lo que usa la barra: indicación en español, ubicación
@@ -6459,11 +6595,16 @@ function startNavigation() {
     navActive = true;
     var wrap = $('map-wrap');
     if (wrap) wrap.classList.add('navigating');
+    /* 0.15.2: la clase también va en #app (esconde el post-it de reabrir
+       mientras se navega: la barra ocupa esa esquina). */
+    var appEl = $('app');
+    if (appEl) appEl.classList.add('navigating');
     var bar = $('nav-bar');
     if (bar) bar.hidden = false;
-    setNavigateVisible(false);
     if (map) {
-      try { map.jumpTo({ center: userLocation, zoom: Math.max(map.getZoom(), 16) }); } catch (e) { /* Sin mapa: seguir. */ }
+      /* 0.15.2: al iniciar, zoom más cercano (17) e inclinación 55°,
+         como en Google Maps. */
+      try { map.jumpTo({ center: userLocation, zoom: Math.max(map.getZoom(), 17), pitch: 55 }); } catch (e) { /* Sin mapa: seguir. */ }
     }
     updateNavBar(userLocation[0], userLocation[1]);
     try {
@@ -6479,8 +6620,8 @@ function startNavigation() {
     } catch (e) {
       navActive = false;
       if (wrap) wrap.classList.remove('navigating');
+      if (appEl) appEl.classList.remove('navigating');
       if (bar) bar.hidden = true;
-      setNavigateVisible(true);
       noteMap('SIN UBICACIÓN GPS: NO SE PUEDE NAVEGAR.', false);
       return;
     }
@@ -6524,7 +6665,9 @@ function onNavPosition(pos) {
   userLocation = [lng, lat];
   lastGpsAccuracy = (c.accuracy != null ? c.accuracy : null);
   if (map) {
-    try { map.jumpTo({ center: userLocation, zoom: Math.max(map.getZoom(), 16) }); } catch (e) { /* Sin mapa: seguir. */ }
+    /* 0.15.2: el seguimiento mantiene el zoom cercano (17) y la
+       inclinación 55° de Google Maps. */
+    try { map.jumpTo({ center: userLocation, zoom: Math.max(map.getZoom(), 17), pitch: 55 }); } catch (e) { /* Sin mapa: seguir. */ }
   }
   /* Llegada: a ~30 m del destino en línea recta. */
   if (distanceKm(lng, lat, navDest.lng, navDest.lat) <= 0.03) {
@@ -6558,8 +6701,8 @@ function onNavPosition(pos) {
 
 /* Salir del modo navegación (SALIR, llegada o CANCELAR RUTA): limpia
    el seguimiento y esconde la barra. La ruta SE QUEDA dibujada hasta
-   que el usuario la quite con CANCELAR RUTA; NAVEGAR vuelve a
-   aparecer para retomarla. */
+   que el usuario la quite con CANCELAR RUTA; el botón "NAVEGAR EN LA
+   APP" de la sección de ruta sigue disponible para retomarla. */
 function stopNavigation(opts) {
   opts = opts || {};
   if (navWatchId != null) {
@@ -6570,9 +6713,14 @@ function stopNavigation(opts) {
   navRerouting = false;
   var wrap = $('map-wrap');
   if (wrap) wrap.classList.remove('navigating');
+  var appEl = $('app');
+  if (appEl) appEl.classList.remove('navigating');
   var bar = $('nav-bar');
   if (bar) bar.hidden = true;
-  setNavigateVisible(!!currentRouteGeometry);
+  /* 0.15.2: al salir se vuelve a la vista plana (pitch 0). */
+  if (map) {
+    try { map.jumpTo({ pitch: 0 }); } catch (e) { /* Sin mapa: seguir. */ }
+  }
 
 }
 
@@ -6966,12 +7114,22 @@ function onPlaceInput() {
             return;
           }
           geoResults.forEach(function (r) {
+            /* 0.15.2: dirección completa + distancia + marca de
+               aproximado, igual que en la lupa. */
+            var approx = isApproxGeocodeResult(r);
+            var dist = searchDistanceText(r.lat, r.lng);
+            var sub = r.name + (dist ? ' · ' + dist : '') + (approx ? ' · UBICACIÓN APROXIMADA' : '');
             var li = document.createElement('li');
-            li.innerHTML = esc(r.short) + '<small>' + esc(r.name) + '</small>';
+            li.innerHTML = esc(r.short) + '<small>' + esc(sub) + '</small>';
             li.addEventListener('click', function () {
               $('form-place').value = r.name;
-              placePick = { name: r.name, lat: r.lat, lng: r.lng };
+              placePick = { name: r.name, lat: r.lat, lng: r.lng, approx: approx };
               ul.innerHTML = '';
+              if (approx) {
+                noteInline('note-form', 'UBICACIÓN APROXIMADA (CENTRO DE CALLE O LOCALIDAD): REVISA EL PIN EN EL MAPA ANTES DE GUARDAR.');
+              } else {
+                noteInline('note-form', '');
+              }
               updateFormXp();
             });
             ul.appendChild(li);
@@ -6981,14 +7139,19 @@ function onPlaceInput() {
         return;
       }
       results.forEach(function (r) {
+        /* 0.15.2: dirección completa + distancia (la de Search Box). */
+        var sub = r.address;
+        var dist = searchDistanceTextM(r.distanceM);
+        if (dist) sub += ' · ' + dist;
         var li = document.createElement('li');
-        li.innerHTML = esc(r.name) + '<small>' + esc(r.address) + '</small>';
+        li.innerHTML = esc(r.name) + '<small>' + esc(sub) + '</small>';
         li.addEventListener('click', function () {
           $('form-place').value = r.name + ', ' + r.address;
           ul.innerHTML = '<li>Ubicando "' + esc(r.name) + '"…</li>';
           retrievePlace(r.mapbox_id, function (place) {
             if (place) {
-              placePick = { name: place.name + ', ' + place.address, lat: place.lat, lng: place.lng };
+              placePick = { name: place.name + ', ' + place.address, lat: place.lat, lng: place.lng, approx: false };
+              noteInline('note-form', '');
             } else {
               placePick = null;
               noteInline('note-form', 'NO SE PUDO UBICAR "' + r.name + '". ELIGE OTRO LUGAR.');
@@ -8192,6 +8355,7 @@ function init() {
     $('mission-panel').hidden = true;
     selectedId = null;
     renderList();
+    refreshOverlayState();
   });
   $('btn-complete').addEventListener('click', function () {
     var m = getMission(selectedId);
@@ -8214,8 +8378,17 @@ function init() {
   });
   /* Cancelar ruta (0.2.1): borra la línea del mapa y esconde el botón. */
   $('btn-cancel-route').addEventListener('click', function () { clearRoute(); });
-  /* Navegar (0.3.0): entra al modo navegación con la ruta trazada. */
-  $('btn-navigate').addEventListener('click', function () { startNavigation(); });
+  /* Navegar en la app (0.15.2): el botón grande de la sección de ruta
+     entra al modo navegación con la ruta trazada (sustituye a la
+     píldora flotante NAVEGAR eliminada). */
+  $('btn-navigate-in-app').addEventListener('click', function () { startNavigation(); });
+  /* Cancelar ruta desde la tarjeta (0.15.2): borra la ruta y esconde
+     la sección de ruta del panel. */
+  $('btn-cancel-route-panel').addEventListener('click', function () {
+    clearRoute();
+    var box = $('map-apps');
+    if (box) box.hidden = true;
+  });
   /* SALIR de la navegación (0.3.0): termina el seguimiento, la ruta queda dibujada. */
   $('btn-nav-exit').addEventListener('click', function () { stopNavigation(); });
   $('btn-loot-add').addEventListener('click', function () {

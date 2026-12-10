@@ -137,12 +137,10 @@
              centro: no tapa el zoom, las capas ni el botón de centrar
              (arriba a la derecha) ni el botón rosa y el aviso (abajo). -->
         <button id="btn-cancel-route" type="button" class="btn-cancel-route" hidden>✕ CANCELAR RUTA</button>
-        <!-- Navegar (0.3.0, aprobado por Alex 8 dic 2026): botón flotante
-             sobre el mapa, solo mientras hay una ruta dibujada y no se está
-             navegando; al tocarlo entra el modo navegación (seguimiento en
-             vivo con la barra superior). Debajo de CANCELAR RUTA para no
-             taparlo ni tapar el zoom, las capas ni el botón de centrar. -->
-        <button id="btn-navigate" type="button" class="btn-navigate" hidden>➤ NAVEGAR</button>
+        <!-- Navegar (0.3.0, aprobado por Alex 8 dic 2026): la entrada al
+             modo navegación ya NO es una píldora flotante (eliminada en
+             la 0.15.2): vive en la sección de ruta del panel como el
+             botón grande "NAVEGAR EN LA APP". -->
         <!-- Barra de navegación (0.3.0): arriba del mapa, solo mientras se
              navega. Siguiente indicación en español + distancia a ese giro,
              distancia y tiempo restantes, y SALIR para dejar de seguir. -->
@@ -253,7 +251,7 @@
         <div id="user-profile" class="user-profile" hidden>
           <button id="btn-logout" type="button">SALIR</button>
         </div>
-        <p class="footer">TUS DATOS VIVEN SOLO EN ESTE DISPOSITIVO. NADA SE SUBE A UN SERVIDOR. · VERSIÓN 0.15.1</p>
+        <p class="footer">TUS DATOS VIVEN SOLO EN ESTE DISPOSITIVO. NADA SE SUBE A UN SERVIDOR. · VERSIÓN 0.15.2</p>
       </div>
     </section>
   </div>
@@ -485,13 +483,28 @@
       <button id="btn-edit" type="button" class="btn">EDITAR</button>
       <button id="btn-delete" type="button" class="btn btn-danger">BORRAR</button>
     </div>
+    <!-- Sección de ruta (0.15.2, rediseño aprobado por Alex): al picar
+         CÓMO LLEGAR se abre directo, sin píldora flotante NAVEGAR. 3
+         botones pequeños en fila, solo con los logos de marca (Google
+         Maps, Apple Maps, Waze), sin texto — Alex pidió explícitamente
+         los logos; son SVG pequeños dibujados aquí, sin descargas.
+         Abajo, el botón grande para navegar dentro de la app, y
+         CANCELAR RUTA desde la propia tarjeta. -->
     <div id="map-apps" class="map-apps" hidden>
       <h3>ABRIR RUTA EN:</h3>
       <div class="map-apps-btns">
-        <a id="link-gmaps" class="btn" target="_blank" rel="noopener">GOOGLE MAPS</a>
-        <a id="link-amaps" class="btn" target="_blank" rel="noopener">APPLE MAPS</a>
-        <a id="link-waze" class="btn" target="_blank" rel="noopener">WAZE</a>
+        <a id="link-gmaps" class="map-app-btn" target="_blank" rel="noopener" aria-label="Abrir ruta en Google Maps" title="Google Maps">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><defs><clipPath id="gm-pin-clip"><path d="M12 2a7 7 0 0 0-7 7c0 5.2 7 13 7 13s7-7.8 7-13a7 7 0 0 0-7-7z"/></clipPath></defs><g clip-path="url(#gm-pin-clip)"><rect x="2" y="2" width="20" height="7" fill="#EA4335"/><rect x="2" y="9" width="10" height="13" fill="#FBBC04"/><rect x="12" y="9" width="10" height="13" fill="#4285F4"/><rect x="9" y="16" width="6" height="6" fill="#34A853"/></g><circle cx="12" cy="9" r="2.6" fill="#fff"/></svg>
+        </a>
+        <a id="link-amaps" class="map-app-btn" target="_blank" rel="noopener" aria-label="Abrir ruta en Apple Maps" title="Apple Maps">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="1.5" y="1.5" width="21" height="21" rx="5" fill="#F5F5F7"/><path d="M4 16.5 20 8" stroke="#D1D1D6" stroke-width="1.4"/><path d="M12 4 18 19 12 15.6 6 19Z" fill="#0A84FF"/></svg>
+        </a>
+        <a id="link-waze" class="map-app-btn" target="_blank" rel="noopener" aria-label="Abrir ruta en Waze" title="Waze">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10.5" fill="#33CCFF"/><circle cx="9" cy="10" r="1.4" fill="#fff"/><circle cx="15" cy="10" r="1.4" fill="#fff"/><path d="M8 14.5 Q12 17.5 16 14.5" stroke="#fff" stroke-width="1.6" fill="none" stroke-linecap="round"/></svg>
+        </a>
       </div>
+      <button id="btn-navigate-in-app" type="button" class="btn btn-primary map-apps-navigate" disabled>➤ NAVEGAR EN LA APP</button>
+      <button id="btn-cancel-route-panel" type="button" class="btn map-apps-cancel">✕ CANCELAR RUTA</button>
     </div>
     <div id="panel-loot" class="panel-loot" hidden>
       <div class="loot-head"><span>BOTÍN</span><span id="loot-count"></span></div>
@@ -650,10 +663,12 @@
   </nav>
 
   <!-- Reabrir el panel derecho (0.15.0, solo ≥ 768 px y solo con el
-       panel contraído): botón `>` flotante en el borde derecho del
-       mapa, centrado verticalmente; vuelve a la misma vista que estaba
-       abierta. -->
-  <button id="btn-reopen-panel" type="button" class="panel-reopen" aria-label="Reabrir panel" title="Reabrir panel" hidden>&gt;</button>
+       panel contraído): icono post-it v4 APROBADO por Alex (10 dic
+       2026), arriba a la derecha, encima de los botones + / −. Paths
+       copiados tal cual de icon-postit.svg: solo el post-it, línea
+       blanca sin color, punta bien doblada angular en la esquina
+       inferior, SIN pin (la v2 a color y la v3 con pin, descartadas). -->
+  <button id="btn-reopen-panel" type="button" class="panel-reopen" aria-label="Reabrir panel" title="Reabrir panel" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 3 H20 V20 H9 L4 15 Z"/><path d="M4 15 H9 V20"/></svg></button>
 </div>
 
 <script src="app.js"></script>
