@@ -2025,6 +2025,46 @@ button { cursor: pointer; }
   min-width: 0;
 }
 
+/* 0.15.12: la 0.15.11 NO funcionó en el Safari real (Alex, 11 dic
+   ~14:32): iOS Safari ignora display: none en el indicador del picker
+   (los controles date/time de iOS los renderiza el sistema). La regla
+   SÍ llega al CSS en vivo (verificado por curl: está en styles.css y
+   el selector coincide con los inputs reales), así que el desborde no
+   es que falte la regla: es el ancho intrínseco de los segmentos de
+   fecha/hora. Se ataca ese ancho: menos padding en el input (12 px ->
+   8 px 10 px; el font-size se queda en 16 px para no reintroducir el
+   zoom de iOS al enfocar) y padding/min-width cero en TODAS las
+   sub-partes del datetime-edit (fields-wrapper, texto y cada campo),
+   que es lo que empuja el control ~18 px fuera de la hoja (foto
+   0.15.9: fecha/hora hasta x=1174 de 1179; los demás cuadros en 1120;
+   box-sizing ya es border-box global, así que no es eso). Best-effort:
+   en WebKit de escritorio NO se reproduce el desborde (todos los
+   inputs miden 357 px a 393 px de ancho), así que la verificación real
+   es el iPhone de Alex. */
+.form-wrap input[type="date"],
+.form-wrap input[type="time"] {
+  padding: 8px 10px;
+}
+.form-wrap input[type="date"]::-webkit-datetime-edit-fields-wrapper,
+.form-wrap input[type="time"]::-webkit-datetime-edit-fields-wrapper,
+.form-wrap input[type="date"]::-webkit-datetime-edit-text,
+.form-wrap input[type="time"]::-webkit-datetime-edit-text,
+.form-wrap input[type="date"]::-webkit-datetime-edit-month-field,
+.form-wrap input[type="time"]::-webkit-datetime-edit-month-field,
+.form-wrap input[type="date"]::-webkit-datetime-edit-day-field,
+.form-wrap input[type="time"]::-webkit-datetime-edit-day-field,
+.form-wrap input[type="date"]::-webkit-datetime-edit-year-field,
+.form-wrap input[type="time"]::-webkit-datetime-edit-year-field,
+.form-wrap input[type="date"]::-webkit-datetime-edit-hour-field,
+.form-wrap input[type="time"]::-webkit-datetime-edit-hour-field,
+.form-wrap input[type="date"]::-webkit-datetime-edit-minute-field,
+.form-wrap input[type="time"]::-webkit-datetime-edit-minute-field,
+.form-wrap input[type="date"]::-webkit-datetime-edit-ampm-field,
+.form-wrap input[type="time"]::-webkit-datetime-edit-ampm-field {
+  padding: 0;
+  min-width: 0;
+}
+
 .form-wrap input:focus, .form-wrap select:focus {
   border-color: var(--xp);
   outline: none;

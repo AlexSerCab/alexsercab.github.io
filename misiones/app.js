@@ -4699,15 +4699,36 @@ function openHomePopup() {
  * 100 m, gana la más cercana de ellas; si no, gana la feature más
  * cercana sea cual sea su tier (normalmente la calle del pin). Y
  * aproximado es > 100 m (antes 250 m: un error de 200 m se mostraba
- * como exacto, y Alex dice que 200 m no es aceptable). */
+ * como exacto, y Alex dice que 200 m no es aceptable).
+ * 0.15.12: el corte a 100 m SÍ funcionaba para las address (probe P1/P2:
+ * La Potranca a 5,2 km -> SIN DIRECCIÓN CERCANA · A ~5147 M; la
+ * haversine es correcta). El agujero era la ETIQUETA: nm se tomaba de
+ * full_address para CUALQUIER tipo de feature. En los puntos que
+ * fallan la respuesta no trae addresses de la calle del pin, pero sí
+ * una CALLE cercana (LineString que pasa por el pin) cuyo full_address
+ * trae un número de otra dirección ("Avenida 4 De Abril 1102"): la
+ * calle está cerca, el corte pasa, y el número lejano se mostraba como
+ * dirección exacta (probe P3/P4). Arreglo: una calle solo aporta su
+ * nombre; solo address/poi aportan dirección con número. Además: sin
+ * geometría útil no hay candidato (P8), y coherencia de calle: si la
+ * address elegida es de otra calle que las cercanas al pin, su punto
+ * está desplazado en el dato y se muestra la calle del pin como
+ * APROX. (P11). Las coordenadas del pin nunca estuvieron mal: la
+ * misión guarda coordenadas y dirección por separado y CÓMO LLEGAR
+ * usa lat,lng (Alex, 11 dic ~14:39). */
 var REVERSE_NEAR_KM = 0.1; /* 100 m: radio de cercanía y umbral de aproximado. */
 
 /* Punto representativo de una feature para medir su distancia al pin.
  * Search Box devuelve geometry Point siempre (doc oficial), pero si
  * viniera una línea (LineString) se toma el punto de la línea más
  * cercano al pin (antes coordinates[0] era un array y el haversine
- * daba NaN: la primera calle ganaba siempre, sin aviso). Sin
- * geometría útil, properties.coordinates (obligatorio en Search Box). */
+ * daba NaN: la primera calle ganaba siempre, sin aviso). 0.15.12: SIN
+ * geometría útil NO hay candidato: el respaldo a
+ * properties.coordinates permitía que una feature sin geometría
+ * afirmara una dirección cercana solo por sus coordenadas declaradas
+ * (probe P8: address sin geometry + properties.coordinates cerca del
+ * pin mostraba "Calle La Potranca 400-3" como exacta). La precisión
+ * (accuracy) se sigue leyendo de properties.coordinates aparte. */
 function featurePoint(f, lng, lat) {
   var g = f && f.geometry;
   if (g && g.coordinates) {
@@ -4739,10 +4760,7 @@ function featurePoint(f, lng, lat) {
       return { lng: g.coordinates[0], lat: g.coordinates[1] };
     }
   }
-  var p = (f && f.properties) || {};
-  if (p.coordinates && p.coordinates.longitude != null && p.coordinates.latitude != null) {
-    return { lng: p.coordinates.longitude, lat: p.coordinates.latitude };
-  }
+  /* 0.15.12: sin geometría útil no hay punto (ver comentario arriba). */
   return null;
 }
 
@@ -4781,6 +4799,83 @@ function isApproxAccuracy(acc) {
   return acc === 'street' || acc === 'approximate';
 }
 
+/* 0.15.12: etiqueta de una feature de la inversa según su tipo. Una
+ * calle (street) SOLO aporta su nombre: su full_address/place_name
+ * puede traer un número de otra dirección (probe P3/P4: la calle
+ * "Avenida 4 De Abril" cerca del pin con full_address "Avenida
+ * 4 De Abril 1102, ..." se mostraba como dirección exacta del pin
+ * aunque el número esté a 5+ km; el corte a 100 m no la detenía
+ * porque la CALLE sí está cerca). Solo address/poi aportan la
+ * dirección completa con número. */
+function reverseLabelSB(f, kind) {
+  var p = (f && f.properties) || {};
+  if (kind === 'address' || kind === 'poi') {
+    var nm = p.full_address || p.address || p.name || null;
+    /* Nombre + dirección completa; si la dirección ya empieza por el
+       nombre, no repetirlo ("Av. Ejército Mexicano, Av. Ejército
+       Mexicano 1202, ..."). */
+    if (nm && p.name && p.full_address && p.full_address.indexOf(p.name) !== 0) nm = p.name + ', ' + p.full_address;
+    return nm;
+  }
+  return p.name || null;
+}
+function reverseLabelV5(f, kind) {
+  if (kind === 'address' || kind === 'poi') return f.place_name || f.text || null;
+  return f.text || null;
+}
+
+/* 0.15.12: normalizar un nombre de calle para comparar (minúsculas,
+ * sin acentos, sin el tipo de vía al inicio, sin puntuación).
+ * Devuelve la lista de tokens: "Av. 4 De Abril" -> ["4","de","abril"]. */
+var REVERSE_STREET_TYPES = ['calle', 'av', 'avenida', 'avda', 'c', 'cda', 'cerrada', 'plaza', 'pza', 'blvd', 'bulevar', 'calz', 'calzada', 'fracc', 'fraccionamiento', 'priv', 'privada', 'circuito', 'cto', 'andador', 'and', 'prolongacion', 'prol', 'diagonal', 'diag'];
+function normalizeStreetName(s) {
+  if (!s) return [];
+  var t = String(s).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  t = t.replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim();
+  var toks = t ? t.split(' ') : [];
+  while (toks.length > 1 && REVERSE_STREET_TYPES.indexOf(toks[0]) !== -1) toks.shift();
+  return toks;
+}
+function streetNamesMatch(a, b) {
+  if (!a.length || !b.length) return false;
+  if (a.join(' ') === b.join(' ')) return true;
+  /* Una es prefijo de la otra ("durango" vs "durango sur"; "4 de
+     abril" vs "4 de abril 1102" si el nombre trae el número): es la
+     misma calle. Comparar por tokens, no por subcadena, para no
+     confundir "calle 12" con "calle 120". */
+  var short = a.length <= b.length ? a : b, long = a.length <= b.length ? b : a;
+  for (var i = 0; i < short.length; i++) if (short[i] !== long[i]) return false;
+  return true;
+}
+
+/* 0.15.12: coherencia de calle (probe P11). Si la candidata elegida es
+ * una address y la respuesta trae calles cerca del pin (<= 100 m), la
+ * calle de esa address debe ser una de ellas; si no, el punto de la
+ * address está desplazado en el dato de Mapbox (su número está lejos
+ * aunque su punto caiga cerca del pin): no afirmar el número; devolver
+ * la calle del pin como aproximada. Sin calles cerca en la respuesta
+ * no hay con qué comparar y manda solo la distancia. Los POI no se
+ * comprueban (su nombre no es una calle) y si la elegida es una calle
+ * tampoco (su etiqueta ya es el nombre de la calle). Límite: si la
+ * respuesta trae una calle que cruza pero no la del pin, una address
+ * correcta de la calle del pin se degrada a su calle como APROX.
+ * (menos precisa, nunca una dirección equivocada como exacta). */
+function reverseStreetCheck(cands, best) {
+  if (!best || best.kind !== 'address') return null;
+  var a = normalizeStreetName(best.street);
+  if (!a.length) return null;
+  var nearStreets = cands.filter(function (c) { return c.kind === 'street' && c.dKm <= REVERSE_NEAR_KM; });
+  if (!nearStreets.length) return null;
+  var nearest = null, match = false;
+  nearStreets.forEach(function (c) {
+    var n = normalizeStreetName(c.street);
+    if (n.length && streetNamesMatch(a, n)) match = true;
+    if (!nearest || c.dKm < nearest.dKm) nearest = c;
+  });
+  if (match) return null;
+  return { streetName: nearest.street || nearest.label };
+}
+
 function reverseGeocode(lng, lat, callback) {
   var token = getMapboxKey();
   if (!token) { callback(null); return; }
@@ -4799,25 +4894,31 @@ function reverseGeocode(lng, lat, callback) {
       var p = f.properties || {};
       var pt = featurePoint(f, lng, lat);
       if (!pt) return;
-      var tier = (p.feature_type === 'address' || p.feature_type === 'poi') ? 0
-        : (p.feature_type === 'street' ? 1 : 2);
+      var kind = p.feature_type === 'address' ? 'address'
+        : (p.feature_type === 'poi' ? 'poi'
+        : (p.feature_type === 'street' ? 'street' : 'other'));
+      var tier = (kind === 'address' || kind === 'poi') ? 0 : (kind === 'street' ? 1 : 2);
       var acc = (p.coordinates && p.coordinates.accuracy) || '';
-      cands.push({ feature: f, tier: tier, dKm: distanceKm(lng, lat, pt.lng, pt.lat), accuracy: acc });
+      /* 0.15.12: la etiqueta depende del tipo (una calle solo aporta
+         su nombre) y se guarda la calle para la coherencia de calle. */
+      cands.push({ feature: f, kind: kind, tier: tier, dKm: distanceKm(lng, lat, pt.lng, pt.lat), accuracy: acc,
+        label: reverseLabelSB(f, kind), street: p.name || null });
     });
     var best = pickReverseCandidate(cands);
     if (best) {
-      var bp = best.feature.properties || {};
-      /* Nombre + dirección completa; si la dirección ya empieza por el
-         nombre, no repetirlo ("Av. Ejército Mexicano, Av. Ejército
-         Mexicano 1202, ..."). */
-      var nm = bp.full_address || bp.address || bp.name || null;
-      if (nm && bp.name && bp.full_address && bp.full_address.indexOf(bp.name) !== 0) nm = bp.name + ', ' + bp.full_address;
+      var nm = best.label;
       /* 0.15.11: si la candidata más cercana está a más de 100 m, su
          nombre NO es la dirección del pin (La Potranca a ~900 m del pin
          en Ayuntamiento 7): se devuelve sin nombre, con la calle lejana
          solo como pista (farName/farKm). La 0.15.10 la mostraba como
          "APROX.: <calle>" y el usuario la leía como el lugar. */
       if (best.dKm > REVERSE_NEAR_KM) { callback(null, { approx: true, farName: nm, farKm: best.dKm }); return; }
+      /* 0.15.12: coherencia de calle (probe P11): si la address elegida
+         es de otra calle que las cercanas al pin, su punto está
+         desplazado en el dato; mostrar la calle del pin como
+         aproximada, no afirmar el número. */
+      var sc = reverseStreetCheck(cands, best);
+      if (sc) { callback(sc.streetName, { approx: true }); return; }
       /* La más cercana, dentro de 100 m: exacta salvo accuracy de calle. */
       callback(nm, { approx: isApproxAccuracy(best.accuracy) });
       return;
@@ -4846,20 +4947,24 @@ function reverseGeocodeV5(lng, lat, callback) {
     (data.features || []).forEach(function (f) {
       if (!f.center) return;
       var t = (f.place_type && f.place_type[0]) || '';
-      var tier = (t === 'address' || t === 'poi') ? 0 : (t === 'street' ? 1 : 2);
+      var kind = t === 'address' ? 'address' : (t === 'poi' ? 'poi' : (t === 'street' ? 'street' : 'other'));
+      var tier = (kind === 'address' || kind === 'poi') ? 0 : (kind === 'street' ? 1 : 2);
       var acc = ((f.properties || {}).accuracy) || '';
-      cands.push({ feature: f, tier: tier, dKm: distanceKm(lng, lat, f.center[0], f.center[1]), accuracy: acc });
+      cands.push({ feature: f, kind: kind, tier: tier, dKm: distanceKm(lng, lat, f.center[0], f.center[1]), accuracy: acc,
+        label: reverseLabelV5(f, kind), street: f.text || null });
     });
     var best = pickReverseCandidate(cands);
     if (!best) { callback(null); return; }
     /* 0.15.11: igual que en Search Box: una calle a más de 100 m no es
        la dirección del pin (solo pista). */
     if (best.dKm > REVERSE_NEAR_KM) {
-      callback(null, { approx: true, farName: best.feature.place_name || best.feature.text || null, farKm: best.dKm });
+      callback(null, { approx: true, farName: best.label, farKm: best.dKm });
       return;
     }
-    callback(best.feature.place_name || best.feature.text || null,
-      { approx: isApproxAccuracy(best.accuracy) });
+    /* 0.15.12: coherencia de calle, igual que en Search Box (probe P11). */
+    var sc = reverseStreetCheck(cands, best);
+    if (sc) { callback(sc.streetName, { approx: true }); return; }
+    callback(best.label, { approx: isApproxAccuracy(best.accuracy) });
   }).catch(function () { callback(null); });
 }
 

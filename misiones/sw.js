@@ -5,7 +5,7 @@
 
 'use strict';
 
-var CACHE_NAME = 'misiones-v0.15.11'; /* 0.15.11 (11 dic 2026): importación ambigua ('C. 12') no reemplaza el texto original + inversa sin dirección cercana (La Potranca) + indicador de fecha/hora oculto en iOS. */
+var CACHE_NAME = 'misiones-v0.15.12'; /* 0.15.12 (11 dic 2026): la inversa ya no afirma como dirección el full_address numerado de una calle cercana (La Potranca / 4 De Abril a 5+ km) + coherencia de calle (punto de address desplazado -> calle del pin como APROX.) + sin geometría no hay candidato + fecha/hora con padding reducido y sub-partes del datetime-edit a cero en iOS. */
 var APP_SHELL = [
   './',
   './index.html',
