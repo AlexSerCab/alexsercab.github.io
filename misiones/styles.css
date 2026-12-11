@@ -101,7 +101,7 @@ button { cursor: pointer; }
    encima del mapa, con el botón de reintento del estilo dentro. */
 .map-error {
   flex: none;
-  padding: 10px 12px;
+  padding: calc(10px + env(safe-area-inset-top, 0px)) 12px 10px; /* 0.15.6: el aviso (con su botón de reintento) baja por el inset. */
   background: #2b0a1e;
   border-bottom: 2px solid var(--xp);
   color: #ffb3cd;
@@ -219,7 +219,7 @@ button { cursor: pointer; }
    sobre el mapa; en ≥ 768 px lo esconde el media query. */
 .menu-phone-btn {
   position: fixed;
-  top: 12px;
+  top: calc(12px + env(safe-area-inset-top, 0px)); /* 0.15.6: bajo la barra de estado en PWA instalada. */
   left: 12px;
   z-index: 60;
   width: 44px;
@@ -274,7 +274,7 @@ button { cursor: pointer; }
 .panel-reopen {
   position: fixed;
   right: 12px;
-  top: 12px;
+  top: calc(12px + env(safe-area-inset-top, 0px)); /* 0.15.6: bajo la barra de estado en PWA instalada. */
   z-index: 70;
   display: none;
   width: 44px;
@@ -422,7 +422,7 @@ button { cursor: pointer; }
    zoom ~62px + márgenes ≈ 76px, capas 34px ≈ 122px desde arriba). */
 .btn-center-gps {
   position: absolute;
-  top: 122px;
+  top: calc(122px + env(safe-area-inset-top, 0px)); /* 0.15.6: bajo la barra de estado en PWA instalada. */
   right: 10px;
   z-index: 3;
   width: 34px;
@@ -445,7 +445,7 @@ button { cursor: pointer; }
    ~156 px desde arriba: 122 + 34 de alto; la lupa va a 166 px). */
 .btn-search-place {
   position: absolute;
-  top: 166px;
+  top: calc(166px + env(safe-area-inset-top, 0px)); /* 0.15.6: bajo la barra de estado en PWA instalada. */
   right: 10px;
   z-index: 3;
   width: 34px;
@@ -468,7 +468,7 @@ button { cursor: pointer; }
    a ~200 px desde arriba: 166 + 34 de alto; la casa va a 210 px). */
 .btn-home {
   position: absolute;
-  top: 210px;
+  top: calc(210px + env(safe-area-inset-top, 0px)); /* 0.15.6: bajo la barra de estado en PWA instalada. */
   right: 10px;
   z-index: 3;
   width: 34px;
@@ -525,7 +525,7 @@ button { cursor: pointer; }
    las tarjetas (z-index 9) mientras se busca. */
 .place-search {
   position: absolute;
-  top: 12px;
+  top: calc(12px + env(safe-area-inset-top, 0px)); /* 0.15.6: bajo la barra de estado en PWA instalada. */
   left: 12px;
   right: 56px;
   z-index: 9;
@@ -603,7 +603,7 @@ button { cursor: pointer; }
    atributo hidden lo oculta ([hidden] tiene display:none !important). */
 .btn-cancel-route {
   position: absolute;
-  top: 12px;
+  top: calc(12px + env(safe-area-inset-top, 0px)); /* 0.15.6: bajo la barra de estado en PWA instalada. */
   left: 50%;
   transform: translateX(-50%);
   z-index: 7;
@@ -646,7 +646,7 @@ button { cursor: pointer; }
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 10px 12px;
+  padding: calc(10px + env(safe-area-inset-top, 0px)) 12px 10px; /* 0.15.6: la barra (con SALIR) baja por el inset en PWA instalada. */
   background: rgba(11, 8, 18, 0.96);
   border-bottom: 1px solid var(--line);
   border-left: 6px solid var(--sunset);
@@ -690,7 +690,7 @@ button { cursor: pointer; }
 
 /* Mientras se navega, el botón CANCELAR RUTA baja por debajo de la
    barra (la barra mide ~64 px): sigue tocable sin tapar la barra. */
-#map-wrap.navigating .btn-cancel-route { top: 78px; }
+#map-wrap.navigating .btn-cancel-route { top: calc(78px + env(safe-area-inset-top, 0px)); } /* 0.15.6: la barra de navegación también crece por el inset. */
 
 /* Mientras se navega, la barra superior tapa los controles de Mapbox
    de arriba a la derecha (zoom +/-): se esconden en el modo
@@ -1078,7 +1078,7 @@ button { cursor: pointer; }
 .btn-edit-mode { flex: none; }
 .edit-bar {
   position: sticky;
-  top: 0;
+  top: env(safe-area-inset-top, 0px); /* 0.15.6: la barra de edición (con sus botones) no queda bajo la barra de estado. */
   z-index: 5;
   display: flex;
   align-items: center;
@@ -1135,9 +1135,10 @@ button { cursor: pointer; }
 /* ---------- Selector de estilo del mapa (0.2.0, render) ----------
  * Un solo botón de capas a la derecha, bajo el zoom; abre el menú con
  * OSCURO / CALLES / SATÉLITE. */
+.mapboxgl-ctrl-top-right { top: env(safe-area-inset-top, 0px); } /* 0.15.6: el zoom ± de Mapbox baja por el inset superior, como el resto de la columna derecha. */
 .map-style {
   position: absolute;
-  top: 76px;
+  top: calc(76px + env(safe-area-inset-top, 0px)); /* 0.15.6: bajo la barra de estado en PWA instalada. */
   right: 10px;
   left: auto;
   z-index: 5;
@@ -1346,7 +1347,7 @@ button { cursor: pointer; }
  * fuera de pantalla (translateX con su ancho + 24 px de margen). */
 .legend {
   position: fixed;
-  top: 12px;
+  top: calc(12px + env(safe-area-inset-top, 0px)); /* 0.15.6: el menú (con su ✕) baja por el inset en PWA instalada. */
   bottom: 12px;
   left: 12px;
   z-index: 950;
@@ -2692,7 +2693,7 @@ button { cursor: pointer; }
     /* 0.15.1: el ☰ flotante (48 px, top 12) queda sobre la esquina de la
        vista a pantalla completa: el contenido empieza 64 px más abajo
        para que el título no quede tapado. */
-    padding-top: 64px;
+    padding-top: calc(64px + env(safe-area-inset-top, 0px)); /* 0.15.6: el ☰ baja por el inset; el contenido sigue empezando debajo de él. */
     padding-bottom: calc(100px + env(safe-area-inset-bottom, 0px));
   }
   /* Ficha de lugar/encargo en teléfono (0.15.1): altura máxima con
@@ -2730,7 +2731,7 @@ button { cursor: pointer; }
   .mapboxgl-ctrl-bottom-right { bottom: 152px; }
   /* La barra de búsqueda baja debajo del ☰ flotante (top: 12 px, 44 px
      de alto + 12 px de separación), para que no quede tapada por él. */
-  .place-search { top: 68px; }
+  .place-search { top: calc(68px + env(safe-area-inset-top, 0px)); } /* 0.15.6: sigue bajo el ☰, que también baja por el inset. */
 }
 
 /* ---------- Modelo flotante 0.15.0: tablet y escritorio (≥ 768 px) ----------
@@ -2764,7 +2765,7 @@ button { cursor: pointer; }
     position: fixed;
     left: auto;
     right: 12px;
-    top: 12px;
+    top: calc(12px + env(safe-area-inset-top, 0px)); /* 0.15.6: el botón de contraer del panel queda bajo la barra de estado. */
     bottom: 12px;
     width: 380px;
     max-width: calc(100vw - 112px);
@@ -2782,7 +2783,7 @@ button { cursor: pointer; }
   .bottom-nav {
     position: fixed;
     left: 12px;
-    top: 12px;
+    top: calc(12px + env(safe-area-inset-top, 0px)); /* 0.15.6: el rail (con el botón M arriba) baja por el inset. */
     bottom: 12px;
     width: 76px;
     z-index: 40;
@@ -2867,7 +2868,7 @@ button { cursor: pointer; }
   #mission-panel.sheet {
     left: auto;
     right: 12px;
-    top: 12px;
+    top: calc(12px + env(safe-area-inset-top, 0px)); /* 0.15.6: su ✕ de cierre queda bajo la barra de estado. */
     bottom: 12px;
     transform: none;
     width: 380px;
@@ -2915,11 +2916,11 @@ button { cursor: pointer; }
      44 px de alto): con el panel contraído la columna de controles
      baja 56 px para no quedar debajo de él (zoom 56, capas 132,
      centrar 178, lupa 222). */
-  #app.panel-collapsed .mapboxgl-ctrl-top-right { right: 10px; top: 56px; }
-  #app.panel-collapsed .map-style { right: 10px; top: 132px; }
-  #app.panel-collapsed .btn-center-gps { right: 10px; top: 178px; }
-  #app.panel-collapsed .btn-search-place { right: 10px; top: 222px; }
-  #app.panel-collapsed .btn-home { right: 10px; top: 266px; }
+  #app.panel-collapsed .mapboxgl-ctrl-top-right { right: 10px; top: calc(56px + env(safe-area-inset-top, 0px)); }
+  #app.panel-collapsed .map-style { right: 10px; top: calc(132px + env(safe-area-inset-top, 0px)); }
+  #app.panel-collapsed .btn-center-gps { right: 10px; top: calc(178px + env(safe-area-inset-top, 0px)); }
+  #app.panel-collapsed .btn-search-place { right: 10px; top: calc(222px + env(safe-area-inset-top, 0px)); }
+  #app.panel-collapsed .btn-home { right: 10px; top: calc(266px + env(safe-area-inset-top, 0px)); }
   #app.panel-collapsed .btn-new-mission { right: 12px; }
   #app.panel-collapsed .place-search { right: 56px; }
   #app.panel-collapsed .btn-cancel-route { left: 50%; }
@@ -3113,3 +3114,28 @@ button { cursor: pointer; }
 .cat-del-confirm-text { margin: 0 0 10px; font-size: 12px; line-height: 1.5; }
 .cat-del-confirm-actions { display: flex; gap: 8px; }
 .cat-del-confirm-actions .btn { flex: 1 1 0; min-width: 0; }
+
+/* ================= 0.15.6 ================= */
+/* PWA instalada: rellenar el espacio perdido de abajo (2).
+ * En modo instalado la píldora inferior, el botón + y la píldora de
+ * encargos bajan 12 px (el margen que las separaba del borde), dejando
+ * solo el espacio del indicador de inicio (safe-area-inset-bottom, que
+ * ya usan). Los elementos apilados encima (hoja, controles de Mapbox,
+ * relleno inferior de las vistas) bajan lo mismo para conservar sus
+ * huecos relativos. SOLO en modo instalado: este bloque vive dentro de
+ * @media (display-mode: standalone) y en Safari (display-mode:
+ * browser) no existe, así que Safari queda byte a byte igual que en
+ * 0.15.5. Acotado a teléfono (< 768 px): en escritorio la píldora
+ * inferior no existe (el rail es vertical) y nada cambia. */
+@media (max-width: 767px) and (display-mode: standalone) {
+  .bottom-nav { bottom: 0; }
+  .btn-new-mission { bottom: calc(72px + env(safe-area-inset-bottom, 0px)); }
+  .errand-pill { bottom: calc(68px + env(safe-area-inset-bottom, 0px)); }
+  #app[data-view="mapa"] .errand-pill { bottom: calc(136px + env(safe-area-inset-bottom, 0px)); }
+  .sheet { bottom: calc(56px + env(safe-area-inset-bottom, 0px)); }
+  .mapboxgl-ctrl-bottom-left,
+  .mapboxgl-ctrl-bottom-right { bottom: 140px; }
+  #view-misiones .view-scroll, #view-rangos .view-scroll, #view-perfil .view-scroll {
+    padding-bottom: calc(88px + env(safe-area-inset-bottom, 0px));
+  }
+}

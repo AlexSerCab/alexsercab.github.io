@@ -5,7 +5,7 @@
 
 'use strict';
 
-var CACHE_NAME = 'misiones-v0.15.5'; /* 0.15.5 (10 dic 2026): pin de POI que se quita al primer desmarque (el filtro del catálogo sigue al interruptor persistido), tarjetas que se cierran al salir de la pantalla (margen 80 -> 16 px + reposicionado a prueba de excepciones por tarjeta), tarjeta de evento 1/4 más ancha (238 px / 212 px). */
+var CACHE_NAME = 'misiones-v0.15.6'; /* 0.15.6 (10 dic 2026): área segura superior en PWA instalada (env(safe-area-inset-top) en todos los controles presionables; el mapa sigue a pantalla completa) + espacio perdido de abajo rellenado solo en modo instalado (@media (display-mode: standalone)). */
 var APP_SHELL = [
   './',
   './index.html',
