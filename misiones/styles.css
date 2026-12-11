@@ -1978,6 +1978,15 @@ button { cursor: pointer; }
 .form-wrap select {
   display: block;
   width: 100%;
+  /* 0.15.10: tope explícito al ancho del contenedor. En el Safari real
+     del teléfono los inputs nativos de fecha/hora se salían ~18 px por
+     la derecha (foto 0.15.9: interior hasta x=1174 de 1179, margen
+     derecho ~2 px, mientras el textarea queda en 1120) pese a
+     width: 100% + min-width: 0 (0.14.0). En WebKit de escritorio NO se
+     reproduce (todos miden 357 px exactos), así que es un quirk de los
+     controles nativos de iOS; este tope es best-effort y queda
+     pendiente de verificar en el iPhone de Alex. */
+  max-width: 100%;
   /* 0.14.0: sin ancho mínimo intrínseco. En iOS Safari los inputs
      nativos de fecha y hora tienen un mínimo que ignora el width: 100%
      y se salían de la hoja (el "150" y las etiquetas cortadas del video
@@ -3162,7 +3171,11 @@ button { cursor: pointer; }
   .btn-new-mission { bottom: calc(72px + env(safe-area-inset-bottom, 0px)); }
   .errand-pill { bottom: calc(68px + env(safe-area-inset-bottom, 0px)); }
   #app[data-view="mapa"] .errand-pill { bottom: calc(136px + env(safe-area-inset-bottom, 0px)); }
-  .sheet { bottom: calc(56px + env(safe-area-inset-bottom, 0px)); }
+  /* 0.15.10: la hoja queda a 84 px como en Safari (la 0.15.9 subió la
+     base a 84 px para librar la píldora, pero este override en 56 px
+     la anulaba en modo instalado y GUARDAR seguía detrás de la
+     píldora). Antes: 56 px (0.15.6, "bajar 12 px" desde 68 px). */
+  .sheet { bottom: calc(84px + env(safe-area-inset-bottom, 0px)); }
   .mapboxgl-ctrl-bottom-left,
   .mapboxgl-ctrl-bottom-right { bottom: 140px; }
   #view-misiones .view-scroll, #view-rangos .view-scroll, #view-perfil .view-scroll {

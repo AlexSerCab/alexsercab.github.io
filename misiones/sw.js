@@ -5,7 +5,7 @@
 
 'use strict';
 
-var CACHE_NAME = 'misiones-v0.15.9'; /* 0.15.9 (10 dic 2026): inversa por distancia calculada aquí (el /reverse real no trae `distance` en properties; la 0.15.8 caía siempre al v5) + el error de Mapbox se muestra en la inversa en vez de una calle lejana + al editar, si el texto nuevo no se ubica, el pin se queda donde estaba. */
+var CACHE_NAME = 'misiones-v0.15.10'; /* 0.15.10 (11 dic 2026): inversa por distancia con tier solo dentro de 100 m (casos Zacatecas/Coral) + PIN COLOCADO muestra la dirección + misiones 'far' visibles en el mapa + invariante texto/coordenadas al editar e importar + hoja a 84 px también en PWA instalada + tope max-width en fecha/hora. */
 var APP_SHELL = [
   './',
   './index.html',

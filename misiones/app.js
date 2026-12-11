@@ -484,6 +484,7 @@ var longPressStart = null; /* {x, y} del toque que puede ser long-press. */
 var pinPlacedCard = null; /* Elemento .map-card de la tarjetita, o null. */
 var pinPlacedMarker = null; /* Marcador temporal de Mapbox en el punto, o null. */
 var pinPlacedPoint = null; /* { name, lat, lng, anchor } del punto elegido, o null. */
+var pinPlacedSub = null; /* Subtítulo de la tarjeta PIN COLOCADO (se actualiza al resolver la inversa). */
 var pinPlacedOutsideHandler = null; /* Listener de pointerdown que descarta tocando fuera. */
 var LONG_PRESS_MS = 600; /* Mantener presionado 600 ms para crear una misión en ese punto. */
 var LONG_PRESS_MOVE_PX = 12; /* Si el dedo se mueve más, fue arrastre: no crear. */
@@ -1338,8 +1339,10 @@ function retrievePlace(mapboxId, callback) {
   }).then(function (data) {
     if (!data) { callback(null); return; }
     var f = (data.features || [])[0];
-    if (!f || !f.geometry || !f.geometry.coordinates) { callback(null); return; }
-    var lng = f.geometry.coordinates[0], lat = f.geometry.coordinates[1];
+    if (!f) { callback(null); return; }
+    var pt = featurePoint(f);
+    if (!pt) { callback(null); return; }
+    var lng = pt.lng, lat = pt.lat;
     if (!inSearchZone(lng, lat)) { callback(null); return; }
     var props = f.properties || {};
     callback({
@@ -1353,13 +1356,17 @@ function retrievePlace(mapboxId, callback) {
 
 /* 0.15.8: resuelve un texto libre a coordenadas: Search Box primero
    (negocios reales, con nombre canónico y coordenadas de retrieve) y el
-   v5 después (direcciones). Devuelve {lat, lng, approx} o null. Nunca
-   inventa coordenadas: si nada resuelve, callback(null). */
+   v5 después (direcciones). Devuelve {lat, lng, approx, name} o null.
+   0.15.10: el nombre es el CANÓNICO de la API (retrieve o place_name
+   del v5), no el texto tecleado: si el guardado usara el texto crudo
+   ('galerias') con las coordenadas del lugar resuelto (Altama), texto y
+   coordenadas quedaban desacoplados. Nunca inventa coordenadas: si nada
+   resuelve, callback(null). */
 function resolvePlaceByText(text, callback) {
   searchPlaces(text, function (results) {
     if (results.length) {
       retrievePlace(results[0].mapbox_id, function (place) {
-        if (place) { callback({ lat: place.lat, lng: place.lng, approx: false }); return; }
+        if (place) { callback({ lat: place.lat, lng: place.lng, approx: false, name: place.name + (place.address ? ', ' + place.address : '') }); return; }
         resolvePlaceByTextV5(text, callback);
       });
       return;
@@ -1371,7 +1378,7 @@ function resolvePlaceByTextV5(text, callback) {
   geocode(text, function (geoResults) {
     if (!geoResults.length) { callback(null); return; }
     var r = geoResults[0];
-    callback({ lat: r.lat, lng: r.lng, approx: isApproxGeocodeResult(r) });
+    callback({ lat: r.lat, lng: r.lng, approx: isApproxGeocodeResult(r), name: r.name });
   });
 }
 
@@ -4212,8 +4219,14 @@ function geocodeAndAttach(mission) {
   resolvePlaceByText(mission.place, function (res) {
     delete geocodingNow[mission.id];
     if (!res) return; /* Sin resultado real: no inventar coordenadas. */
+    /* 0.15.10: el lugar queda con el NOMBRE canónico resuelto, no con
+       el texto crudo del evento (p. ej. 'Galerías Altama' -> 'Altama
+       City Center, Av. Ejército Mexicano 1202, Tampico'): texto y
+       coordenadas siempre coinciden, también al importar. */
+    mission.place = res.name || mission.place;
     mission.lat = res.lat;
     mission.lng = res.lng;
+    mission.approx = !!res.approx; /* 0.15.10: el aproximado queda guardado y se muestra en panel/lista/tarjeta. */
     mission.needsGeocode = false;
     saveMissions();
     renderAll();
@@ -4327,9 +4340,8 @@ function placelessMissions() {
        listado de misiones sin lugar. */
     if (isCategoryHidden(m.type)) return false;
     if (filter !== 'todas' && m.type !== filter) return false;
-    /* 0.10.0: una misión programada a más de 2 días vive SOLO en la
-       lista: tampoco aparece en SIN LUGAR ni en el pin Casa. */
-    if (missionScheduleState(m) === 'far') return false;
+    /* 0.15.10: una misión programada a más de 2 días sin lugar también
+       aparece en SIN LUGAR (antes la 0.10.0 la dejaba solo en la lista). */
     return true;
   });
 }
@@ -4561,6 +4573,100 @@ function openHomePopup() {
    Si el /reverse falla con error HTTP (429, 403, 401...), NO se cae al
    v5 en silencio: se guarda el error y el callback recibe
    { error: true } para que quien llama lo muestre. */
+/* ---------------- Inversa: del punto a la dirección ----------------
+ * 0.15.10: la etiqueta del pin es la dirección MÁS CERCANA al punto.
+ * La 0.15.9 elegía por tier primero (address/poi siempre ganaba a
+ * street, a cualquier distancia): si la calle del pin no tenía
+ * direcciones con datos cerca, la única feature address era la de OTRA
+ * calle (Zacatecas 201 a 200 m del pin en Morelos; Coral 109 lejos del
+ * pin en Ayuntamiento) y ganaba a la calle correcta, que estaba a ~5 m.
+ * Determinista por lugar: siempre la misma equivocada. Ahora el tier
+ * solo desempata DENTRO de 100 m: si hay una address/poi a menos de
+ * 100 m, gana la más cercana de ellas; si no, gana la feature más
+ * cercana sea cual sea su tier (normalmente la calle del pin). Y
+ * aproximado es > 100 m (antes 250 m: un error de 200 m se mostraba
+ * como exacto, y Alex dice que 200 m no es aceptable). */
+var REVERSE_NEAR_KM = 0.1; /* 100 m: radio de cercanía y umbral de aproximado. */
+
+/* Punto representativo de una feature para medir su distancia al pin.
+ * Search Box devuelve geometry Point siempre (doc oficial), pero si
+ * viniera una línea (LineString) se toma el punto de la línea más
+ * cercano al pin (antes coordinates[0] era un array y el haversine
+ * daba NaN: la primera calle ganaba siempre, sin aviso). Sin
+ * geometría útil, properties.coordinates (obligatorio en Search Box). */
+function featurePoint(f, lng, lat) {
+  var g = f && f.geometry;
+  if (g && g.coordinates) {
+    if (Array.isArray(g.coordinates[0])) {
+      /* Línea: punto más cercano al pin sobre sus segmentos (si hay
+         pin para medir); sin pin, el primer vértice. */
+      var pts = g.coordinates;
+      if (lng == null || lat == null) {
+        return (pts[0] && typeof pts[0][0] === 'number') ? { lng: pts[0][0], lat: pts[0][1] } : null;
+      }
+      var bestPt = null, bestD = Infinity;
+      for (var i = 0; i + 1 < pts.length; i++) {
+        var a = pts[i], b = pts[i + 1];
+        if (!a || !b || a[0] == null || a[1] == null || b[0] == null || b[1] == null) continue;
+        var near = nearestOnSegment(lng, lat, a[0], a[1], b[0], b[1]);
+        if (near.dKm < bestD) { bestD = near.dKm; bestPt = near; }
+      }
+      /* Sin segmentos válidos: vértice más cercano. */
+      if (!bestPt) {
+        pts.forEach(function (pt) {
+          if (!pt || pt[0] == null || pt[1] == null) return;
+          var d = distanceKm(lng, lat, pt[0], pt[1]);
+          if (d < bestD) { bestD = d; bestPt = { lng: pt[0], lat: pt[1], dKm: d }; }
+        });
+      }
+      return bestPt ? { lng: bestPt.lng, lat: bestPt.lat } : null;
+    }
+    if (typeof g.coordinates[0] === 'number' && typeof g.coordinates[1] === 'number') {
+      return { lng: g.coordinates[0], lat: g.coordinates[1] };
+    }
+  }
+  var p = (f && f.properties) || {};
+  if (p.coordinates && p.coordinates.longitude != null && p.coordinates.latitude != null) {
+    return { lng: p.coordinates.longitude, lat: p.coordinates.latitude };
+  }
+  return null;
+}
+
+/* Punto de un segmento [a,b] más cercano a (lng,lat), en proyección
+ * equirectangular local (válida a estas distancias: < 1 km). */
+function nearestOnSegment(lng, lat, ax, ay, bx, by) {
+  var kx = 111.32 * Math.cos(lat * Math.PI / 180), ky = 111.32;
+  var px = (lng - ax) * kx, py = (lat - ay) * ky;
+  var dx = (bx - ax) * kx, dy = (by - ay) * ky;
+  var len2 = dx * dx + dy * dy;
+  var t = len2 ? (px * dx + py * dy) / len2 : 0;
+  if (t < 0) t = 0; else if (t > 1) t = 1;
+  var nx = ax + t * (bx - ax), ny = ay + t * (by - ay);
+  return { lng: nx, lat: ny, dKm: distanceKm(lng, lat, nx, ny) };
+}
+
+/* Elige la feature de inversa que etiqueta el pin: distancia primero,
+ * tier solo dentro del radio de cercanía. cands: [{feature, tier, dKm,
+ * accuracy}]. Devuelve el candidato elegido o null. */
+function pickReverseCandidate(cands) {
+  if (!cands.length) return null;
+  var near = cands.filter(function (c) { return c.dKm <= REVERSE_NEAR_KM; });
+  var pool = near.length ? near : cands;
+  var best = null;
+  pool.forEach(function (c) {
+    if (!best) { best = c; return; }
+    if (c.tier < best.tier || (c.tier === best.tier && c.dKm < best.dKm)) best = c;
+  });
+  return best;
+}
+
+/* ¿La precisión declarada por Mapbox para esta feature la hace
+ * aproximada aunque su punto quede cerca? (Search Box y v5: 'street'
+ * o 'approximate' = punto de calle/localidad, no del número.) */
+function isApproxAccuracy(acc) {
+  return acc === 'street' || acc === 'approximate';
+}
+
 function reverseGeocode(lng, lat, callback) {
   var token = getMapboxKey();
   if (!token) { callback(null); return; }
@@ -4574,29 +4680,27 @@ function reverseGeocode(lng, lat, callback) {
   }).then(function (data) {
     if (!data) { reverseGeocodeV5(lng, lat, callback); return; }
     if (data.__httpError) { callback(null, { error: true }); return; }
-    var best = null, bestTier = 99, bestD = Infinity;
+    var cands = [];
     (data.features || []).forEach(function (f) {
       var p = f.properties || {};
-      var c = (f.geometry && f.geometry.coordinates) ||
-        (p.coordinates ? [p.coordinates.longitude, p.coordinates.latitude] : null);
-      if (!c || c[0] == null || c[1] == null) return;
-      var dKm = distanceKm(lng, lat, c[0], c[1]);
+      var pt = featurePoint(f, lng, lat);
+      if (!pt) return;
       var tier = (p.feature_type === 'address' || p.feature_type === 'poi') ? 0
         : (p.feature_type === 'street' ? 1 : 2);
-      if (tier < bestTier || (tier === bestTier && dKm < bestD)) {
-        bestTier = tier; bestD = dKm; best = f;
-      }
+      var acc = (p.coordinates && p.coordinates.accuracy) || '';
+      cands.push({ feature: f, tier: tier, dKm: distanceKm(lng, lat, pt.lng, pt.lat), accuracy: acc });
     });
+    var best = pickReverseCandidate(cands);
     if (best) {
-      var bp = best.properties || {};
+      var bp = best.feature.properties || {};
       /* Nombre + dirección completa; si la dirección ya empieza por el
          nombre, no repetirlo ("Av. Ejército Mexicano, Av. Ejército
          Mexicano 1202, ..."). */
       var nm = bp.full_address || bp.address || bp.name || null;
       if (nm && bp.name && bp.full_address && bp.full_address.indexOf(bp.name) !== 0) nm = bp.name + ', ' + bp.full_address;
-      /* La más cercana, pero si está a más de 250 m del pin, es
+      /* La más cercana, pero si está a más de 100 m del pin, es
          aproximada: avisar en vez de presentarla como exacta. */
-      callback(nm, { approx: bestD > 0.25 });
+      callback(nm, { approx: best.dKm > REVERSE_NEAR_KM || isApproxAccuracy(best.accuracy) });
       return;
     }
     reverseGeocodeV5(lng, lat, callback);
@@ -4604,9 +4708,9 @@ function reverseGeocode(lng, lat, callback) {
 }
 /* Respaldo de la inversa con el v5 (solo cuando Search Box devuelve OK
    sin features útiles, o falla la red: NUNCA tras un error HTTP de
-   Search Box, que se muestra en vez de caer aquí). Toma la feature MÁS
-   CERCANA por su center (el v5 ordena por relevancia de tipo, no por
-   distancia) y marca aproximada si está a más de 250 m del pin. */
+   Search Box, que se muestra en vez de caer aquí). Misma regla que
+   Search Box: distancia primero, tier solo dentro de 100 m (el v5
+   ordena por relevancia de tipo, no por distancia). */
 function reverseGeocodeV5(lng, lat, callback) {
   var token = getMapboxKey();
   if (!token) { callback(null); return; }
@@ -4619,18 +4723,18 @@ function reverseGeocodeV5(lng, lat, callback) {
   }).then(function (data) {
     if (!data) { callback(null); return; }
     if (data.__httpError) { callback(null, { error: true }); return; }
-    var best = null, bestTier = 99, bestD = Infinity;
+    var cands = [];
     (data.features || []).forEach(function (f) {
       if (!f.center) return;
-      var dKm = distanceKm(lng, lat, f.center[0], f.center[1]);
       var t = (f.place_type && f.place_type[0]) || '';
       var tier = (t === 'address' || t === 'poi') ? 0 : (t === 'street' ? 1 : 2);
-      if (tier < bestTier || (tier === bestTier && dKm < bestD)) {
-        bestTier = tier; bestD = dKm; best = f;
-      }
+      var acc = ((f.properties || {}).accuracy) || '';
+      cands.push({ feature: f, tier: tier, dKm: distanceKm(lng, lat, f.center[0], f.center[1]), accuracy: acc });
     });
+    var best = pickReverseCandidate(cands);
     if (!best) { callback(null); return; }
-    callback(best.place_name || best.text || null, { approx: bestD > 0.25 });
+    callback(best.feature.place_name || best.feature.text || null,
+      { approx: best.dKm > REVERSE_NEAR_KM || isApproxAccuracy(best.accuracy) });
   }).catch(function () { callback(null); });
 }
 
@@ -4640,11 +4744,11 @@ function reverseGeocodeV5(lng, lat, callback) {
    coordenadas de cliente) la hoja se abre como TARJETA FLOTANTE sobre
    ese punto (0.14.0); sin él, como hoja normal. 0.15.0: ya NO muestra
    ESTABLECER CASA AQUÍ (esa acción vive en la tarjeta PIN COLOCADO). */
-function openFormWithPlace(name, lat, lng, anchor) {
+function openFormWithPlace(name, lat, lng, anchor, approx) {
   openForm(null);
   var label = name || (lat.toFixed(5) + ', ' + lng.toFixed(5));
   $('form-place').value = label;
-  placePick = { name: label, lat: lat, lng: lng };
+  placePick = { name: label, lat: lat, lng: lng, approx: !!approx };
   updateFormXp();
   if (anchor) showFormFloating(anchor);
 }
@@ -4670,8 +4774,20 @@ function closePinPlacedCard() {
     try { document.removeEventListener('pointerdown', pinPlacedOutsideHandler, true); } catch (e) { /* Seguir. */ }
     pinPlacedOutsideHandler = null;
   }
+  pinPlacedSub = null;
   pinPlacedPoint = null;
   refreshOverlayState();
+}
+
+/* 0.15.10: la tarjeta PIN COLOCADO muestra la dirección que devolvió
+   la inversa (antes no mostraba nombre: el usuario solo descubría la
+   dirección — y si era aproximada — al abrir el formulario). */
+function updatePinPlacedCardLabel() {
+  if (!pinPlacedSub || !pinPlacedPoint) return;
+  var pt = pinPlacedPoint;
+  if (pt.reverseError) { pinPlacedSub.textContent = 'SIN DIRECCIÓN: ' + (pt.reverseError || 'ERROR DE MAPBOX'); return; }
+  if (pt.name) { pinPlacedSub.textContent = (pt.reverseApprox ? 'APROX.: ' : '') + pt.name; return; }
+  pinPlacedSub.textContent = '¿QUÉ QUIERES HACER?';
 }
 
 /* Tarjetita PIN COLOCADO (0.15.0): al mantener pulsado el mapa 600 ms se
@@ -4714,6 +4830,7 @@ function showPinPlacedCard(anchor, lat, lng) {
   var sub = document.createElement('span');
   sub.className = 'map-card-desc';
   sub.textContent = '¿QUÉ QUIERES HACER?';
+  pinPlacedSub = sub; /* 0.15.10: la inversa actualiza este subtítulo con la dirección. */
   var actions = document.createElement('div');
   actions.className = 'map-card-actions';
   var btnMission = document.createElement('button');
@@ -4725,7 +4842,7 @@ function showPinPlacedCard(anchor, lat, lng) {
     if (!pt) return;
     closePinPlacedCard();
     /* El formulario flotante anclado al punto toma el lugar de la tarjetita. */
-    openFormWithPlace(pt.name || null, pt.lat, pt.lng, pt.anchor);
+    openFormWithPlace(pt.name || null, pt.lat, pt.lng, pt.anchor, !!(pt.reverseApprox || pt.approx));
     /* 0.15.9: si la inversa falló (p. ej. límite de cuenta), el error se
        muestra aquí: el campo lleva las coordenadas (nunca una calle
        equivocada) y el pin quedó donde se puso. */
@@ -4815,6 +4932,7 @@ function attachLongPressCreate() {
              está lejos del pin, se marca aproximada. */
           pinPlacedPoint.reverseError = (info && info.error) ? mapboxErrorText() : null;
           pinPlacedPoint.reverseApprox = !!(info && info.approx);
+          updatePinPlacedCardLabel(); /* 0.15.10: la tarjeta muestra la dirección. */
         }
       });
     }, LONG_PRESS_MS);
@@ -5031,6 +5149,7 @@ function appendMissionRow(list, m) {
   var schedRow = missionScheduleState(m);
   if (schedRow === 'far') metaParts.push('PROGRAMADA');
   if (schedRow === 'soon') metaParts.push('BLOQUEADA HASTA SU DÍA');
+  if (m.approx) metaParts.push('UBICACIÓN APROXIMADA');
   if (m.place) metaParts.push(m.place);
   if (m.sourceCalendar) metaParts.push(m.sourceCalendar);
   if (m.example) metaParts.push('EJEMPLO');
@@ -5903,7 +6022,8 @@ function selectMission(id, centerMap, scrollToPanel) {
   var meta = categoryLabel(m.type) + ' · +' + displayXp(m) + ' XP' +
     (dist ? ' · ' + dist : '') +
     (m.due ? ' · LÍMITE ' + missionDueLabel(m) : '') + (m.completed ? ' · COMPLETADA' : '') +
-    (schedPanel === 'soon' ? ' · BLOQUEADA HASTA SU DÍA' : '');
+    ((schedPanel === 'soon' || schedPanel === 'far') ? ' · BLOQUEADA HASTA SU DÍA' : '') +
+    (m.approx ? ' · UBICACIÓN APROXIMADA' : '');
   $('panel-meta').textContent = meta;
   var pd = $('panel-desc');
   if (m.desc) { pd.textContent = m.desc; pd.hidden = false; } else { pd.hidden = true; }
@@ -5911,8 +6031,9 @@ function selectMission(id, centerMap, scrollToPanel) {
   /* 0.10.0: una misión programada no se puede completar antes de su
      día: el botón lo dice claro y queda deshabilitado (no un botón que
      falla en silencio). El guardia de completeMission() cubre además
-     la ficha del pin y cualquier otra vía. */
-  if (schedPanel === 'soon') {
+     la ficha del pin y cualquier otra vía. 0.15.10: igual a más de
+     2 días (antes 'far' sí se podía completar desde el panel). */
+  if (schedPanel === 'soon' || schedPanel === 'far') {
     $('btn-complete').disabled = true;
     $('btn-complete').textContent = 'BLOQUEADA HASTA EL ' + m.due;
   } else {
@@ -6090,8 +6211,8 @@ function completeMission(m) {
   /* 0.10.0: una misión programada no se puede completar antes de su
      día. Aviso claro con el motivo, nunca en silencio: el botón del
      detalle ya está deshabilitado, pero la ficha del pin y cualquier
-     otra vía pasan por aquí. */
-  if (missionScheduleState(m) === 'soon') {
+     otra vía pasan por aquí. 0.15.10: igual a más de 2 días. */
+  if (missionScheduleState(m) === 'soon' || missionScheduleState(m) === 'far') {
     noteInline('note-panel', 'ESTA MISIÓN ESTÁ BLOQUEADA HASTA SU DÍA: ' + missionDueLabel(m));
 
     return;
@@ -6373,23 +6494,24 @@ function renderMarkers() {
        categoría oculta. 0.8.0: tampoco las completadas (decisión de
        Alex 9 dic 2026: el pin tenue confundía al usuario promedio;
        al completar, el pin desaparece del mapa por completo).
-       0.10.0: tampoco las programadas a más de 2 días: viven solo en
-       la lista hasta que falten 2 días o menos. */
+       0.15.10: las programadas a más de 2 días SÍ tienen pin (gris,
+       como las 'soon'): la 0.10.0 las dejaba solo en la lista y la
+       misión "ni siquiera nacía" en el mapa aunque existiera con
+       coordenadas correctas (la navegación lo probaba). */
     if (m.hidden) return;
     if (m.completed) return;
     if (isCategoryHidden(m.type)) return;
     if (m.lat == null || m.lng == null) return;
     var schedPin = missionScheduleState(m);
-    if (schedPin === 'far') return;
     /* 0.1.1: la leyenda filtra también el mapa: con una categoría
        seleccionada, solo sus misiones tienen pin (y tarjeta). */
     if (filter !== 'todas' && m.type !== filter) return;
     var el = document.createElement('div');
-    el.className = 'map-pin' + (schedPin === 'soon' ? ' scheduled-soon' : '');
+    el.className = 'map-pin' + ((schedPin === 'soon' || schedPin === 'far') ? ' scheduled-soon' : '');
     /* 0.10.0: a 2 días o menos el pin es GRIS OSCURO con el mismo
        icono de su categoría, pero en gris: se ve que existe y que aún
-       está bloqueada por temporalidad. */
-    el.style.background = schedPin === 'soon' ? '#3d3d3d' : categoryColor(m.type);
+       está bloqueada por temporalidad. 0.15.10: igual a más de 2 días. */
+    el.style.background = (schedPin === 'soon' || schedPin === 'far') ? '#3d3d3d' : categoryColor(m.type);
     el.innerHTML = categoryIcon(m.type);
     el.title = m.title;
     el.addEventListener('click', function () { openMissionPopup(m); });
@@ -6530,27 +6652,27 @@ function renderMapCards() {
   if (zoom < MIN_CARD_ZOOM) return; /* Alejado: sin tarjetas (0.0.17). */
   missions.forEach(function (m) {
     /* 0.4.0: las ocultas no tienen tarjeta. 0.5.0: tampoco las de una
-       categoría oculta. 0.10.0: tampoco las programadas a más de 2
-       días: viven solo en la lista. */
+       categoría oculta. 0.15.10: las programadas a más de 2 días SÍ
+       tienen tarjeta (gris, como las 'soon'): antes vivían solo en la
+       lista y la misión "ni siquiera nacía" en el mapa. */
     if (m.hidden || m.completed || m.lat == null || m.lng == null) return;
     if (isCategoryHidden(m.type)) return;
     var schedCard = missionScheduleState(m);
-    if (schedCard === 'far') return;
     /* 0.1.1: la leyenda filtra también el mapa (igual que los pines). */
     if (filter !== 'todas' && m.type !== filter) return;
     /* 0.15.4: a la vista por posición en pantalla del pin (pinOnScreen),
        no por límites: en vista inclinada los límites se inflan. */
     if (!pinOnScreen(m.lng, m.lat)) return;
     var el = document.createElement('div');
-    el.className = 'map-card' + (schedCard === 'soon' ? ' scheduled-soon' : '');
-    el.style.borderLeftColor = schedCard === 'soon' ? '#3d3d3d' : categoryColor(m.type);
+    el.className = 'map-card' + ((schedCard === 'soon' || schedCard === 'far') ? ' scheduled-soon' : '');
+    el.style.borderLeftColor = (schedCard === 'soon' || schedCard === 'far') ? '#3d3d3d' : categoryColor(m.type);
     /* 0.1.1, estética "Misiones activas": la portada de la tarjeta es
        el color de la categoría con el icono blanco del tipo (igual que
        la tarjeta de la lista), no la inicial del título en negro.
        0.10.0: la tarjeta de una misión bloqueada es gris, como su pin. */
     var icon = document.createElement('span');
     icon.className = 'map-card-icon';
-    icon.style.background = schedCard === 'soon' ? '#3d3d3d' : categoryColor(m.type);
+    icon.style.background = (schedCard === 'soon' || schedCard === 'far') ? '#3d3d3d' : categoryColor(m.type);
     icon.innerHTML = categoryIcon(m.type);
     var body = document.createElement('div');
     body.className = 'map-card-body';
@@ -6574,8 +6696,9 @@ function renderMapCards() {
       meta.appendChild(tag);
     }
     /* 0.10.0: la tarjeta de una misión bloqueada dice hasta cuándo lo
-       está; la del día de la misión muestra su hora si la tiene. */
-    if (schedCard === 'soon') {
+       está; la del día de la misión muestra su hora si la tiene.
+       0.15.10: igual a más de 2 días. */
+    if (schedCard === 'soon' || schedCard === 'far') {
       var blocked = document.createElement('span');
       blocked.className = 'map-card-blocked';
       blocked.textContent = 'BLOQUEADA HASTA EL ' + missionDueLabel(m);
@@ -6620,7 +6743,7 @@ function positionMapCards() {
       var m = getMission(id);
       /* 0.10.0: una programada a más de 2 días tampoco tiene tarjeta
          (si su estado cambió desde que se dibujó, se oculta aquí). */
-      if (!m || m.hidden || m.completed || m.lat == null || m.lng == null || missionScheduleState(m) === 'far') { el.style.display = 'none'; return; }
+      if (!m || m.hidden || m.completed || m.lat == null || m.lng == null) { el.style.display = 'none'; return; }
       if (isCategoryHidden(m.type)) { el.style.display = 'none'; return; }
       /* Al alejar (zoom < 12) o fuera de la zona visible, la tarjeta se
          oculta (0.0.17): antes se quedaba puesta aunque el pin ya no se
@@ -6712,7 +6835,8 @@ function openMissionPopup(m) {
   /* 0.10.0: el LÍMITE lleva fecha y hora; si está bloqueada por
      temporalidad, la ficha lo dice. */
   if (m.due) metaParts.push('LÍMITE ' + missionDueLabel(m));
-  if (missionScheduleState(m) === 'soon') metaParts.push('BLOQUEADA HASTA SU DÍA');
+  if (missionScheduleState(m) === 'soon' || missionScheduleState(m) === 'far') metaParts.push('BLOQUEADA HASTA SU DÍA');
+  if (m.approx) metaParts.push('UBICACIÓN APROXIMADA');
   if (m.sourceCalendar) metaParts.push(m.sourceCalendar);
   if (m.completed) metaParts.push('COMPLETADA');
   meta.textContent = metaParts.join(' · ') || 'Sin lugar asignado.';
@@ -7540,22 +7664,28 @@ function saveForm(e) {
   var placeName = $('form-place').value.trim();
   var m = id ? getMission(id) : null;
 
-  var finish = function (lat, lng) {
+  /* 0.15.10: finish guarda texto Y coordenadas juntos (invariante: el
+     texto del lugar y las coordenadas siempre coinciden) y el aviso de
+     aproximado queda guardado en la misión (m.approx) para mostrarse en
+     el panel, la lista y la tarjeta del mapa. placeText/approx solo se
+     apartan de placeName/false cuando hay que conservar el lugar viejo. */
+  var finish = function (lat, lng, placeText, approx) {
+    if (placeText == null) placeText = placeName;
     /* 0.15.1: el XP lo calcula el sistema al guardar (base por tipo +
        distancia + novedad, con las coordenadas finales); el formulario
        no lleva campo de XP. Una completada que se edita conserva su XP
        ya cobrado. */
     var xp = (m && m.completed) ? (m.xp || XP_PER_MISSION)
-      : calcMissionXp(type, lat, lng, placeName, { excludeId: id || null }).total;
+      : calcMissionXp(type, lat, lng, placeText, { excludeId: id || null }).total;
     var lootCopy = function () { return formLootItems.map(function (it) { return { name: it.name, done: !!it.done }; }); };
     if (m) {
       m.title = title; m.type = type; m.xp = xp; m.due = due; m.dueTime = dueTime; m.desc = desc;
-      m.place = placeName; m.lat = lat; m.lng = lng;
+      m.place = placeText; m.lat = lat; m.lng = lng; m.approx = !!approx;
       if (type === 'lista-de-compras') m.items = lootCopy();
     } else {
       m = {
-        id: uid(), title: title, type: type, xp: xp, place: placeName,
-        lat: lat, lng: lng, due: due, dueTime: dueTime, desc: desc, completed: false,
+        id: uid(), title: title, type: type, xp: xp, place: placeText,
+        lat: lat, lng: lng, approx: !!approx, due: due, dueTime: dueTime, desc: desc, completed: false,
         hidden: false, /* 0.4.0: las nuevas nacen visibles. */
         createdAt: Date.now(),
         items: type === 'lista-de-compras' ? lootCopy()
@@ -7569,7 +7699,7 @@ function saveForm(e) {
     selectMission(m.id, true, true);
   };
 
-  if (!placeName) { finish(null, null); return; }
+  if (!placeName) { finish(null, null, '', false); return; }
   /* 0.15.8: si hay un pick con coordenadas se usa SIEMPRE. El pick solo
      existe si el campo no se editó desde que se eligió (al teclear se
      invalida, F2; y al elegir, el campo se pone al nombre del retrieve,
@@ -7579,21 +7709,23 @@ function saveForm(e) {
      Solo sin pick se resuelve el texto, con Search Box primero y v5
      después; un pick bueno nunca se re-geocodifica con v5. */
   if (placePick && placePick.lat != null && placePick.lng != null) {
-    finish(placePick.lat, placePick.lng);
+    finish(placePick.lat, placePick.lng, placeName, !!placePick.approx);
     return;
   }
   /* Resolver el lugar escrito: solo coordenadas reales de la API. */
   resolvePlaceByText(placeName, function (res) {
     if (!res) {
-      /* 0.15.9: al EDITAR, si el texto nuevo no se ubica, NO borrar el
-         pin que la misión ya tenía (antes quedaba sin coordenadas y sin
-         pin: "no me generó nada"). Se conserva donde estaba y se avisa
-         en el panel. Solo una misión nueva (o sin pin previo) se guarda
-         sin coordenadas. */
+      /* 0.15.10: al EDITAR, si el texto nuevo no se ubica, NO se guarda
+         el texto nuevo con el pin viejo (eso dejaba texto y coordenadas
+         desacoplados: el mapa mostraba un lugar y el cuadro otro, y la
+         navegación iba al pin viejo). Se conserva el LUGAR VIEJO
+         completo (texto + coordenadas) y se avisa en el panel; los
+         demás campos editados sí se guardan. Solo una misión nueva (o
+         sin pin previo) se guarda sin coordenadas. */
       if (m && m.lat != null && m.lng != null) {
-        finish(m.lat, m.lng);
+        finish(m.lat, m.lng, m.place, !!m.approx);
         /* La misión ya se guardó y su panel está abierto: el aviso va ahí. */
-        noteInline('note-panel', 'NO SE PUDO UBICAR "' + placeName + '". EL PIN SE QUEDA DONDE ESTABA.' + (mapboxErrorText() ? ' ' + mapboxErrorText() + '.' : ''));
+        noteInline('note-panel', 'NO SE PUDO UBICAR "' + placeName + '". EL LUGAR QUEDÓ COMO ESTABA ("' + (m.place || 'SIN LUGAR') + '").' + (mapboxErrorText() ? ' ' + mapboxErrorText() + '.' : ''));
         return;
       }
       var geoMsg = !getMapboxKey()
@@ -7601,18 +7733,20 @@ function saveForm(e) {
         : (mapboxErrorText()
           ? mapboxErrorText() + '. LA MISIÓN SE GUARDA SIN COORDENADAS; REVISA TU LLAVE O EL PLAN DE MAPBOX.'
           : 'NO SE ENCONTRÓ EL LUGAR "' + placeName + '" EN MAPBOX. LA MISIÓN SE GUARDA SIN COORDENADAS; ELIGE UNA SUGERENCIA O PRUEBA OTRO NOMBRE.');
-      finish(null, null);
+      finish(null, null, placeName, false);
       /* La misión ya se guardó y su panel está abierto: el aviso va ahí. */
       noteInline('note-panel', geoMsg);
       return;
     }
     if (res.approx) {
-      finish(res.lat, res.lng);
+      /* 0.15.10: se guarda el NOMBRE resuelto (canónico), no el texto
+         crudo tecleado: texto y coordenadas siempre coinciden. */
+      finish(res.lat, res.lng, res.name || placeName, true);
       /* La misión ya se guardó y su panel está abierto: el aviso va ahí. */
       noteInline('note-panel', 'UBICACIÓN APROXIMADA (CENTRO DE CALLE O LOCALIDAD): REVISA EL PIN EN EL MAPA ANTES DE GUARDAR.');
       return;
     }
-    finish(res.lat, res.lng);
+    finish(res.lat, res.lng, res.name || placeName, false);
   });
 }
 
