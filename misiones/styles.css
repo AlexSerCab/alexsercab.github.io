@@ -2006,6 +2006,25 @@ button { cursor: pointer; }
    la hoja y dar scroll lateral dentro del formulario. */
 .form-wrap textarea { resize: vertical; }
 
+/* 0.15.11: el indicador nativo del picker de fecha/hora añade ~20 px
+   dentro del input en iOS Safari y es lo que lo sacaba ~18 px de la
+   hoja (foto 0.15.9: interior hasta x=1174 de 1179; los demás cuadros
+   miden bien). El max-width: 100% de la 0.15.10 no lo contuvo porque el
+   mínimo intrínseco del control nativo lo ignora. Sin indicador, el
+   campo sigue abriendo el picker nativo al tocarlo en iOS (el campo
+   entero es tocable); la etiqueta y el valor con fecha/hora siguen
+   visibles. SIN VERIFICAR en Safari real: en WebKit de escritorio no
+   se reproduce el desborde (controles con tema GTK). */
+.form-wrap input[type="date"]::-webkit-calendar-picker-indicator,
+.form-wrap input[type="time"]::-webkit-calendar-picker-indicator {
+  display: none;
+}
+.form-wrap input[type="date"]::-webkit-datetime-edit,
+.form-wrap input[type="time"]::-webkit-datetime-edit {
+  padding: 0;
+  min-width: 0;
+}
+
 .form-wrap input:focus, .form-wrap select:focus {
   border-color: var(--xp);
   outline: none;

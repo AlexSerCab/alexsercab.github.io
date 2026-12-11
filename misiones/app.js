@@ -485,6 +485,35 @@ var pinPlacedCard = null; /* Elemento .map-card de la tarjetita, o null. */
 var pinPlacedMarker = null; /* Marcador temporal de Mapbox en el punto, o null. */
 var pinPlacedPoint = null; /* { name, lat, lng, anchor } del punto elegido, o null. */
 var pinPlacedSub = null; /* Subtítulo de la tarjeta PIN COLOCADO (se actualiza al resolver la inversa). */
+var pendingPinForm = null; /* 0.15.11: pin cuyo formulario se abrió antes de que llegara su inversa (carrera Agendar vs Mapbox). */
+/* 0.15.11: la inversa llegó TARDE (el usuario tocó Agendar antes de
+ * que respondiera Mapbox): aplicar el resultado al formulario abierto
+ * con ese pin. Solo si el usuario no ha tecleado otra cosa (placePick
+ * sigue siendo el del pin): el campo pasa de las coordenadas al nombre
+ * (o queda en coordenadas con el aviso de sin-dirección), y el aviso
+ * aparece aunque la inversa llegara después de abrir el formulario. */
+function applyReverseToForm(placed) {
+  if (!placed || pendingPinForm !== placed) return;
+  var field = $('form-place');
+  if (!field || !placePick) return;
+  if (placePick.lat !== placed.lat || placePick.lng !== placed.lng) return; /* Ya no es este pin. */
+  if (placed.reverseError) {
+    noteInline('note-form', mapboxErrorText() + '. EL PIN QUEDÓ DONDE LO PUSISTE; LA DIRECCIÓN NO SE PUDO LEER.');
+    return;
+  }
+  if (placed.farName) {
+    /* El campo ya lleva las coordenadas (sin calle lejana); solo el aviso. */
+    noteInline('note-form', 'NO HAY DIRECCIÓN CERCA DEL PIN (LA MÁS CERCANA ESTÁ A ~' + Math.round((placed.farKm || 0) * 1000) + ' M: ' + placed.farName + '). EL PIN QUEDÓ DONDE LO PUSISTE; ESCRIBE LA DIRECCIÓN SI LA SABES.');
+    placePick.approx = true;
+    return;
+  }
+  if (placed.name) {
+    field.value = placed.name;
+    placePick.name = placed.name;
+    placePick.approx = !!placed.reverseApprox;
+    if (placed.reverseApprox) noteInline('note-form', 'UBICACIÓN APROXIMADA (LA DIRECCIÓN MÁS CERCANA ESTÁ LEJOS DEL PIN): REVISA EL PIN EN EL MAPA ANTES DE GUARDAR.');
+  }
+}
 var pinPlacedOutsideHandler = null; /* Listener de pointerdown que descarta tocando fuera. */
 var LONG_PRESS_MS = 600; /* Mantener presionado 600 ms para crear una misión en ese punto. */
 var LONG_PRESS_MOVE_PX = 12; /* Si el dedo se mueve más, fue arrastre: no crear. */
@@ -1238,9 +1267,78 @@ function mapboxErrorText() {
   return 'MAPBOX RESPONDIÓ ' + s;
 }
 
+/* 0.15.11: normaliza abreviaturas españolas de dirección antes de
+   buscar ("C. 12" -> "Calle 12", como la escribe la app tras la
+   inversa; Maps abrevia "C."). Sin esto, la consulta abreviada puede
+   emparejar otra calle con el mismo nombre abreviado. Solo abreviaturas
+   con punto al inicio de palabra; no toca nombres de negocios. */
+function normalizeAddressQuery(text) {
+  if (!text) return text;
+  var out = String(text);
+  var reps = [
+    [/\bC\.\s*/gi, 'Calle '],
+    [/\bAv\.\s*/gi, 'Avenida '],
+    [/\bCol\.\s*/gi, 'Colonia '],
+    [/\bCda\.\s*/gi, 'Cerrada '],
+    [/\bPza\.\s*/gi, 'Plaza '],
+    [/\bBlvd\.\s*/gi, 'Bulevar '],
+    [/\bCalz\.\s*/gi, 'Calzada '],
+    [/\bFracc\.\s*/gi, 'Fraccionamiento ']
+  ];
+  reps.forEach(function (r) { out = out.replace(r[0], r[1]); });
+  return out.replace(/\s+/g, ' ').trim();
+}
+/* Clave de comparación de nombres (sin acentos, minúsculas, un solo
+   espacio): dos "Calle 12" en colonias distintas comparten clave. */
+function normalizeNameKey(s) {
+  return String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+}
+/* 0.15.11: discriminadores de una consulta de dirección: el número de
+ * casa (último número del primer segmento, antes de la primera coma)
+ * y el CP (5 dígitos). La COLONIA no se usa como discriminador: la de
+ * Google (Calendar) y la de Mapbox pueden diferir para el mismo lugar
+ * (caso «C. 12 126, Los Pinos, 89513 Cd Madero»: Mapbox lo llama de
+ * otra colonia, pero el número y el CP sí coinciden). */
+function addressDiscriminators(text) {
+  var t = String(text || '');
+  var cpMatch = t.match(/\b(\d{5})\b/);
+  var firstSeg = t.split(',')[0];
+  var nums = firstSeg.match(/\d+/g) || [];
+  return { house: nums.length ? nums[nums.length - 1] : null, cp: cpMatch ? cpMatch[1] : null };
+}
+function tokenIn(hay, tok) {
+  if (!tok) return false;
+  return new RegExp('(^|[^0-9])' + tok + '([^0-9]|$)').test(String(hay || ''));
+}
+/* 0.15.11: puntúa una candidata contra la consulta: +2 si su dirección
+ * trae el número de casa, +2 si trae el CP. */
+function suggestScore(candAddress, disc) {
+  var s = 0;
+  if (tokenIn(candAddress, disc.house)) s += 2;
+  if (tokenIn(candAddress, disc.cp)) s += 2;
+  return s;
+}
+/* 0.15.11: elige la mejor candidata de suggest/v5 en vez de la primera
+ * a ciegas. Empate en cabeza con direcciones distintas = ambigua (dos
+ * «Calle 12», por ejemplo): se conserva el texto original y se marca
+ * aproximado, en vez de colocar la primera como exacta. Sin número ni
+ * CP en la consulta, todas puntúan 0 y el empate también es ambiguo. */
+function pickSuggestResult(results, text, addressOf) {
+  var disc = addressDiscriminators(text);
+  var best = null, bestScore = -1, ambiguous = false;
+  for (var i = 0; i < results.length; i++) {
+    var r = results[i];
+    var s = suggestScore(addressOf(r), disc);
+    if (s > bestScore) { best = r; bestScore = s; ambiguous = false; }
+    else if (s === bestScore && best && normalizeNameKey(addressOf(r)) !== normalizeNameKey(addressOf(best))) ambiguous = true;
+  }
+  return { result: best, ambiguous: ambiguous };
+}
+
 function geocode(query, callback) {
   var token = getMapboxKey();
   if (!token) { callback([]); return; }
+  query = normalizeAddressQuery(query); /* 0.15.11: "C. 12" -> "Calle 12". */
   var c = searchCenter();
   var url = 'https://api.mapbox.com/geocoding/v5/mapbox.places/' +
     encodeURIComponent(query) + '.json?access_token=' + token +
@@ -1297,6 +1395,7 @@ function getSearchSession() {
 function searchPlaces(query, callback, limit) {
   var token = getMapboxKey();
   if (!token) { callback([]); return; }
+  query = normalizeAddressQuery(query); /* 0.15.11: "C. 12" -> "Calle 12". */
   var c = searchCenter();
   var url = 'https://api.mapbox.com/search/searchbox/v1/suggest?q=' +
     encodeURIComponent(query) +
@@ -1365,8 +1464,20 @@ function retrievePlace(mapboxId, callback) {
 function resolvePlaceByText(text, callback) {
   searchPlaces(text, function (results) {
     if (results.length) {
-      retrievePlace(results[0].mapbox_id, function (place) {
-        if (place) { callback({ lat: place.lat, lng: place.lng, approx: false, name: place.name + (place.address ? ', ' + place.address : '') }); return; }
+      /* 0.15.11: la mejor por número de casa y CP, no la primera a
+         ciegas. Si es ambigua, se resuelve con sus coordenadas pero el
+         nombre devuelto es el TEXTO ORIGINAL: la importación no debe
+         reemplazar "C. 12" por el nombre canónico de la calle
+         equivocada. Si la dirección empieza por el nombre, no se
+         duplica ("Calle 12, Calle 12 126..."). */
+      var pick = pickSuggestResult(results, text, function (r) { return r.address; });
+      retrievePlace(pick.result.mapbox_id, function (place) {
+        if (place) {
+          var nm = place.name + (place.address ? ', ' + place.address : '');
+          if (place.address && place.name && place.address.indexOf(place.name) === 0) nm = place.address;
+          callback({ lat: place.lat, lng: place.lng, approx: pick.ambiguous, ambiguous: pick.ambiguous, name: pick.ambiguous ? text : nm });
+          return;
+        }
         resolvePlaceByTextV5(text, callback);
       });
       return;
@@ -1377,8 +1488,11 @@ function resolvePlaceByText(text, callback) {
 function resolvePlaceByTextV5(text, callback) {
   geocode(text, function (geoResults) {
     if (!geoResults.length) { callback(null); return; }
-    var r = geoResults[0];
-    callback({ lat: r.lat, lng: r.lng, approx: isApproxGeocodeResult(r), name: r.name });
+    /* 0.15.11: mismo criterio en el v5 (la mejor por número y CP;
+       empate = adivinanza, no exacta). */
+    var pick = pickSuggestResult(geoResults, text, function (r) { return r.name; });
+    var r = pick.result;
+    callback({ lat: r.lat, lng: r.lng, approx: isApproxGeocodeResult(r) || pick.ambiguous, ambiguous: pick.ambiguous, name: pick.ambiguous ? text : r.name });
   });
 }
 
@@ -4698,9 +4812,14 @@ function reverseGeocode(lng, lat, callback) {
          Mexicano 1202, ..."). */
       var nm = bp.full_address || bp.address || bp.name || null;
       if (nm && bp.name && bp.full_address && bp.full_address.indexOf(bp.name) !== 0) nm = bp.name + ', ' + bp.full_address;
-      /* La más cercana, pero si está a más de 100 m del pin, es
-         aproximada: avisar en vez de presentarla como exacta. */
-      callback(nm, { approx: best.dKm > REVERSE_NEAR_KM || isApproxAccuracy(best.accuracy) });
+      /* 0.15.11: si la candidata más cercana está a más de 100 m, su
+         nombre NO es la dirección del pin (La Potranca a ~900 m del pin
+         en Ayuntamiento 7): se devuelve sin nombre, con la calle lejana
+         solo como pista (farName/farKm). La 0.15.10 la mostraba como
+         "APROX.: <calle>" y el usuario la leía como el lugar. */
+      if (best.dKm > REVERSE_NEAR_KM) { callback(null, { approx: true, farName: nm, farKm: best.dKm }); return; }
+      /* La más cercana, dentro de 100 m: exacta salvo accuracy de calle. */
+      callback(nm, { approx: isApproxAccuracy(best.accuracy) });
       return;
     }
     reverseGeocodeV5(lng, lat, callback);
@@ -4733,8 +4852,14 @@ function reverseGeocodeV5(lng, lat, callback) {
     });
     var best = pickReverseCandidate(cands);
     if (!best) { callback(null); return; }
+    /* 0.15.11: igual que en Search Box: una calle a más de 100 m no es
+       la dirección del pin (solo pista). */
+    if (best.dKm > REVERSE_NEAR_KM) {
+      callback(null, { approx: true, farName: best.feature.place_name || best.feature.text || null, farKm: best.dKm });
+      return;
+    }
     callback(best.feature.place_name || best.feature.text || null,
-      { approx: best.dKm > REVERSE_NEAR_KM || isApproxAccuracy(best.accuracy) });
+      { approx: isApproxAccuracy(best.accuracy) });
   }).catch(function () { callback(null); });
 }
 
@@ -4786,6 +4911,9 @@ function updatePinPlacedCardLabel() {
   if (!pinPlacedSub || !pinPlacedPoint) return;
   var pt = pinPlacedPoint;
   if (pt.reverseError) { pinPlacedSub.textContent = 'SIN DIRECCIÓN: ' + (pt.reverseError || 'ERROR DE MAPBOX'); return; }
+  /* 0.15.11: sin dirección cerca: la calle más cercana es solo una
+     pista (a ~900 m), nunca la dirección del pin. */
+  if (pt.farName) { pinPlacedSub.textContent = 'SIN DIRECCIÓN CERCANA · A ~' + Math.round(pt.farKm * 1000) + ' M: ' + pt.farName; return; }
   if (pt.name) { pinPlacedSub.textContent = (pt.reverseApprox ? 'APROX.: ' : '') + pt.name; return; }
   pinPlacedSub.textContent = '¿QUÉ QUIERES HACER?';
 }
@@ -4843,10 +4971,14 @@ function showPinPlacedCard(anchor, lat, lng) {
     closePinPlacedCard();
     /* El formulario flotante anclado al punto toma el lugar de la tarjetita. */
     openFormWithPlace(pt.name || null, pt.lat, pt.lng, pt.anchor, !!(pt.reverseApprox || pt.approx));
+    /* 0.15.11: si la inversa aún no ha llegado, queda pendiente: cuando
+       responda, applyReverseToForm actualiza el campo y el aviso. */
+    pendingPinForm = pt;
     /* 0.15.9: si la inversa falló (p. ej. límite de cuenta), el error se
        muestra aquí: el campo lleva las coordenadas (nunca una calle
        equivocada) y el pin quedó donde se puso. */
     if (pt.reverseError) noteInline('note-form', pt.reverseError + '. EL PIN QUEDÓ DONDE LO PUSISTE; LA DIRECCIÓN NO SE PUDO LEER.');
+    else if (pt.farName) noteInline('note-form', 'NO HAY DIRECCIÓN CERCA DEL PIN (LA MÁS CERCANA ESTÁ A ~' + Math.round((pt.farKm || 0) * 1000) + ' M: ' + pt.farName + '). EL PIN QUEDÓ DONDE LO PUSISTE; ESCRIBE LA DIRECCIÓN SI LA SABES.');
     else if (pt.reverseApprox) noteInline('note-form', 'UBICACIÓN APROXIMADA (LA DIRECCIÓN MÁS CERCANA ESTÁ LEJOS DEL PIN): REVISA EL PIN EN EL MAPA ANTES DE GUARDAR.');
     else if (pt.approx) noteInline('note-form', 'UBICACIÓN APROXIMADA (CENTRO DE CALLE O LOCALIDAD): REVISA EL PIN EN EL MAPA ANTES DE GUARDAR.');
   });
@@ -4923,17 +5055,27 @@ function attachLongPressCreate() {
          punto (s, coordenadas de cliente); el nombre se resuelve en
          paralelo y se usa si el usuario elige Agendar Misión. */
       showPinPlacedCard({ x: s.x, y: s.y }, lat, lng);
+      /* 0.15.11: la inversa se ata a ESTE pin (referencia propia), no al
+         pinPlacedPoint global: si el usuario coloca otro pin o toca
+         Agendar antes de que responda Mapbox, el resultado no se pierde
+         ni contamina el pin nuevo: actualiza la tarjeta si sigue
+         abierta, o el formulario si ya se abrió con este pin. */
+      var placed = pinPlacedPoint;
       reverseGeocode(lng, lat, function (name, info) {
-        if (pinPlacedPoint) {
-          pinPlacedPoint.name = name || null;
-          /* 0.15.9: si la inversa falló con error HTTP (p. ej. 429), el
-             error se guarda para mostrarlo al abrir el formulario, en
-             vez de una calle equivocada; si la dirección más cercana
-             está lejos del pin, se marca aproximada. */
-          pinPlacedPoint.reverseError = (info && info.error) ? mapboxErrorText() : null;
-          pinPlacedPoint.reverseApprox = !!(info && info.approx);
-          updatePinPlacedCardLabel(); /* 0.15.10: la tarjeta muestra la dirección. */
-        }
+        if (!placed) return;
+        placed.name = name || null;
+        /* 0.15.9: si la inversa falló con error HTTP (p. ej. 429), el
+           error se guarda para mostrarlo al abrir el formulario, en
+           vez de una calle equivocada; si la dirección más cercana
+           está lejos del pin, se marca aproximada. */
+        placed.reverseError = (info && info.error) ? mapboxErrorText() : null;
+        placed.reverseApprox = !!(info && info.approx);
+        /* 0.15.11: calle lejana solo como pista (farName/farKm), nunca
+           como dirección del pin. */
+        placed.farName = (info && info.farName) || null;
+        placed.farKm = (info && typeof info.farKm === 'number') ? info.farKm : null;
+        if (pinPlacedPoint === placed) updatePinPlacedCardLabel(); /* 0.15.10: la tarjeta muestra la dirección. */
+        else if (pendingPinForm === placed) applyReverseToForm(placed);
       });
     }, LONG_PRESS_MS);
   }
@@ -7579,6 +7721,7 @@ function openForm(m, presetType) {
 }
 
 function closeForm() {
+  pendingPinForm = null; /* 0.15.11: ya no hay formulario al que aplicar una inversa tardía. */
   clearFloatingForm();
   $('mission-form-wrap').hidden = true;
   $('place-suggestions').innerHTML = '';

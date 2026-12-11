@@ -5,7 +5,7 @@
 
 'use strict';
 
-var CACHE_NAME = 'misiones-v0.15.10'; /* 0.15.10 (11 dic 2026): inversa por distancia con tier solo dentro de 100 m (casos Zacatecas/Coral) + PIN COLOCADO muestra la dirección + misiones 'far' visibles en el mapa + invariante texto/coordenadas al editar e importar + hoja a 84 px también en PWA instalada + tope max-width en fecha/hora. */
+var CACHE_NAME = 'misiones-v0.15.11'; /* 0.15.11 (11 dic 2026): importación ambigua ('C. 12') no reemplaza el texto original + inversa sin dirección cercana (La Potranca) + indicador de fecha/hora oculto en iOS. */
 var APP_SHELL = [
   './',
   './index.html',
