@@ -5,7 +5,7 @@
 
 'use strict';
 
-var CACHE_NAME = 'misiones-v0.15.4'; /* 0.15.4 (10 dic 2026): editor de categorías sin recuadros en vista normal y con flechas ↑/↓ (sin arrastre) + ojo/bote en REORGANIZAR, Descubrimientos con tarjeta de evento al picar la fila o el pin, tarjetas que se cierran al salir de la pantalla (posición en pantalla, no límites), filtro de POIs que oculta círculos y encargos, botón de casa bajo la lupa con insignia en CONFIGURACIÓN, menú sin búsqueda de POIs. */
+var CACHE_NAME = 'misiones-v0.15.5'; /* 0.15.5 (10 dic 2026): pin de POI que se quita al primer desmarque (el filtro del catálogo sigue al interruptor persistido), tarjetas que se cierran al salir de la pantalla (margen 80 -> 16 px + reposicionado a prueba de excepciones por tarjeta), tarjeta de evento 1/4 más ancha (238 px / 212 px). */
 var APP_SHELL = [
   './',
   './index.html',

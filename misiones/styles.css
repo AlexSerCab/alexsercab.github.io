@@ -3011,8 +3011,18 @@ button { cursor: pointer; }
   pointer-events: none;
 }
 /* Tarjeta de evento (0.15.4): misma .map-card que lugar/encargo, con
-   la foto del lugar de fondo muy tenue (estilo B, como la fila). */
-.event-card { overflow: hidden; }
+   la foto del lugar de fondo muy tenue (estilo B, como la fila).
+   0.15.5: 1/4 más ancha que la .map-card (190 px -> 238 px) SOLO para
+   eventos, para que los títulos largos no se partan a mitad de palabra.
+   Respeta el max-width: 62% de .map-card. */
+.event-card { overflow: hidden; width: 238px; }
+/* 0.15.5: en teléfono, 212 px (170 x 1.25). Va AQUÍ, después de la
+   regla base: con la misma especificidad gana la última, y la media
+   query de 480 px del principio del archivo quedaba tapada por la
+   base de 238 px. */
+@media (max-width: 480px) {
+  .event-card { width: 212px; }
+}
 .event-photo {
   position: absolute;
   inset: 0;

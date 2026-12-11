@@ -1457,6 +1457,17 @@ function loadPoiEnabled() {
     var off = JSON.parse(localStorage.getItem(POI_STORAGE) || '[]');
     off.forEach(function (id) { poiEnabled[id] = false; });
   } catch (e) { /* Ignorar. */ }
+  /* 0.15.5 (bug del pin que pedía 3 toques, reproducido en probe C):
+     el chip unificado es UNA sola fuente de verdad, pero el filtro del
+     catálogo (placeFilters) se reiniciaba a todo-encendido en cada
+     carga mientras el interruptor en vivo (poiEnabled) persistía
+     apagado. Resultado: tras recargar, un tipo apagado mostraba su
+     chip OFF pero sus círculos seguían en el mapa, y hacían falta
+     toques extra para quitarlos. El filtro sigue al interruptor
+     persistido para los tipos compartidos (en vivo + catálogo). */
+  PLACE_TYPES.forEach(function (t) {
+    if (findPoiCategory(t.id)) placeFilters[t.id] = !!poiEnabled[t.id];
+  });
 }
 
 function savePoiEnabled() {
@@ -1586,6 +1597,11 @@ function togglePoiUnifiedAll() {
 function setPoiCategoryEnabled(id, on) {
   poiEnabled[id] = on;
   savePoiEnabled();
+  /* 0.15.5: el chip unificado mueve ambos lados en el mismo toque: si
+     el tipo también vive en el catálogo, su filtro sigue al
+     interruptor (sin esto, un lado podía quedarse encendido mientras
+     el otro se apagaba y el pin no se quitaba al primer toque). */
+  if (findPlaceType(id)) placeFilters[id] = on;
   if (!on) { clearPoiCategory(id); return; }
   if (poiCache[id]) { renderPoiCategory(findPoiCategory(id), poiCache[id]); return; }
   fetchPoiCategory(findPoiCategory(id));
@@ -6238,7 +6254,14 @@ var mapCards = {}; /* id de misión -> elemento de tarjeta sobre el mapa */
    tarjeta desaparezca. Detrás de la cámara la proyección sale
    reflejada: se detecta con el viaje de vuelta — unproject del punto
    proyectado debe devolver (casi) el mismo punto. */
-var CARD_SCREEN_MARGIN = 80;
+/* 0.15.5: era 80 px. Con 80, un pin hasta 80 px FUERA de la pantalla
+   seguía contando como "a la vista" y su tarjeta se quedaba puesta
+   (reproducido en probe7: en 2D un pin a 72 px fuera de la pantalla
+   seguía con tarjeta; en inclinada, un pin a 12 km también). En el
+   teléfono eso se veía como "la tarjeta se ve aunque el evento ya no
+   esté a la vista". Con 16 px el margen solo evita el parpadeo cuando
+   el pin roza el borde; al salir de verdad, la tarjeta se cierra. */
+var CARD_SCREEN_MARGIN = 16;
 var cameraFlying = false; /* Un vuelo de la app (flyTo) está en curso: las fichas no se cierran a mitad del vuelo. */
 function pinOnScreen(lng, lat) {
   if (!map) return false;
@@ -6417,34 +6440,42 @@ function positionMapCards() {
   try { zoom = map.getZoom(); } catch (e) { zoom = MIN_CARD_ZOOM; }
   var placed = []; /* anclas ya puestas, para no tapar una tarjeta con otra */
   Object.keys(mapCards).forEach(function (id) {
-    var m = getMission(id);
     var el = mapCards[id];
-    /* 0.10.0: una programada a más de 2 días tampoco tiene tarjeta
-       (si su estado cambió desde que se dibujó, se oculta aquí). */
-    if (!m || m.hidden || m.completed || m.lat == null || m.lng == null || missionScheduleState(m) === 'far') { el.style.display = 'none'; return; }
-    if (isCategoryHidden(m.type)) { el.style.display = 'none'; return; }
-    /* Al alejar (zoom < 12) o fuera de la zona visible, la tarjeta se
-       oculta (0.0.17): antes se quedaba puesta aunque el pin ya no se
-       viera, y al alejar mucho se seguían viendo todas. 0.15.4: la zona
-       visible se decide por la posición en pantalla del pin
-       (pinOnScreen), no por los límites: en vista inclinada los límites
-       se inflan y la tarjeta se quedaba pegada. */
-    if (zoom < MIN_CARD_ZOOM || !pinOnScreen(m.lng, m.lat)) { el.style.display = 'none'; return; }
-    var p = map.project([m.lng, m.lat]);
-    var x = p.x, top = p.y - 14; /* anclada encima de su pin */
-    var tries = 0;
-    while (tries < 4 && placed.some(function (r) {
-      return Math.abs(r.x - x) < 190 && Math.abs(r.y - top) < 74;
-    })) { top += 78; tries++; }
-    placed.push({ x: x, y: top });
-    el.style.display = '';
-    /* 0.15.1: la tarjeta queda siempre completa dentro del viewport
-       (arriba y abajo), aunque el pin quede cerca de un borde. */
-    clampMapCard(el, x, top);
+    try {
+      var m = getMission(id);
+      /* 0.10.0: una programada a más de 2 días tampoco tiene tarjeta
+         (si su estado cambió desde que se dibujó, se oculta aquí). */
+      if (!m || m.hidden || m.completed || m.lat == null || m.lng == null || missionScheduleState(m) === 'far') { el.style.display = 'none'; return; }
+      if (isCategoryHidden(m.type)) { el.style.display = 'none'; return; }
+      /* Al alejar (zoom < 12) o fuera de la zona visible, la tarjeta se
+         oculta (0.0.17): antes se quedaba puesta aunque el pin ya no se
+         viera, y al alejar mucho se seguían viendo todas. 0.15.4: la zona
+         visible se decide por la posición en pantalla del pin
+         (pinOnScreen), no por los límites: en vista inclinada los límites
+         se inflan y la tarjeta se quedaba pegada. */
+      if (zoom < MIN_CARD_ZOOM || !pinOnScreen(m.lng, m.lat)) { el.style.display = 'none'; return; }
+      var p = map.project([m.lng, m.lat]);
+      var x = p.x, top = p.y - 14; /* anclada encima de su pin */
+      var tries = 0;
+      while (tries < 4 && placed.some(function (r) {
+        return Math.abs(r.x - x) < 190 && Math.abs(r.y - top) < 74;
+      })) { top += 78; tries++; }
+      placed.push({ x: x, y: top });
+      el.style.display = '';
+      /* 0.15.1: la tarjeta queda siempre completa dentro del viewport
+         (arriba y abajo), aunque el pin quede cerca de un borde. */
+      clampMapCard(el, x, top);
+    } catch (e) {
+      /* 0.15.5: una tarjeta con problema no aborta el reposicionado de
+         las demás: se oculta y se sigue con la siguiente. */
+      try { el.style.display = 'none'; } catch (e2) { /* Seguir. */ }
+    }
   });
-  positionHomeCard();
-  positionPlaceCard(); /* 0.15.2: la ficha de lugar/encargo sigue a su pin. */
-  positionEventCard(); /* 0.15.4: la tarjeta de evento también sigue a su pin (y se cierra si sale de la pantalla). */
+  /* 0.15.5: cada ficha se reposiciona por separado: si una falla, las
+     demás se siguen reposicionando/cerrando. */
+  try { positionHomeCard(); } catch (e) { /* Seguir. */ }
+  try { positionPlaceCard(); /* 0.15.2: la ficha de lugar/encargo sigue a su pin. */ } catch (e) { /* Seguir. */ }
+  try { positionEventCard(); /* 0.15.4: la tarjeta de evento también sigue a su pin (y se cierra si sale de la pantalla). */ } catch (e) { /* Seguir. */ }
 }
 
 /* Ficha de misión estilo GTA al tocar un pin (8 dic 2026, pedido de Alex):
