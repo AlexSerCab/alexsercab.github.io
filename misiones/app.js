@@ -1220,6 +1220,23 @@ function inSearchZone(lng, lat) {
   return distanceKm(c[0], c[1], lng, lat) <= SEARCH_RADIUS_KM;
 }
 
+/* 0.15.8: último error de Mapbox visto. La cuenta DEMO puede estar en
+   límite (429) o sin acceso (403/401); sin esto la app caía en silencio
+   al v5 o a "sin resultados" y la misión quedaba lejos de donde el
+   usuario pidió, sin decirle nada. */
+var lastMapboxError = null;
+function noteMapboxError(status) {
+  lastMapboxError = { status: status, at: Date.now() };
+}
+function clearMapboxError() { lastMapboxError = null; }
+function mapboxErrorText() {
+  if (!lastMapboxError) return '';
+  var s = lastMapboxError.status;
+  if (s === 429) return 'MAPBOX RESPONDIÓ 429 (LÍMITE DE CUENTA ALCANZADO)';
+  if (s === 403 || s === 401) return 'MAPBOX RESPONDIÓ ' + s + ' (SIN ACCESO: REVISA LA LLAVE O EL PLAN)';
+  return 'MAPBOX RESPONDIÓ ' + s;
+}
+
 function geocode(query, callback) {
   var token = getMapboxKey();
   if (!token) { callback([]); return; }
@@ -1229,7 +1246,12 @@ function geocode(query, callback) {
     '&proximity=' + c[0] + ',' + c[1] +
     '&bbox=' + searchBboxStr() +
     '&limit=5&language=es';
-  fetch(url).then(function (r) { return r.json(); }).then(function (data) {
+  fetch(url).then(function (r) {
+    if (!r.ok) { noteMapboxError(r.status); return null; } /* 0.15.8: no tratar un error como "sin resultados". */
+    clearMapboxError();
+    return r.json();
+  }).then(function (data) {
+    if (!data) { callback([]); return; }
     var out = [];
     (data.features || []).forEach(function (f) {
       var lng = f.center[0], lat = f.center[1];
@@ -1281,7 +1303,12 @@ function searchPlaces(query, callback, limit) {
     '&bbox=' + searchBboxStr() + '&language=es&limit=' + (limit || 5) +
     '&session_token=' + getSearchSession() +
     '&access_token=' + token;
-  fetch(url).then(function (r) { return r.json(); }).then(function (data) {
+  fetch(url).then(function (r) {
+    if (!r.ok) { noteMapboxError(r.status); return null; } /* 0.15.8: no tratar un error como "sin resultados". */
+    clearMapboxError();
+    return r.json();
+  }).then(function (data) {
+    if (!data) { callback([]); return; }
     var out = [];
     (data.suggestions || []).forEach(function (s) {
       var addr = s.full_address || s.address || '';
@@ -1304,7 +1331,12 @@ function retrievePlace(mapboxId, callback) {
     encodeURIComponent(mapboxId) +
     '?session_token=' + getSearchSession() +
     '&access_token=' + token;
-  fetch(url).then(function (r) { return r.json(); }).then(function (data) {
+  fetch(url).then(function (r) {
+    if (!r.ok) { noteMapboxError(r.status); return null; } /* 0.15.8: no tratar un error como "sin coordenadas". */
+    clearMapboxError();
+    return r.json();
+  }).then(function (data) {
+    if (!data) { callback(null); return; }
     var f = (data.features || [])[0];
     if (!f || !f.geometry || !f.geometry.coordinates) { callback(null); return; }
     var lng = f.geometry.coordinates[0], lat = f.geometry.coordinates[1];
@@ -1317,6 +1349,30 @@ function retrievePlace(mapboxId, callback) {
       lng: lng
     });
   }).catch(function () { callback(null); });
+}
+
+/* 0.15.8: resuelve un texto libre a coordenadas: Search Box primero
+   (negocios reales, con nombre canónico y coordenadas de retrieve) y el
+   v5 después (direcciones). Devuelve {lat, lng, approx} o null. Nunca
+   inventa coordenadas: si nada resuelve, callback(null). */
+function resolvePlaceByText(text, callback) {
+  searchPlaces(text, function (results) {
+    if (results.length) {
+      retrievePlace(results[0].mapbox_id, function (place) {
+        if (place) { callback({ lat: place.lat, lng: place.lng, approx: false }); return; }
+        resolvePlaceByTextV5(text, callback);
+      });
+      return;
+    }
+    resolvePlaceByTextV5(text, callback);
+  });
+}
+function resolvePlaceByTextV5(text, callback) {
+  geocode(text, function (geoResults) {
+    if (!geoResults.length) { callback(null); return; }
+    var r = geoResults[0];
+    callback({ lat: r.lat, lng: r.lng, approx: isApproxGeocodeResult(r) });
+  });
 }
 
 /* ---------------- Búsqueda: distancia y aproximación (0.15.2) ----------------
@@ -4150,11 +4206,14 @@ function geocodeAndAttach(mission) {
   if (!mission || !mission.place) return;
   if (geocodingNow[mission.id]) return;
   geocodingNow[mission.id] = true;
-  geocode(mission.place, function (results) {
+  /* 0.15.8: Search Box primero (el negocio real); el v5 solo como
+     respaldo para direcciones. Sigue sin tocar misiones que ya tienen
+     coordenadas (solo corre para las que no tienen). */
+  resolvePlaceByText(mission.place, function (res) {
     delete geocodingNow[mission.id];
-    if (!results.length) return; /* Sin resultado real: no inventar coordenadas. */
-    mission.lat = results[0].lat;
-    mission.lng = results[0].lng;
+    if (!res) return; /* Sin resultado real: no inventar coordenadas. */
+    mission.lat = res.lat;
+    mission.lng = res.lng;
     mission.needsGeocode = false;
     saveMissions();
     renderAll();
@@ -4476,13 +4535,58 @@ function openHomePopup() {
 }
 
 /* Geocodificación inversa: nombre real del punto tocado en el mapa
-   (calle / lugar), nunca inventado; sin resultado se usa la coordenada. */
+   (calle / lugar), nunca inventado; sin resultado se usa la coordenada.
+   0.15.8: el v5 reverse ordena por relevancia de tipo, no por distancia:
+   en esta zona el primer feature puede ser una dirección a ~1 km en otra
+   calle, y mover el pin unos metros cambia cuál dirección lejana gana
+   (calles esencialmente aleatorias). Por eso se usa primero Search Box
+   reverse, que devuelve la distancia de cada resultado y se toma el MÁS
+   CERCANO; si falla o no hay resultados, se cae al v5 (comportamiento
+   anterior). La etiqueta es solo eso, una etiqueta: nunca mueve el pin. */
 function reverseGeocode(lng, lat, callback) {
+  var token = getMapboxKey();
+  if (!token) { callback(null); return; }
+  var sbUrl = 'https://api.mapbox.com/search/searchbox/v1/reverse?longitude=' + lng +
+    '&latitude=' + lat + '&language=es&limit=5&session_token=' + getSearchSession() +
+    '&access_token=' + token;
+  fetch(sbUrl).then(function (r) {
+    if (!r.ok) { noteMapboxError(r.status); return null; }
+    clearMapboxError();
+    return r.json();
+  }).then(function (data) {
+    if (!data) { reverseGeocodeV5(lng, lat, callback); return; }
+    var best = null, bestD = Infinity;
+    (data.features || []).forEach(function (f) {
+      var p = f.properties || {};
+      var d = (typeof p.distance === 'number') ? p.distance : Infinity;
+      if (d < bestD) { bestD = d; best = f; }
+    });
+    if (best) {
+      var bp = best.properties || {};
+      /* Nombre + dirección completa; si la dirección ya empieza por el
+         nombre, no repetirlo ("Av. Ejército Mexicano, Av. Ejército
+         Mexicano 1202, ..."). */
+      var nm = bp.full_address || bp.address || bp.name || null;
+      if (nm && bp.name && bp.full_address && bp.full_address.indexOf(bp.name) !== 0) nm = bp.name + ', ' + bp.full_address;
+      callback(nm);
+      return;
+    }
+    reverseGeocodeV5(lng, lat, callback);
+  }).catch(function () { reverseGeocodeV5(lng, lat, callback); });
+}
+/* Respaldo de la inversa con el v5 (comportamiento anterior a 0.15.8):
+   primer feature de la respuesta. */
+function reverseGeocodeV5(lng, lat, callback) {
   var token = getMapboxKey();
   if (!token) { callback(null); return; }
   var url = 'https://api.mapbox.com/geocoding/v5/mapbox.places/' +
     lng + ',' + lat + '.json?access_token=' + token + '&language=es&limit=1';
-  fetch(url).then(function (r) { return r.json(); }).then(function (data) {
+  fetch(url).then(function (r) {
+    if (!r.ok) { noteMapboxError(r.status); return null; }
+    clearMapboxError();
+    return r.json();
+  }).then(function (data) {
+    if (!data) { callback(null); return; }
     var f = (data.features || [])[0];
     callback(f ? (f.place_name || f.text || null) : null);
   }).catch(function () { callback(null); });
@@ -4580,6 +4684,9 @@ function showPinPlacedCard(anchor, lat, lng) {
     closePinPlacedCard();
     /* El formulario flotante anclado al punto toma el lugar de la tarjetita. */
     openFormWithPlace(pt.name || null, pt.lat, pt.lng, pt.anchor);
+    /* 0.15.8: el resultado de la lupa era aproximado (centro de calle o
+       localidad): avisar en el formulario, que el pin ya se vio en el mapa. */
+    if (pt.approx) noteInline('note-form', 'UBICACIÓN APROXIMADA (CENTRO DE CALLE O LOCALIDAD): REVISA EL PIN EN EL MAPA ANTES DE GUARDAR.');
   });
   var btnHome = document.createElement('button');
   btnHome.type = 'button';
@@ -4710,13 +4817,22 @@ function placeSearchResultItem(title, sub, onPick) {
  * en el formulario para que Alex revise el pin antes de guardar. El
  * aviso se pone DESPUÉS de abrir el formulario (openForm limpia
  * note-form al abrir). */
+/* 0.15.8: la lupa ya NO abre directo la tarjeta gigante de crear
+   misión. Al elegir un resultado, el mapa vuela a sus coordenadas y se
+   muestra la tarjeta PIN COLOCADO (la misma que al dejar presionado,
+   0.15.0, reutilizada tal cual): el usuario ve dónde cayó el pin y
+   confirma si es ahí antes de crear la misión. Desde ahí "Agendar
+   Misión" abre el formulario con el lugar prellenado del resultado, o
+   "Establecer Casa". Red de seguridad frente a direcciones poco
+   confiables: si el pin cae lejos, se ve de inmediato. El nombre viene
+   del resultado elegido (no se re-resuelve con la inversa); el aviso de
+   aproximado se guarda para mostrarlo al abrir el formulario. */
 function flyToPlaceAndCreate(name, lat, lng, approx) {
   closePlaceSearch();
   if (map) {
     try { map.flyTo({ center: [lng, lat], zoom: Math.max(map.getZoom(), 15) }); } catch (e) { /* Sin mapa: seguir. */ }
   }
-  /* 0.14.0: la lupa también abre la tarjeta flotante, anclada sobre el
-     centro del mapa (ahí quedó el lugar tras volar). */
+  /* Ancla = centro del mapa (ahí quedó el lugar tras volar). */
   var anchor = null;
   if (map) {
     try {
@@ -4724,9 +4840,11 @@ function flyToPlaceAndCreate(name, lat, lng, approx) {
       anchor = { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
     } catch (e) { anchor = null; }
   }
-  openFormWithPlace(name, lat, lng, anchor);
-  if (approx) {
-    noteInline('note-form', 'UBICACIÓN APROXIMADA (CENTRO DE CALLE O LOCALIDAD): REVISA EL PIN EN EL MAPA ANTES DE GUARDAR.');
+  if (!anchor) anchor = { x: (window.innerWidth || 390) / 2, y: (window.innerHeight || 844) / 2 };
+  showPinPlacedCard(anchor, lat, lng);
+  if (pinPlacedPoint) {
+    pinPlacedPoint.name = name || null;
+    pinPlacedPoint.approx = !!approx;
   }
 }
 
@@ -4744,7 +4862,11 @@ function onPlaceSearchInput() {
         geocode(q, function (geoResults) {
           ul.innerHTML = '';
           if (!geoResults.length) {
-            ul.innerHTML = '<li>Sin resultados reales a menos de 30 km para "' + esc(q) + '".</li>';
+            /* 0.15.8: si Mapbox falló (límite de cuenta, sin acceso), se
+               dice claro en vez de un "sin resultados" que esconde la
+               causa. */
+            var mbErr = mapboxErrorText();
+            ul.innerHTML = '<li>' + (mbErr ? esc(mbErr) + '. ' : '') + 'Sin resultados reales a menos de 30 km para "' + esc(q) + '".</li>';
             return;
           }
           geoResults.forEach(function (r) {
@@ -4774,7 +4896,7 @@ function onPlaceSearchInput() {
           ul.innerHTML = '<li>Ubicando "' + esc(r.name) + '"…</li>';
           retrievePlace(r.mapbox_id, function (place) {
             if (place) flyToPlaceAndCreate(place.name + ', ' + place.address, place.lat, place.lng);
-            else { ul.innerHTML = '<li>NO SE PUDO UBICAR "' + esc(r.name) + '". ELIGE OTRO LUGAR.</li>'; }
+            else { ul.innerHTML = '<li>NO SE PUDO UBICAR "' + esc(r.name) + '". ELIGE OTRO LUGAR.' + (mapboxErrorText() ? ' ' + esc(mapboxErrorText()) + '.' : '') + '</li>'; }
           });
         }));
       });
@@ -7378,22 +7500,38 @@ function saveForm(e) {
   };
 
   if (!placeName) { finish(null, null); return; }
-  if (placePick && placePick.name === placeName && placePick.lat != null) {
+  /* 0.15.8: si hay un pick con coordenadas se usa SIEMPRE. El pick solo
+     existe si el campo no se editó desde que se eligió (al teclear se
+     invalida, F2; y al elegir, el campo se pone al nombre del retrieve,
+     F1): ya no hace falta la comparación exacta de texto, que era la
+     que fallaba cuando suggest y retrieve daban nombres distintos y
+     hacía caer a v5 (la misión quedaba en el centro de la calle).
+     Solo sin pick se resuelve el texto, con Search Box primero y v5
+     después; un pick bueno nunca se re-geocodifica con v5. */
+  if (placePick && placePick.lat != null && placePick.lng != null) {
     finish(placePick.lat, placePick.lng);
     return;
   }
-  /* Geocodificar el lugar escrito: solo coordenadas reales de la API. */
-  geocode(placeName, function (results) {
-    if (!results.length) {
+  /* Resolver el lugar escrito: solo coordenadas reales de la API. */
+  resolvePlaceByText(placeName, function (res) {
+    if (!res) {
       var geoMsg = !getMapboxKey()
         ? 'SIN TU LLAVE DE MAPBOX NO SE PUEDE GEOCODIFICAR "' + placeName + '". AGRÉGALA EN API KEY; LA MISIÓN SE GUARDA SIN COORDENADAS.'
-        : 'NO SE ENCONTRÓ EL LUGAR "' + placeName + '" EN MAPBOX. LA MISIÓN SE GUARDA SIN COORDENADAS; ELIGE UNA SUGERENCIA O PRUEBA OTRO NOMBRE.';
+        : (mapboxErrorText()
+          ? mapboxErrorText() + '. LA MISIÓN SE GUARDA SIN COORDENADAS; REVISA TU LLAVE O EL PLAN DE MAPBOX.'
+          : 'NO SE ENCONTRÓ EL LUGAR "' + placeName + '" EN MAPBOX. LA MISIÓN SE GUARDA SIN COORDENADAS; ELIGE UNA SUGERENCIA O PRUEBA OTRO NOMBRE.');
       finish(null, null);
       /* La misión ya se guardó y su panel está abierto: el aviso va ahí. */
       noteInline('note-panel', geoMsg);
       return;
     }
-    finish(results[0].lat, results[0].lng);
+    if (res.approx) {
+      finish(res.lat, res.lng);
+      /* La misión ya se guardó y su panel está abierto: el aviso va ahí. */
+      noteInline('note-panel', 'UBICACIÓN APROXIMADA (CENTRO DE CALLE O LOCALIDAD): REVISA EL PIN EN EL MAPA ANTES DE GUARDAR.');
+      return;
+    }
+    finish(res.lat, res.lng);
   });
 }
 
@@ -7419,6 +7557,11 @@ function onPlaceInput() {
   var q = $('form-place').value.trim();
   var ul = $('place-suggestions');
   clearTimeout(placeDebounce);
+  /* 0.15.8: al teclear, el pick anterior ya no corresponde al texto:
+     se invalida para que un pick viejo no sobreviva a un texto nuevo
+     (antes el pick sobrevivía y el guardado lo ignoraba por desajuste
+     de nombre y re-geocodificaba con v5). */
+  placePick = null;
   if (q.length < 3) { ul.innerHTML = ''; return; }
   placeDebounce = setTimeout(function () {
     searchPlaces(q, function (results) {
@@ -7428,7 +7571,11 @@ function onPlaceInput() {
         geocode(q, function (geoResults) {
           ul.innerHTML = '';
           if (!geoResults.length) {
-            ul.innerHTML = '<li>Sin resultados reales a menos de 30 km para "' + esc(q) + '".</li>';
+            /* 0.15.8: si Mapbox falló (límite de cuenta, sin acceso), se
+               dice claro en vez de un "sin resultados" que esconde la
+               causa. */
+            var mbErr = mapboxErrorText();
+            ul.innerHTML = '<li>' + (mbErr ? esc(mbErr) + '. ' : '') + 'Sin resultados reales a menos de 30 km para "' + esc(q) + '".</li>';
             revealPlaceSuggestions();
             return;
           }
@@ -7470,10 +7617,15 @@ function onPlaceInput() {
           retrievePlace(r.mapbox_id, function (place) {
             if (place) {
               placePick = { name: place.name + ', ' + place.address, lat: place.lat, lng: place.lng, approx: false };
+              /* 0.15.8: el campo se pone al nombre del RETRIEVE (el mismo
+                 que placePick.name). Antes quedaba con el nombre del
+                 SUGGEST y al guardar el desajuste hacía caer a v5: la
+                 misión quedaba en el centro de la calle. */
+              $('form-place').value = placePick.name;
               noteInline('note-form', '');
             } else {
               placePick = null;
-              noteInline('note-form', 'NO SE PUDO UBICAR "' + r.name + '". ELIGE OTRO LUGAR.');
+              noteInline('note-form', 'NO SE PUDO UBICAR "' + r.name + '". ELIGE OTRO LUGAR.' + (mapboxErrorText() ? ' ' + mapboxErrorText() + '.' : ''));
             }
             ul.innerHTML = '';
           });

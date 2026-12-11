@@ -5,7 +5,7 @@
 
 'use strict';
 
-var CACHE_NAME = 'misiones-v0.15.6'; /* 0.15.6 (10 dic 2026): área segura superior en PWA instalada (env(safe-area-inset-top) en todos los controles presionables; el mapa sigue a pantalla completa) + espacio perdido de abajo rellenado solo en modo instalado (@media (display-mode: standalone)). */
+var CACHE_NAME = 'misiones-v0.15.8'; /* 0.15.8 (10 dic 2026): sistema de direcciones — la misión queda en las coordenadas de retrieve (nunca se re-geocodifica con v5), errores de Mapbox visibles (límite de cuenta), inversa por distancia (Search Box reverse, la más cercana) y la lupa vuela al punto y muestra PIN COLOCADO en vez de la tarjeta gigante de crear misión. */
 var APP_SHELL = [
   './',
   './index.html',
