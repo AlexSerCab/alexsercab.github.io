@@ -4540,26 +4540,52 @@ function openHomePopup() {
    en esta zona el primer feature puede ser una dirección a ~1 km en otra
    calle, y mover el pin unos metros cambia cuál dirección lejana gana
    (calles esencialmente aleatorias). Por eso se usa primero Search Box
-   reverse, que devuelve la distancia de cada resultado y se toma el MÁS
-   CERCANO; si falla o no hay resultados, se cae al v5 (comportamiento
-   anterior). La etiqueta es solo eso, una etiqueta: nunca mueve el pin. */
+   reverse y se toma el MÁS CERCANO; si falla o no hay resultados, se cae
+   al v5 (comportamiento anterior). La etiqueta es solo eso, una etiqueta:
+   nunca mueve el pin.
+   0.15.9: la 0.15.8 elegía la feature con menor `properties.distance`,
+   pero la respuesta REAL del endpoint /reverse de Search Box NO trae
+   `distance` en properties (verificado contra los docs oficiales de
+   Mapbox, sección /reverse: cada feature trae geometry.coordinates y
+   properties.{name, mapbox_id, feature_type, address, full_address,
+   place_formatted, context, coordinates, ...}; `distance` solo existe
+   en los SUGGEST, no en reverse). Con la API real `best` quedaba
+   siempre null y SIEMPRE se caía al v5, que devuelve la calle lejana.
+   El mock del probe/harness 0.15.8 inventaba `distance` en properties,
+   por eso pasaba en pruebas y fallaba en vivo (el buscador sí funciona
+   porque suggest/retrieve usan el esquema correcto). Ahora la distancia
+   se calcula AQUÍ con haversine (distanceKm) desde la geometry de cada
+   feature hasta el pin, y se prefiere address/poi, luego street.
+   El endpoint /reverse NO lleva session_token (no es parámetro
+   documentado; se factura por petición, no por sesión): se quitó.
+   Si el /reverse falla con error HTTP (429, 403, 401...), NO se cae al
+   v5 en silencio: se guarda el error y el callback recibe
+   { error: true } para que quien llama lo muestre. */
 function reverseGeocode(lng, lat, callback) {
   var token = getMapboxKey();
   if (!token) { callback(null); return; }
   var sbUrl = 'https://api.mapbox.com/search/searchbox/v1/reverse?longitude=' + lng +
-    '&latitude=' + lat + '&language=es&limit=5&session_token=' + getSearchSession() +
+    '&latitude=' + lat + '&language=es&limit=5' +
     '&access_token=' + token;
   fetch(sbUrl).then(function (r) {
-    if (!r.ok) { noteMapboxError(r.status); return null; }
+    if (!r.ok) { noteMapboxError(r.status); return { __httpError: true }; }
     clearMapboxError();
     return r.json();
   }).then(function (data) {
     if (!data) { reverseGeocodeV5(lng, lat, callback); return; }
-    var best = null, bestD = Infinity;
+    if (data.__httpError) { callback(null, { error: true }); return; }
+    var best = null, bestTier = 99, bestD = Infinity;
     (data.features || []).forEach(function (f) {
       var p = f.properties || {};
-      var d = (typeof p.distance === 'number') ? p.distance : Infinity;
-      if (d < bestD) { bestD = d; best = f; }
+      var c = (f.geometry && f.geometry.coordinates) ||
+        (p.coordinates ? [p.coordinates.longitude, p.coordinates.latitude] : null);
+      if (!c || c[0] == null || c[1] == null) return;
+      var dKm = distanceKm(lng, lat, c[0], c[1]);
+      var tier = (p.feature_type === 'address' || p.feature_type === 'poi') ? 0
+        : (p.feature_type === 'street' ? 1 : 2);
+      if (tier < bestTier || (tier === bestTier && dKm < bestD)) {
+        bestTier = tier; bestD = dKm; best = f;
+      }
     });
     if (best) {
       var bp = best.properties || {};
@@ -4568,27 +4594,43 @@ function reverseGeocode(lng, lat, callback) {
          Mexicano 1202, ..."). */
       var nm = bp.full_address || bp.address || bp.name || null;
       if (nm && bp.name && bp.full_address && bp.full_address.indexOf(bp.name) !== 0) nm = bp.name + ', ' + bp.full_address;
-      callback(nm);
+      /* La más cercana, pero si está a más de 250 m del pin, es
+         aproximada: avisar en vez de presentarla como exacta. */
+      callback(nm, { approx: bestD > 0.25 });
       return;
     }
     reverseGeocodeV5(lng, lat, callback);
   }).catch(function () { reverseGeocodeV5(lng, lat, callback); });
 }
-/* Respaldo de la inversa con el v5 (comportamiento anterior a 0.15.8):
-   primer feature de la respuesta. */
+/* Respaldo de la inversa con el v5 (solo cuando Search Box devuelve OK
+   sin features útiles, o falla la red: NUNCA tras un error HTTP de
+   Search Box, que se muestra en vez de caer aquí). Toma la feature MÁS
+   CERCANA por su center (el v5 ordena por relevancia de tipo, no por
+   distancia) y marca aproximada si está a más de 250 m del pin. */
 function reverseGeocodeV5(lng, lat, callback) {
   var token = getMapboxKey();
   if (!token) { callback(null); return; }
   var url = 'https://api.mapbox.com/geocoding/v5/mapbox.places/' +
-    lng + ',' + lat + '.json?access_token=' + token + '&language=es&limit=1';
+    lng + ',' + lat + '.json?access_token=' + token + '&language=es&limit=5';
   fetch(url).then(function (r) {
-    if (!r.ok) { noteMapboxError(r.status); return null; }
+    if (!r.ok) { noteMapboxError(r.status); return { __httpError: true }; }
     clearMapboxError();
     return r.json();
   }).then(function (data) {
     if (!data) { callback(null); return; }
-    var f = (data.features || [])[0];
-    callback(f ? (f.place_name || f.text || null) : null);
+    if (data.__httpError) { callback(null, { error: true }); return; }
+    var best = null, bestTier = 99, bestD = Infinity;
+    (data.features || []).forEach(function (f) {
+      if (!f.center) return;
+      var dKm = distanceKm(lng, lat, f.center[0], f.center[1]);
+      var t = (f.place_type && f.place_type[0]) || '';
+      var tier = (t === 'address' || t === 'poi') ? 0 : (t === 'street' ? 1 : 2);
+      if (tier < bestTier || (tier === bestTier && dKm < bestD)) {
+        bestTier = tier; bestD = dKm; best = f;
+      }
+    });
+    if (!best) { callback(null); return; }
+    callback(best.place_name || best.text || null, { approx: bestD > 0.25 });
   }).catch(function () { callback(null); });
 }
 
@@ -4684,9 +4726,12 @@ function showPinPlacedCard(anchor, lat, lng) {
     closePinPlacedCard();
     /* El formulario flotante anclado al punto toma el lugar de la tarjetita. */
     openFormWithPlace(pt.name || null, pt.lat, pt.lng, pt.anchor);
-    /* 0.15.8: el resultado de la lupa era aproximado (centro de calle o
-       localidad): avisar en el formulario, que el pin ya se vio en el mapa. */
-    if (pt.approx) noteInline('note-form', 'UBICACIÓN APROXIMADA (CENTRO DE CALLE O LOCALIDAD): REVISA EL PIN EN EL MAPA ANTES DE GUARDAR.');
+    /* 0.15.9: si la inversa falló (p. ej. límite de cuenta), el error se
+       muestra aquí: el campo lleva las coordenadas (nunca una calle
+       equivocada) y el pin quedó donde se puso. */
+    if (pt.reverseError) noteInline('note-form', pt.reverseError + '. EL PIN QUEDÓ DONDE LO PUSISTE; LA DIRECCIÓN NO SE PUDO LEER.');
+    else if (pt.reverseApprox) noteInline('note-form', 'UBICACIÓN APROXIMADA (LA DIRECCIÓN MÁS CERCANA ESTÁ LEJOS DEL PIN): REVISA EL PIN EN EL MAPA ANTES DE GUARDAR.');
+    else if (pt.approx) noteInline('note-form', 'UBICACIÓN APROXIMADA (CENTRO DE CALLE O LOCALIDAD): REVISA EL PIN EN EL MAPA ANTES DE GUARDAR.');
   });
   var btnHome = document.createElement('button');
   btnHome.type = 'button';
@@ -4761,8 +4806,16 @@ function attachLongPressCreate() {
          punto (s, coordenadas de cliente); el nombre se resuelve en
          paralelo y se usa si el usuario elige Agendar Misión. */
       showPinPlacedCard({ x: s.x, y: s.y }, lat, lng);
-      reverseGeocode(lng, lat, function (name) {
-        if (pinPlacedPoint) pinPlacedPoint.name = name || null;
+      reverseGeocode(lng, lat, function (name, info) {
+        if (pinPlacedPoint) {
+          pinPlacedPoint.name = name || null;
+          /* 0.15.9: si la inversa falló con error HTTP (p. ej. 429), el
+             error se guarda para mostrarlo al abrir el formulario, en
+             vez de una calle equivocada; si la dirección más cercana
+             está lejos del pin, se marca aproximada. */
+          pinPlacedPoint.reverseError = (info && info.error) ? mapboxErrorText() : null;
+          pinPlacedPoint.reverseApprox = !!(info && info.approx);
+        }
       });
     }, LONG_PRESS_MS);
   }
@@ -7420,26 +7473,43 @@ function showFormFloating(anchor) {
   if (!sheet || !anchor) return;
   var vw = window.innerWidth || 390;
   var vh = window.innerHeight || 844;
-  var w = Math.min(360, vw - 24);
+  /* 0.15.9: el ancho/alto VISIBLES (visualViewport) mandan sobre
+     innerWidth/innerHeight: en iOS Safari el viewport de layout puede
+     ensancharse por el cajón del menú fuera de pantalla y la hoja
+     flotante quedaba corrida a la derecha; y su fondo bajaba detrás
+     de la píldora inferior (el botón GUARDAR quedaba tapado). */
+  var vv = window.visualViewport || null;
+  var vwVis = (vv && vv.width) || vw;
+  var vhVis = (vv && vv.height) || vh;
+  var w = Math.min(360, vwVis - 24);
   sheet.classList.add('form-floating');
   sheet.style.width = w + 'px';
   sheet.style.maxWidth = 'none';
   var left = anchor.x - w / 2;
   if (left < 12) left = 12;
-  if (left > vw - w - 12) left = vw - w - 12;
+  if (left > vwVis - w - 12) left = vwVis - w - 12;
   sheet.style.left = left + 'px';
   sheet.style.right = 'auto';
   sheet.style.bottom = 'auto';
   sheet.style.transform = 'none';
   sheet.style.margin = '0';
-  sheet.style.maxHeight = Math.max(200, Math.min(vh - 24, 640)) + 'px';
+  /* 0.15.9: el fondo de la hoja no baja de bottomLimit: en teléfono
+     la píldora inferior ocupa 12 px + ~68 px (su borde superior está
+     a ~80 px del fondo); 84 px deja la hoja entera por encima de
+     ella, con el botón GUARDAR alcanzable. En ancho (rail vertical,
+     sin píldora abajo) el límite es 12 px. */
+  var bottomLimit = vwVis < 768 ? vhVis - 84 : vhVis - 12;
   var r = sheet.getBoundingClientRect();
   var h = (r && r.height) || 0;
   var top = anchor.y - h - 14;
   if (top < 12) top = anchor.y + 14;
   if (top < 12) top = 12;
-  if (h > 0 && top + h > vh - 12) top = Math.max(12, vh - h - 12);
+  if (h > 0 && top + h > bottomLimit) top = Math.max(12, bottomLimit - h);
+  /* La hoja mide al menos 200 px: si el punto está tan abajo que ni
+     200 px caben sobre la píldora, la hoja sube. */
+  if (top + 200 > bottomLimit) top = Math.max(12, bottomLimit - 200);
   sheet.style.top = top + 'px';
+  sheet.style.maxHeight = Math.max(200, Math.min(vhVis - 24, 640, bottomLimit - top)) + 'px';
 }
 function clearFloatingForm() {
   var sheet = $('mission-form-wrap');
@@ -7515,6 +7585,17 @@ function saveForm(e) {
   /* Resolver el lugar escrito: solo coordenadas reales de la API. */
   resolvePlaceByText(placeName, function (res) {
     if (!res) {
+      /* 0.15.9: al EDITAR, si el texto nuevo no se ubica, NO borrar el
+         pin que la misión ya tenía (antes quedaba sin coordenadas y sin
+         pin: "no me generó nada"). Se conserva donde estaba y se avisa
+         en el panel. Solo una misión nueva (o sin pin previo) se guarda
+         sin coordenadas. */
+      if (m && m.lat != null && m.lng != null) {
+        finish(m.lat, m.lng);
+        /* La misión ya se guardó y su panel está abierto: el aviso va ahí. */
+        noteInline('note-panel', 'NO SE PUDO UBICAR "' + placeName + '". EL PIN SE QUEDA DONDE ESTABA.' + (mapboxErrorText() ? ' ' + mapboxErrorText() + '.' : ''));
+        return;
+      }
       var geoMsg = !getMapboxKey()
         ? 'SIN TU LLAVE DE MAPBOX NO SE PUEDE GEOCODIFICAR "' + placeName + '". AGRÉGALA EN API KEY; LA MISIÓN SE GUARDA SIN COORDENADAS.'
         : (mapboxErrorText()

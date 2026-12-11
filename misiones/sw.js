@@ -5,7 +5,7 @@
 
 'use strict';
 
-var CACHE_NAME = 'misiones-v0.15.8'; /* 0.15.8 (10 dic 2026): sistema de direcciones — la misión queda en las coordenadas de retrieve (nunca se re-geocodifica con v5), errores de Mapbox visibles (límite de cuenta), inversa por distancia (Search Box reverse, la más cercana) y la lupa vuela al punto y muestra PIN COLOCADO en vez de la tarjeta gigante de crear misión. */
+var CACHE_NAME = 'misiones-v0.15.9'; /* 0.15.9 (10 dic 2026): inversa por distancia calculada aquí (el /reverse real no trae `distance` en properties; la 0.15.8 caía siempre al v5) + el error de Mapbox se muestra en la inversa en vez de una calle lejana + al editar, si el texto nuevo no se ubica, el pin se queda donde estaba. */
 var APP_SHELL = [
   './',
   './index.html',

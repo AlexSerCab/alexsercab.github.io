@@ -55,6 +55,15 @@ html, body {
      área desplazable si nada lo contiene; con esto, ningún elemento
      fuera de pantalla ensancha la página. */
   overflow-x: hidden;
+  /* 0.15.9: además de hidden, clip: en iOS Safari un elemento
+     trasladado fuera de pantalla (el cajón del menú, translateX
+     -105%) ensancha el viewport de layout aunque el html tenga
+     overflow-x: hidden, y las hojas fijas a todo lo ancho (left: 0;
+     right: 0) se ensanchan con él: los cuadros del formulario se
+     salían del margen derecho (foto de Alex, 0.15.8). clip no crea
+     contenedor de scroll y recorta el desborde; donde no se soporta
+     queda hidden. */
+  overflow-x: clip;
   background: var(--bg); /* 0.1.0: sin brillo radial rosa/naranja en el fondo. */
   background-attachment: fixed;
   color: var(--text);
@@ -543,7 +552,10 @@ button { cursor: pointer; }
   background: var(--panel-2);
   border: 1px solid var(--line);
   color: #fff;
-  font-size: 15px;
+  /* 0.15.9: 15 px -> 16 px. iOS Safari hace zoom automático al enfocar
+     un input con font-size menor a 16 px y se queda con el zoom al
+     terminar de escribir (reporte de Alex con la lupa). */
+  font-size: 16px;
   padding: 10px;
 }
 .place-search-close {
@@ -1725,11 +1737,23 @@ button { cursor: pointer; }
   position: fixed;
   left: 0;
   right: 0;
-  bottom: calc(68px + env(safe-area-inset-bottom, 0px));
+  /* 0.15.9: la hoja sube de 68 px a 84 px sobre el fondo: la píldora
+     inferior ocupa 12 px + ~68 px de alto (su borde superior queda a
+     ~80 px del fondo) y con 68 px la hoja quedaba 12 px detrás de la
+     píldora; el botón GUARDAR solo libraba por 10 px en Chromium y en
+     Safari (barra del navegador) se cortaba detrás de la píldora. Con
+     84 px la hoja queda entera por encima de la píldora. */
+  bottom: calc(84px + env(safe-area-inset-bottom, 0px));
   z-index: 960;
   max-width: 720px;
+  /* 0.15.9: tope al ancho VISIBLE (svw = viewport pequeño, con la
+     barra del navegador): si iOS Safari ensancha el viewport de
+     layout por el cajón del menú fuera de pantalla, la hoja no se
+     ensancha con él y los cuadros quedan dentro del margen. Donde no
+     se soporta svw queda el max-width: 720px de arriba. */
+  max-width: min(720px, 100svw);
   margin: 0 auto;
-  max-height: calc(100dvh - 68px - 90px);
+  max-height: calc(100dvh - 84px - 90px);
   overflow-y: auto;
   overflow-x: hidden; /* 0.14.0: la hoja nunca se desplaza de lado; si un
     campo es más ancho que la hoja, se recorta en vez de salirse. */
@@ -1861,7 +1885,9 @@ button { cursor: pointer; }
 }
 
 .loot-add { display: flex; gap: 8px; margin-top: 12px; }
-.loot-add input { flex: 1; min-width: 0; }
+/* 0.15.9: sin font-size explícito el input caía al valor por defecto
+   del navegador (13.33 px) e iOS Safari hacía zoom al enfocarlo. */
+.loot-add input { flex: 1; min-width: 0; font-size: 16px; }
 
 /* ---------- Sugerencias ---------- */
 .panel-suggest { border-top: 1px solid var(--line); margin-top: 12px; padding-top: 12px; }
@@ -2125,7 +2151,8 @@ button { cursor: pointer; }
   border: 2px solid var(--line);
   color: var(--text);
   padding: 10px 12px;
-  font-size: 14px;
+  /* 0.15.9: 14 px -> 16 px (zoom de iOS Safari al enfocar). */
+  font-size: 16px;
 }
 
 .icon-picker { margin-top: 14px; }
@@ -2169,7 +2196,8 @@ button { cursor: pointer; }
   color: var(--text);
   border: 2px solid var(--line);
   padding: 10px 12px;
-  font-size: 14px;
+  /* 0.15.9: 14 px -> 16 px (zoom de iOS Safari al enfocar). */
+  font-size: 16px;
 }
 .cat-edit-colors { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
 .cat-color-swatch {
@@ -2578,7 +2606,9 @@ button { cursor: pointer; }
   border: 1px solid var(--line);
   border-radius: 8px;
   padding: 8px;
-  font-size: 13px;
+  /* 0.15.9: 13 px -> 16 px (zoom de iOS Safari al enfocar; también
+     aplica a los select). Solo el tamaño de letra, sin tocar EQUIPOS. */
+  font-size: 16px;
 }
 .team-suggestions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
 .team-suggest { font-size: 11px; padding: 6px 8px; }
