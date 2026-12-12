@@ -5,7 +5,7 @@
 
 'use strict';
 
-var CACHE_NAME = 'misiones-v0.15.12'; /* 0.15.12 (11 dic 2026): la inversa ya no afirma como dirección el full_address numerado de una calle cercana (La Potranca / 4 De Abril a 5+ km) + coherencia de calle (punto de address desplazado -> calle del pin como APROX.) + sin geometría no hay candidato + fecha/hora con padding reducido y sub-partes del datetime-edit a cero en iOS. */
+var CACHE_NAME = 'misiones-v0.15.13'; /* 0.15.13 (12 dic 2026): gasto de sesiones Search Box — el respaldo de texto de POI solo corre si la categoría trae <3 lugares, deduplica antes de recuperar y recupera máx. 3 (antes ~70 sesiones por carga completa sin buscar nada); sin respaldo ante 401/403/429; re-geocodificación automática solo por v5. */
 var APP_SHELL = [
   './',
   './index.html',

@@ -1620,6 +1620,16 @@ var poiExpanded = {}; /* categoría -> true si ya se pidieron sus mosaicos */
 var poiExpanding = {}; /* categoría -> true mientras cargan los mosaicos */
 var poiMoreFound = {}; /* categoría -> true si el mosaico añadió lugares */
 var poiLastCenter = null;
+/* 0.15.13 (gasto de sesiones): el respaldo de texto de POI quemaba
+   ~70 sesiones Search Box por carga completa (7 categorías x hasta 10
+   retrieve) sin que el usuario buscara nada; factura $3.48 con 972
+   sesiones y solo 500 gratis/mes (preview). Ahora el respaldo SOLO
+   corre si la llamada de categoría (medidor Requests, barato) trae
+   menos de POI_FALLBACK_MIN resultados, deduplica por id/nombre
+   ANTES de recuperar y recupera como máximo POI_FALLBACK_MAX_RETRIEVE
+   lugares nuevos. Caso normal (categoría con resultados): 0 sesiones. */
+var POI_FALLBACK_MIN = 3;
+var POI_FALLBACK_MAX_RETRIEVE = 3;
 
 function findPoiCategory(id) {
   for (var i = 0; i < POI_CATEGORIES.length; i++) {
@@ -4010,11 +4020,29 @@ function fetchPoiCategory(cat) {
     '?proximity=' + c[0] + ',' + c[1] +
     '&bbox=' + searchBboxStr() + '&language=es&limit=25' +
     '&access_token=' + token;
-  fetch(url).then(function (r) { return r.json(); }).then(function (data) {
-    /* Fusionar con el respaldo de texto, como siempre. El poiLoading
-       se libera en finishPoiMerge, al terminar también el respaldo. */
+  fetch(url).then(function (r) {
+    if (!r.ok) {
+      noteMapboxError(r.status);
+      /* 0.15.13: un error de cuenta/cuota (401/403/429) NO dispara el
+         respaldo de texto: quemaría sesiones justo cuando la cuenta
+         ya está en límite. Otro error (p. ej. slug inválido) sí cae
+         al respaldo acotado, que es para lo que existía. */
+      if (r.status === 401 || r.status === 403 || r.status === 429) {
+        finishPoiMerge(cat, [], []);
+        return null;
+      }
+      fetchPoiCategoryFallback(cat, []);
+      return null;
+    }
+    clearMapboxError();
+    return r.json();
+  }).then(function (data) {
+    if (!data) return;
     fetchPoiCategoryFallback(cat, mergePoiResults(mapCategoryFeatures(data), []));
-  }).catch(function () { fetchPoiCategoryFallback(cat, []); });
+  }).catch(function () {
+    /* Sin red el suggest también fallaría: no quemar sesiones. */
+    finishPoiMerge(cat, [], []);
+  });
 }
 
 /* Un cuadrante del mosaico, con el endpoint de categoría: solo gasta
@@ -4067,15 +4095,30 @@ function loadMorePois(cat) {
   tiles.forEach(function (t) { fetchCategoryTile(cat, t, tileDone); });
 }
 
-/* Respaldo de texto con la palabra en español + retrieve de coordenadas
-   (máx. 10 por categoría): ya no es "o categoría o texto", se fusiona
-   con lo de categoría para no perder los lugares que solo salen por
-   texto. */
+/* Respaldo de texto con la palabra en español (0.15.13, gasto de
+   sesiones): antes corría en CADA carga y recuperaba hasta 10 lugares
+   por categoría (cada retrieve cierra una sesión Search Box; ~70 por
+   carga completa sin que el usuario buscara nada). Ahora solo corre
+   si la categoría trajo menos de POI_FALLBACK_MIN lugares, descarta
+   ANTES de recuperar los que la categoría ya trajo (id o nombre) y
+   recupera como máximo POI_FALLBACK_MAX_RETRIEVE lugares nuevos. */
 function fetchPoiCategoryFallback(cat, base) {
+  base = base || [];
+  if (base.length >= POI_FALLBACK_MIN) { finishPoiMerge(cat, base, []); return; }
   searchPlaces(cat.query, function (places) {
-    if (!places.length) { finishPoiMerge(cat, base, []); return; }
+    var seenId = {}, seenName = {};
+    base.forEach(function (p) {
+      if (p.id) seenId[String(p.id)] = true;
+      if (p.name) seenName[p.name.trim().toLowerCase()] = true;
+    });
+    var fresh = (places || []).filter(function (pl) {
+      if (pl.mapbox_id && seenId[String(pl.mapbox_id)]) return false;
+      if (pl.name && seenName[pl.name.trim().toLowerCase()]) return false;
+      return true;
+    }).slice(0, POI_FALLBACK_MAX_RETRIEVE);
+    if (!fresh.length) { finishPoiMerge(cat, base, []); return; }
     var pending = 0, out = [];
-    places.slice(0, 10).forEach(function (pl) {
+    fresh.forEach(function (pl) {
       pending++;
       retrievePlace(pl.mapbox_id, function (r) {
         pending--;
@@ -4323,14 +4366,20 @@ function openPoiPopup(p, cat) {
 /* Geocodifica el lugar de una misión y guarda sus coordenadas reales.
    Con guardia anti-duplicados: sin ella, cada renderAll volvería a pedir
    la misma geocodificación para una misión sin coordenadas. */
-function geocodeAndAttach(mission) {
+function geocodeAndAttach(mission, background) {
   if (!mission || !mission.place) return;
   if (geocodingNow[mission.id]) return;
   geocodingNow[mission.id] = true;
   /* 0.15.8: Search Box primero (el negocio real); el v5 solo como
      respaldo para direcciones. Sigue sin tocar misiones que ya tienen
-     coordenadas (solo corre para las que no tienen). */
-  resolvePlaceByText(mission.place, function (res) {
+     coordenadas (solo corre para las que no tienen).
+     0.15.13: el reintento AUTOMÁTICO (al abrir la app, al cargar el
+     mapa, al cerrar importación) va SOLO por v5 (Temporary Geocoding,
+     100,000 gratis): sin acción del usuario no se queman sesiones, y
+     una misión que nunca resuelve ya no gasta 1 sesión por apertura.
+     La importación explícita sigue con Search Box. */
+  var resolver = background ? resolvePlaceByTextV5 : resolvePlaceByText;
+  resolver(mission.place, function (res) {
     delete geocodingNow[mission.id];
     if (!res) return; /* Sin resultado real: no inventar coordenadas. */
     /* 0.15.10: el lugar queda con el NOMBRE canónico resuelto, no con
@@ -4365,7 +4414,7 @@ function regeocodeMissingCoords() {
   function next() {
     if (i >= pending.length) { regeocodeTimer = null; return; }
     var m = pending[i++];
-    if (m.place && m.lat == null && m.lng == null) geocodeAndAttach(m);
+    if (m.place && m.lat == null && m.lng == null) geocodeAndAttach(m, true);
     regeocodeTimer = setTimeout(next, 350);
   }
   next();
@@ -6339,6 +6388,7 @@ function renderLoot(m) {
  * Verificado: "papelería" sugiere papelerías reales de Tampico
  * (20 de Noviembre 502; Cap. Emilio Carranza 906) y "supermercado"
  * un súper real (Av. Universidad 402, Tampico). */
+var placeSuggestCache = {}; /* 0.15.13: query+zona -> resultados, para no re-quemar suggest al reabrir el detalle. */
 function renderPlaceSuggestions(m) {
   var box = $('panel-suggest');
   var hay = /regal|envolver|papeler/i.test(m.title + ' ' + (m.place || ''));
@@ -6350,7 +6400,13 @@ function renderPlaceSuggestions(m) {
   box.hidden = false;
   var ul = $('suggest-list');
   ul.innerHTML = '<li>Buscando lugares reales cerca de ti (30 km)…</li>';
-  searchPlaces(query, function (results) {
+  /* 0.15.13: esta sugerencia se dispara sola al abrir el detalle y se
+     re-disparaba en cada render; se cachea por consulta y zona
+     redondeada (~3 km) durante la sesión de la app. El retrieve sigue
+     siendo solo al tocar USAR ESTE LUGAR. */
+  var c0 = searchCenter();
+  var cacheKey = query + '@' + Math.round(c0[0] * 30) + ',' + Math.round(c0[1] * 30);
+  var renderResults = function (results) {
     ul.innerHTML = '';
     if (!results.length) {
       ul.innerHTML = '<li>No se encontraron lugares reales a menos de 30 km para esta búsqueda.</li>';
@@ -6389,6 +6445,11 @@ function renderPlaceSuggestions(m) {
       li.appendChild(btn);
       ul.appendChild(li);
     });
+  };
+  if (placeSuggestCache[cacheKey]) { renderResults(placeSuggestCache[cacheKey]); return; }
+  searchPlaces(query, function (results) {
+    placeSuggestCache[cacheKey] = results;
+    renderResults(results);
   });
 }
 
