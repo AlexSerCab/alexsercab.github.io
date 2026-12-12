@@ -1630,6 +1630,47 @@ var poiLastCenter = null;
    lugares nuevos. Caso normal (categoría con resultados): 0 sesiones. */
 var POI_FALLBACK_MIN = 3;
 var POI_FALLBACK_MAX_RETRIEVE = 3;
+/* 0.15.14 (catálogo local OSM): guardar POI de Mapbox en base propia
+   viola sus términos; OpenStreetMap (ODbL) sí se puede guardar. En la
+   zona sembrada (bbox del extracto Geofabrik con el que se sembró
+   places.json) las categorías POI se sirven del catálogo local con
+   CERO llamadas a Mapbox. Fuera de la zona, o con la categoría local
+   vacía en 30 km, se consulta OpenStreetMap vía Overpass; Mapbox en
+   vivo solo si Overpass falla (protecciones 0.15.13 intactas). Café
+   no se sembró: OSM solo trae 7 cafés con nombre en 30 km del centro
+   (cobertura muy pobre), así que café va por Overpass en vivo y se
+   verá más pobre que con Mapbox; es el costo de no depender de él. */
+var POI_SEED_BBOX = { minLng: -98.15, minLat: 21.95, maxLng: -97.55, maxLat: 22.50 };
+var POI_LOCAL_EXCLUDE = { cafe: true };
+var poiCatalog = []; /* entradas de places.json de tipos POI (0.15.14) */
+var poiLocalAll = {}; /* categoría -> lista local completa en 30 km (para CARGAR MÁS) */
+var poiAwaitCatalog = false; /* POI pedidos antes de que cargue places.json */
+var placesLoadFailed = false;
+
+function inSeededZone(c) {
+  return c[0] >= POI_SEED_BBOX.minLng && c[0] <= POI_SEED_BBOX.maxLng &&
+    c[1] >= POI_SEED_BBOX.minLat && c[1] <= POI_SEED_BBOX.maxLat;
+}
+
+/* Lista local de una categoría (ordenada por distancia, 30 km), o
+   null si toca en vivo, o 'pending' si el catálogo aún no carga. */
+function poiLocalList(cat) {
+  if (POI_LOCAL_EXCLUDE[cat.id]) return null;
+  var c = searchCenter();
+  if (!inSeededZone(c)) return null;
+  if (!placesLoaded) return placesLoadFailed ? null : 'pending';
+  var list = poiCatalog.filter(function (p) {
+    return p.type === cat.id && inSearchZone(p.lng, p.lat);
+  }).sort(function (a, b) {
+    return distanceKm(c[0], c[1], a.lng, a.lat) -
+      distanceKm(c[0], c[1], b.lng, b.lat);
+  });
+  return list.length ? list : null;
+}
+
+function poiFromCatalog(p) {
+  return { id: p.id, name: p.name, address: p.address || '', lat: p.lat, lng: p.lng };
+}
 
 function findPoiCategory(id) {
   for (var i = 0; i < POI_CATEGORIES.length; i++) {
@@ -1967,12 +2008,21 @@ function loadPlaces() {
     var arr = (data && data.places) || data || [];
     places = [];
     placeById = {};
+    poiCatalog = [];
+    var poiCatalogIds = {};
     arr.forEach(function (p) {
       if (!p || !p.id || !p.name || p.lat == null || p.lng == null) return;
-      if (!findPlaceType(p.type)) return; /* Tipo desconocido: fuera. */
-      if (placeById[p.id]) return; /* Sin duplicados por id estable. */
-      places.push(p);
-      placeById[p.id] = p;
+      /* 0.15.14: el catálogo de encargos (PLACE_TYPES) y el catálogo
+         POI local comparten places.json; parque/monumento viven en
+         ambos. Tipos desconocidos en los dos lados: fuera. */
+      if (findPlaceType(p.type) && !placeById[p.id]) {
+        places.push(p);
+        placeById[p.id] = p;
+      }
+      if (findPoiCategory(p.type) && !poiCatalogIds[p.id]) {
+        poiCatalogIds[p.id] = true;
+        poiCatalog.push(p);
+      }
     });
     placesLoaded = true;
     placesLoading = false;
@@ -1980,8 +2030,13 @@ function loadPlaces() {
     renderPoiUnified(); /* 0.15.3: con el catálogo ya se saben los conteos por tipo de los chips unificados. */
     renderDiscoveryList(); /* 0.15.3: con el catálogo ya se pueden emparejar las fotos de los eventos. */
     checkNearbyErrands(); /* 0.12.0: con el catálogo cargado ya se puede ofrecer. */
+    /* 0.15.14: POI pedidos antes de que cargara el catálogo. */
+    if (poiAwaitCatalog) { poiAwaitCatalog = false; fetchPois(true); }
   }).catch(function () {
     placesLoading = false;
+    placesLoadFailed = true;
+    /* Sin catálogo, los POI en espera caen a Overpass/Mapbox. */
+    if (poiAwaitCatalog) { poiAwaitCatalog = false; fetchPois(true); }
   });
 }
 
@@ -3944,7 +3999,7 @@ function fetchPois(force) {
      borrarlos para que no se queden pegados si la zona nueva devuelve
      poco o nada en alguna categoría. */
   POI_CATEGORIES.forEach(function (cat) {
-    if (poiEnabled[cat.id]) { delete poiCache[cat.id]; clearPoiCategory(cat.id); }
+    if (poiEnabled[cat.id]) { delete poiCache[cat.id]; delete poiLocalAll[cat.id]; clearPoiCategory(cat.id); }
   });
   POI_CATEGORIES.forEach(function (cat) {
     if (poiEnabled[cat.id]) fetchPoiCategory(cat);
@@ -4001,20 +4056,141 @@ function mapCategoryFeatures(data) {
    0.0.12. Los mosaicos ya no se piden aquí: solo al tocar CARGAR MÁS. */
 function fetchPoiCategory(cat) {
   if (!cat) return;
-  var token = getMapboxKey();
-  if (!token) return;
   if (poiLoading[cat.id]) {
     /* Carga en curso (0.0.18): no se pierde el reintento, se encola y
        se corre en cuanto termine la última categoría en curso. */
     poiRefetchQueued = true;
     return;
   }
+  /* 0.15.14: en la zona sembrada se sirve del catálogo local OSM con
+     cero llamadas a Mapbox (25 más cercanos, como el limit en vivo;
+     CARGAR MÁS revela el resto local). Si el catálogo aún no carga,
+     se espera a loadPlaces en vez de quemar la llamada en vivo. */
+  var local = poiLocalList(cat);
+  if (local === 'pending') { poiAwaitCatalog = true; return; }
+  if (local) {
+    poiExpanded[cat.id] = false;
+    poiMoreFound[cat.id] = false;
+    poiExpanding[cat.id] = false;
+    poiLocalAll[cat.id] = local;
+    poiCache[cat.id] = local.slice(0, 25).map(poiFromCatalog);
+    renderPoiCategory(cat, poiCache[cat.id]);
+    return;
+  }
+  delete poiLocalAll[cat.id];
   poiLoading[cat.id] = true;
   /* Nueva carga (o nueva zona): el botón CARGAR MÁS vuelve a estar
      disponible; los mosaicos anteriores eran de otra zona. */
   poiExpanded[cat.id] = false;
   poiMoreFound[cat.id] = false;
   poiExpanding[cat.id] = false;
+  /* 0.15.14 (cambio de alcance, Alex 12 dic ~01:36): fuera de la zona
+     sembrada los POI también vienen de OpenStreetMap, vía Overpass
+     (una consulta por carga de categoría; el caché de sesión es
+     poiCache). Mapbox en vivo queda SOLO como último recurso si
+     Overpass falla, con las protecciones de la 0.15.13. */
+  fetchOverpassCategory(cat, function (list) {
+    if (list) {
+      poiLocalAll[cat.id] = list;
+      finishPoiMerge(cat, list.slice(0, 25), []);
+      return;
+    }
+    fetchPoiCategoryMapbox(cat);
+  });
+}
+
+/* Etiquetas OSM por categoría POI (0.15.14): las mismas con las que
+   se sembró el catálogo local (seed-places-0.15.14.py). */
+var POI_OSM_TAGS = {
+  gasolinera: [['amenity', 'fuel']],
+  cafe: [['amenity', 'cafe']],
+  restaurante: [['amenity', 'restaurant'], ['amenity', 'fast_food']],
+  parque: [['leisure', 'park']],
+  cine: [['amenity', 'cinema']],
+  monumento: [['historic', 'monument'], ['historic', 'memorial'], ['tourism', 'attraction']],
+  recreativo: [['tourism', 'theme_park'], ['tourism', 'zoo'], ['tourism', 'aquarium'],
+    ['leisure', 'amusement_arcade'], ['leisure', 'water_park']]
+};
+var OVERPASS_URL = 'https://overpass-api.de/api/interpreter';
+
+/* Una consulta Overpass por carga de categoría, radio 30 km como hoy,
+   timeout 20 s. cb(lista ordenada por distancia) o cb(null) si falla
+   (red, error HTTP, timeout): el llamador cae a Mapbox. Endpoint
+   principal de Overpass: es el público de referencia y la app corre
+   en los teléfonos de los usuarios (uso justo: 1 consulta/categoría/
+   carga, caché en memoria de la sesión vía poiCache). */
+function fetchOverpassCategory(cat, cb) {
+  var tags = POI_OSM_TAGS[cat.id];
+  if (!tags) { cb(null); return; }
+  var c = searchCenter();
+  var around = '(around:' + (SEARCH_RADIUS_KM * 1000) + ',' + c[1] + ',' + c[0] + ')';
+  var query = '[out:json][timeout:25];(' + tags.map(function (t) {
+    return 'nwr["' + t[0] + '"="' + t[1] + '"]' + around + ';';
+  }).join('') + ');out center tags;';
+  var opts = {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: 'data=' + encodeURIComponent(query)
+  };
+  var timer = null;
+  if (typeof AbortController !== 'undefined') {
+    var ctrl = new AbortController();
+    opts.signal = ctrl.signal;
+    timer = setTimeout(function () { ctrl.abort(); }, 20000);
+  }
+  fetch(OVERPASS_URL, opts).then(function (r) {
+    if (timer) clearTimeout(timer);
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    return r.json();
+  }).then(function (data) {
+    cb(mapOverpassElements(data, c));
+  }).catch(function () {
+    if (timer) clearTimeout(timer);
+    cb(null);
+  });
+}
+
+/* Mapea elementos Overpass a POIs de la app: nombre obligatorio,
+   centro para vías/relaciones, dedupe nodo+área por nombre+coords,
+   ordenados por distancia y filtrados a 30 km. */
+function mapOverpassElements(data, c) {
+  var seen = {};
+  var list = [];
+  (data && data.elements || []).forEach(function (el) {
+    var t = el.tags || {};
+    var name = (t.name || '').trim();
+    var lat = el.lat != null ? el.lat : (el.center && el.center.lat);
+    var lng = el.lon != null ? el.lon : (el.center && el.center.lon);
+    if (!name || lat == null || lng == null) return;
+    if (!inSearchZone(lng, lat)) return;
+    var key = name.toLowerCase() + '@' + Math.round(lat * 1000) + ',' + Math.round(lng * 1000);
+    if (seen[key]) return;
+    seen[key] = true;
+    var addr = '';
+    if (t['addr:street']) {
+      addr = t['addr:street'] + (t['addr:housenumber'] ? ' ' + t['addr:housenumber'] : '');
+      if (t['addr:city']) addr += ', ' + t['addr:city'];
+    }
+    list.push({
+      id: 'osm-' + el.type + '-' + el.id,
+      name: name,
+      address: addr,
+      lat: lat,
+      lng: lng
+    });
+  });
+  list.sort(function (a, b) {
+    return distanceKm(c[0], c[1], a.lng, a.lat) -
+      distanceKm(c[0], c[1], b.lng, b.lat);
+  });
+  return list;
+}
+
+/* Último recurso (0.15.14): la llamada de categoría de Mapbox de
+   siempre, solo si Overpass falló. Protecciones 0.15.13 intactas. */
+function fetchPoiCategoryMapbox(cat) {
+  var token = getMapboxKey();
+  if (!token) { finishPoiMerge(cat, [], []); return; }
   var c = searchCenter();
   var url = 'https://api.mapbox.com/search/searchbox/v1/category/' + cat.slug +
     '?proximity=' + c[0] + ',' + c[1] +
@@ -4068,6 +4244,17 @@ function fetchCategoryTile(cat, t, cb) {
    (SIN MÁS LUGARES) o desaparece si sí sumó lugares. */
 function loadMorePois(cat) {
   if (!cat || poiExpanding[cat.id] || poiExpanded[cat.id]) return;
+  /* 0.15.14: si la categoría se sirvió del catálogo local, CARGAR MÁS
+     revela el resto local (sin mosaicos ni llamadas a Mapbox). */
+  if (poiLocalAll[cat.id]) {
+    var beforeLocal = (poiCache[cat.id] || []).length;
+    poiCache[cat.id] = poiLocalAll[cat.id].map(poiFromCatalog);
+    poiExpanded[cat.id] = true;
+    poiMoreFound[cat.id] = poiCache[cat.id].length > beforeLocal;
+    if (poiMoreFound[cat.id]) renderPoiCategory(cat, poiCache[cat.id]);
+    else renderPoiHint();
+    return;
+  }
   var token = getMapboxKey();
   if (!token) return;
   poiExpanding[cat.id] = true;
