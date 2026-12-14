@@ -71,7 +71,7 @@ html, body {
   -webkit-text-size-adjust: 100%;
 }
 
-body { font-size: 16px; line-height: 1.4; }
+body { font-size: 16px; line-height: 1.4; overscroll-behavior: none; /* 0.15.15: sin encadenar el gesto a la página (zoom/pull de Safari). */ }
 
 #app { height: 100dvh; display: flex; flex-direction: column; padding: 0; } /* 0.15.0: mapa a pantalla completa como capa base en todos los viewports; sin ancho máximo (720 px) ni hueco para la barra inferior: la barra es una píldora flotante sobre el mapa. */
 
@@ -384,6 +384,11 @@ button { cursor: pointer; }
   min-height: 0;
   background: #111;
   border: none;
+  /* 0.15.15: los gestos sobre el mapa son del mapa, nunca zoom de la
+     página de Safari (reporte de Alex: pellizcar sobre una tarjeta
+     hacía zoom a la página completa). Mapbox escucha sus propios
+     eventos táctiles; esto solo le quita el gesto al navegador. */
+  touch-action: none;
 }
 
 .map-offline {
@@ -405,7 +410,7 @@ button { cursor: pointer; }
   border: 2px solid rgba(0, 0, 0, 0.85);
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.7);
   cursor: pointer;
-  touch-action: manipulation; /* 0.0.20: el toque no debe quedarse esperando el doble-toque. */
+  touch-action: none; /* 0.15.15: era manipulation (incluye pinch-zoom de página); none deja el gesto a la app y el click sigue llegando. */
   display: flex;
   align-items: center;
   justify-content: center;
@@ -750,6 +755,11 @@ button { cursor: pointer; }
   cursor: pointer;
   pointer-events: auto;
   box-shadow: 0 4px 16px rgba(0, 0, 0, 0.7);
+  /* 0.15.15: pan-y conserva el scroll interno de la tarjeta en
+     teléfono y le quita a Safari el pinch y el doble-toque de zoom
+     de página (reporte de Alex: zoom sobre una misión = zoom a la
+     página completa). */
+  touch-action: pan-y;
 }
 
 .map-card-icon {
@@ -852,6 +862,37 @@ button { cursor: pointer; }
   font-weight: 900;
   white-space: nowrap;
 }
+
+/* Etiqueta corta de misión (0.15.15, anti-colisión + niveles por
+   zoom): a zoom medio (12 a <14) o cuando la tarjeta completa se
+   encimaría con otra visible, la misión se muestra como etiqueta de
+   una línea — icono, título recortado y distancia — en vez de la
+   tarjeta entera. Si ni la etiqueta cabe sin encimarse, queda solo
+   el pin. Alex rechazó «una sola tarjeta a la vez» (0.15.4): aquí
+   conviven varias tarjetas/etiquetas, solo se colapsa la que estorba. */
+.map-card.card-chip {
+  width: auto;
+  max-width: 168px;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 8px 5px 6px;
+  touch-action: none; /* Sin scroll interno: el gesto es del mapa. */
+}
+.map-card.card-chip .map-card-icon { width: 20px; height: 20px; }
+.map-card.card-chip .map-card-icon svg { width: 13px; height: 13px; }
+.map-card.card-chip .map-card-body { flex-direction: row; align-items: baseline; gap: 6px; }
+.map-card.card-chip .map-card-title {
+  font-size: 12px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.map-card.card-chip .map-card-desc,
+.map-card.card-chip .map-card-new,
+.map-card.card-chip .map-card-blocked,
+.map-card.card-chip .map-card-time,
+.map-card.card-chip .map-card-xp { display: none; }
+.map-card.card-chip .map-card-meta { margin-top: 0; flex-wrap: nowrap; }
 
 /* XP calculado en el formulario (0.15.1): el XP lo decide el sistema;
    aquí solo se muestra, no editable. */
@@ -1046,7 +1087,7 @@ button { cursor: pointer; }
   justify-content: center;
   font-size: 13px;
   cursor: pointer;
-  touch-action: manipulation; /* 0.0.20: el toque no debe quedarse esperando el doble-toque. */
+  touch-action: none; /* 0.15.15: era manipulation (incluye pinch-zoom de página); none deja el gesto a la app y el click sigue llegando. */
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.7);
 }
 
@@ -1207,7 +1248,7 @@ button { cursor: pointer; }
    muy grande y no se veía completa): alto máximo con scroll interno,
    sin recortar los botones CÓMO LLEGAR / ABRIR EN MAPS / USAR COMO
    LUGAR, que van al final de la ficha. */
-.mapboxgl-popup { max-width: min(320px, calc(100vw - 24px)); }
+.mapboxgl-popup { max-width: min(320px, calc(100vw - 24px)); touch-action: pan-y; /* 0.15.15: scroll interno sí, zoom de página no. */ }
 
 .mapboxgl-popup-content {
   background: var(--panel);
@@ -2706,7 +2747,7 @@ button { cursor: pointer; }
   border-radius: 999px;
   padding: 4px 8px;
   cursor: pointer;
-  touch-action: manipulation;
+  touch-action: none; /* 0.15.15: sin zoom de página al pellizcar sobre el pin. */
   white-space: nowrap;
 }
 

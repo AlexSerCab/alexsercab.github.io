@@ -5,7 +5,7 @@
 
 'use strict';
 
-var CACHE_NAME = 'misiones-v0.15.14'; /* 0.15.14 (12 dic 2026): POI desde OpenStreetMap — catálogo local extendido (326 lugares) en la zona sembrada con cero llamadas a Mapbox; fuera de zona Overpass; Mapbox solo si Overpass falla. */
+var CACHE_NAME = 'misiones-v0.15.15'; /* 0.15.15 (14 dic 2026): sin zoom de página en Safari (touch-action + gesturestart + viewport) y tarjetas sin encimes: anti-colisión con niveles por zoom (pin / etiqueta corta / tarjeta completa). */
 var APP_SHELL = [
   './',
   './index.html',

@@ -409,6 +409,16 @@ var MAP_CENTER = [-97.85, 22.22]; /* Tampico / Madero: centro inicial del mapa a
    (8 dic 2026, pedido de Alex): al alejar más, las tarjetas se ocultan
    porque a esa distancia ya no aportan nada. El zoom inicial es 12. */
 var MIN_CARD_ZOOM = 12;
+/* Niveles de tarjeta por zoom (0.15.15, reporte de Alex 14 dic: a zoom
+   medio cinco tarjetas completas se encimaban y no se leía ninguna):
+   zoom < 12 solo pines (como siempre); 12 a <14 etiqueta corta
+   (título + distancia); >= 14 tarjeta completa. La misión
+   seleccionada siempre va completa desde zoom 12. Encima de los
+   niveles corre la anti-colisión de positionMapCards: lo que se
+   encimaría con algo ya visible baja un nivel (tarjeta -> etiqueta
+   -> solo pin); lo que cabe se queda, varias a la vez (Alex rechazó
+   «una sola tarjeta a la vez» en 0.15.4). */
+var FULL_CARD_ZOOM = 14;
 /* Radio de búsqueda de lugares (8 dic 2026, pedido de Alex): los lugares
    se buscan a 30 km como máximo desde donde esté el usuario, no solo en
    Tampico / Madero / Altamira. Sin ubicación, el respaldo es Tampico/Madero. */
@@ -6533,6 +6543,9 @@ function selectMission(id, centerMap, scrollToPanel) {
   }
   refreshOverlayState(); /* 0.15.2: con el detalle abierto la píldora de
     encargos se esconde (en teléfono tapaba los botones del panel). */
+  /* 0.15.15: la seleccionada manda en la anti-colisión y va completa
+     aunque el zoom sea de etiqueta; re-renderizar para que se vea ya. */
+  try { renderMapCards(); } catch (e) { /* Sin mapa: seguir. */ }
 }
 
 function renderLoot(m) {
@@ -7009,7 +7022,15 @@ function renderMarkers() {
     el.style.background = (schedPin === 'soon' || schedPin === 'far') ? '#3d3d3d' : categoryColor(m.type);
     el.innerHTML = categoryIcon(m.type);
     el.title = m.title;
-    el.addEventListener('click', function () { openMissionPopup(m); });
+    el.addEventListener('click', function () {
+      /* 0.15.15: tocar el pin selecciona la misión: su tarjeta sobre
+         el mapa se abre completa (aunque el zoom sea de etiqueta) y
+         con prioridad máxima en la anti-colisión, colapsando las que
+         estorben. La ficha popup de siempre se abre igual. */
+      selectedId = m.id;
+      renderMapCards();
+      openMissionPopup(m);
+    });
     var marker = new mapboxgl.Marker({ element: el })
       .setLngLat([m.lng, m.lat])
       .addTo(map);
@@ -7076,14 +7097,17 @@ function pinOnScreen(lng, lat) {
   return true;
 }
 
-function clampMapCard(el, x, top) {
+/* Clamp puro (0.15.15): dado el tamaño de una tarjeta y su ancla
+   deseada (centro x, borde inferior top), devuelve el ancla final
+   dentro del viewport. Lo usan clampMapCard (Casa/lugar/evento/PIN
+   COLOCADO) y la anti-colisión de tarjetas de misión, que necesita
+   el rect final ANTES de decidir si la tarjeta cabe sin encimarse. */
+function clampCardXY(w, h, x, top) {
   var layer = $('map-cards');
   var r = layer ? layer.getBoundingClientRect() : null;
   var vw = (r && r.width) || window.innerWidth || 0;
   var vh = (r && r.height) || window.innerHeight || 0;
-  var w = el.offsetWidth || 0;
-  var h = el.offsetHeight || 0;
-  if (!vw || !vh || !w || !h) { el.style.left = x + 'px'; el.style.top = top + 'px'; return; }
+  if (!vw || !vh || !w || !h) return { x: x, top: top };
   var wide = isWideLayout();
   var leftMin = (wide ? 100 : 8) + w / 2; /* Rail de 76 px + márgenes en ancho. */
   var rightReserve = (wide && !panelCollapsed ? 404 : 8); /* Panel derecho de 380 px. */
@@ -7114,8 +7138,16 @@ function clampMapCard(el, x, top) {
   var fabTop = wide ? vh - 68 : vh - 140;
   if (x + w / 2 > fabLeft && top > fabTop) top = fabTop;
   if (top - h < 8) top = h + 8;
-  el.style.left = x + 'px';
-  el.style.top = top + 'px';
+  return { x: x, top: top };
+}
+
+function clampMapCard(el, x, top) {
+  var w = el.offsetWidth || 0;
+  var h = el.offsetHeight || 0;
+  if (!w || !h) { el.style.left = x + 'px'; el.style.top = top + 'px'; return; }
+  var pos = clampCardXY(w, h, x, top);
+  el.style.left = pos.x + 'px';
+  el.style.top = pos.top + 'px';
 }
 
 /* Reposiciona la tarjeta de Casa junto a su pin (0.15.1): la llama
@@ -7226,42 +7258,139 @@ function renderMapCards() {
   positionMapCards();
 }
 
+/* Anti-colisión de tarjetas (0.15.15): nivel mostrado por misión en
+   el último reposicionado ('full' | 'chip' | 'pin'), para la
+   histéresis anti-parpadeo al mover el mapa levemente. */
+var cardLevelState = {};
+var CARD_LEVEL_RANK = { pin: 0, chip: 1, full: 2 };
+
+/* Tamaño de una tarjeta en un nivel: el real si el navegador ya hizo
+   layout (cacheado por elemento y nivel para no forzar reflow en cada
+   frame de paneo); si no hay layout (primer frame, jsdom), la medida
+   del CSS (190/170 px de ancho; etiqueta ~150x32). */
+function cardSize(el, level) {
+  var cacheKey = level === 'chip' ? '_sizeChip' : '_sizeFull';
+  if (el[cacheKey]) return el[cacheKey];
+  var wasChip = el.classList.contains('card-chip');
+  if (level === 'chip' && !wasChip) el.classList.add('card-chip');
+  if (level !== 'chip' && wasChip) el.classList.remove('card-chip');
+  var w = el.offsetWidth || 0;
+  var h = el.offsetHeight || 0;
+  if (level === 'chip' && !wasChip) el.classList.remove('card-chip');
+  if (level !== 'chip' && wasChip) el.classList.add('card-chip');
+  if (!w || !h) {
+    if (level === 'chip') { w = 150; h = 32; }
+    else { w = isWideLayout() ? 190 : 170; h = 118; }
+    return { w: w, h: h };
+  }
+  el[cacheKey] = { w: w, h: h };
+  return el[cacheKey];
+}
+
+/* Prioridad al resolver colisiones (0.15.15): la seleccionada primero;
+   después la de fecha límite más próxima (sin fecha, al final);
+   después la más cercana al usuario (sin GPS, al final); desempate
+   estable por fecha de creación e id, para que el orden no baile
+   entre frames. */
+function cardPriorityCompare(a, b) {
+  var aSel = a.m.id === selectedId ? 0 : 1;
+  var bSel = b.m.id === selectedId ? 0 : 1;
+  if (aSel !== bSel) return aSel - bSel;
+  var aDue = a.m.due ? a.m.due + 'T' + (a.m.dueTime || '23:59') : '9999';
+  var bDue = b.m.due ? b.m.due + 'T' + (b.m.dueTime || '23:59') : '9999';
+  if (aDue !== bDue) return aDue < bDue ? -1 : 1;
+  var aDist = userLocation ? distanceKm(userLocation[0], userLocation[1], a.m.lng, a.m.lat) : Infinity;
+  var bDist = userLocation ? distanceKm(userLocation[0], userLocation[1], b.m.lng, b.m.lat) : Infinity;
+  if (aDist !== bDist) return aDist - bDist;
+  var aCreated = a.m.createdAt || 0;
+  var bCreated = b.m.createdAt || 0;
+  if (aCreated !== bCreated) return aCreated - bCreated;
+  return a.m.id < b.m.id ? -1 : (a.m.id > b.m.id ? 1 : 0);
+}
+
 function positionMapCards() {
   var layer = $('map-cards');
   if (!layer || !map) return;
   var zoom = MIN_CARD_ZOOM;
   try { zoom = map.getZoom(); } catch (e) { zoom = MIN_CARD_ZOOM; }
-  var placed = []; /* anclas ya puestas, para no tapar una tarjeta con otra */
+  /* Primera pasada (0.15.5: cada tarjeta en su propio try/catch, una
+     que falla no aborta a las demás): candidatas a la vista con su
+     posición en pantalla; el resto se oculta como siempre. */
+  var candidates = [];
   Object.keys(mapCards).forEach(function (id) {
     var el = mapCards[id];
     try {
       var m = getMission(id);
       /* 0.10.0: una programada a más de 2 días tampoco tiene tarjeta
-         (si su estado cambió desde que se dibujó, se oculta aquí). */
-      if (!m || m.hidden || m.completed || m.lat == null || m.lng == null) { el.style.display = 'none'; return; }
-      if (isCategoryHidden(m.type)) { el.style.display = 'none'; return; }
+         (si su estado cambió desde que se dibujó, se oculta aquí).
+         0.15.10: sí tiene, gris como las 'soon' (ver renderMapCards). */
+      if (!m || m.hidden || m.completed || m.lat == null || m.lng == null) { el.style.display = 'none'; delete cardLevelState[id]; return; }
+      if (isCategoryHidden(m.type)) { el.style.display = 'none'; delete cardLevelState[id]; return; }
       /* Al alejar (zoom < 12) o fuera de la zona visible, la tarjeta se
          oculta (0.0.17): antes se quedaba puesta aunque el pin ya no se
          viera, y al alejar mucho se seguían viendo todas. 0.15.4: la zona
          visible se decide por la posición en pantalla del pin
          (pinOnScreen), no por los límites: en vista inclinada los límites
          se inflan y la tarjeta se quedaba pegada. */
-      if (zoom < MIN_CARD_ZOOM || !pinOnScreen(m.lng, m.lat)) { el.style.display = 'none'; return; }
+      if (zoom < MIN_CARD_ZOOM || !pinOnScreen(m.lng, m.lat)) { el.style.display = 'none'; delete cardLevelState[id]; return; }
       var p = map.project([m.lng, m.lat]);
-      var x = p.x, top = p.y - 14; /* anclada encima de su pin */
-      var tries = 0;
-      while (tries < 4 && placed.some(function (r) {
-        return Math.abs(r.x - x) < 190 && Math.abs(r.y - top) < 74;
-      })) { top += 78; tries++; }
-      placed.push({ x: x, y: top });
-      el.style.display = '';
-      /* 0.15.1: la tarjeta queda siempre completa dentro del viewport
-         (arriba y abajo), aunque el pin quede cerca de un borde. */
-      clampMapCard(el, x, top);
+      candidates.push({ id: id, el: el, m: m, x: p.x, top: p.y - 14 });
     } catch (e) {
       /* 0.15.5: una tarjeta con problema no aborta el reposicionado de
          las demás: se oculta y se sigue con la siguiente. */
       try { el.style.display = 'none'; } catch (e2) { /* Seguir. */ }
+      delete cardLevelState[id];
+    }
+  });
+  /* Segunda pasada (0.15.15): niveles por zoom + anti-colisión.
+     Nivel deseado: seleccionada siempre completa; zoom >= FULL_CARD_ZOOM
+     completa; zoom medio etiqueta corta. En orden de prioridad, cada
+     misión intenta su nivel deseado y baja (completa -> etiqueta ->
+     solo pin) hasta caber sin encimarse con lo ya puesto. Las que
+     caben se quedan visibles, varias a la vez: NO es «una sola
+     tarjeta» (rechazado en 0.15.4). Histéresis de 10 px: la que ya se
+     veía en un nivel tolera encime leve antes de colapsar; la que
+     estaba colapsada necesita hueco claro antes de expandirse, para
+     que mover el mapa levemente no haga parpadear tarjetas. */
+  candidates.sort(cardPriorityCompare);
+  var placedRects = [];
+  candidates.forEach(function (c) {
+    try {
+      var desired = (c.id === selectedId || zoom >= FULL_CARD_ZOOM) ? 'full' : 'chip';
+      var prev = cardLevelState[c.id] || 'pin';
+      var levels = desired === 'full' ? ['full', 'chip'] : ['chip'];
+      var shown = 'pin';
+      for (var i = 0; i < levels.length; i++) {
+        var level = levels[i];
+        var size = cardSize(c.el, level);
+        var pos = clampCardXY(size.w, size.h, c.x, c.top);
+        var rect = {
+          left: pos.x - size.w / 2, right: pos.x + size.w / 2,
+          top: pos.top - size.h, bottom: pos.top
+        };
+        /* Margen de prueba: separación mínima 6 px entre tarjetas,
+           ajustada por histéresis según el nivel anterior. */
+        var margin = CARD_LEVEL_RANK[prev] >= CARD_LEVEL_RANK[level] ? -4 : 16;
+        var collides = placedRects.some(function (r) {
+          return rect.left - margin < r.right && rect.right + margin > r.left &&
+            rect.top - margin < r.bottom && rect.bottom + margin > r.top;
+        });
+        if (!collides || c.id === selectedId) {
+          c.el.classList.toggle('card-chip', level === 'chip');
+          c.el.style.display = '';
+          c.el.style.left = pos.x + 'px';
+          c.el.style.top = pos.top + 'px';
+          c.el.style.zIndex = c.id === selectedId ? '3' : (level === 'full' ? '2' : '1');
+          placedRects.push(rect);
+          shown = level;
+          break;
+        }
+      }
+      if (shown === 'pin') c.el.style.display = 'none';
+      cardLevelState[c.id] = shown;
+    } catch (e) {
+      try { c.el.style.display = 'none'; } catch (e2) { /* Seguir. */ }
+      cardLevelState[c.id] = 'pin';
     }
   });
   /* 0.15.5: cada ficha se reposiciona por separado: si una falla, las
@@ -9206,6 +9335,19 @@ function init() {
      como el menú de capas se togglearía dos veces y no haría nada. */
   if (init._done) return;
   init._done = true;
+  /* Sin zoom de página (0.15.15, reporte de Alex 14 dic: pellizcar
+     sobre una tarjeta hacía zoom a la página completa de Safari en
+     vez del mapa). iOS Safari ignora user-scalable=no desde iOS 10,
+     así que el viewport no basta: gesturestart/gesturechange son el
+     gesto propietario de Safari para el pinch de página y
+     preventDefault lo cancela en cualquier superficie (mapa,
+     tarjetas, hojas). No afecta el zoom de foco de inputs (ya
+     corregido con 16 px) ni los gestos del mapa (Mapbox escucha
+     touch, no gesture). El touch-action en CSS cubre doble-toque y
+     Android. */
+  ['gesturestart', 'gesturechange'].forEach(function (ev) {
+    document.addEventListener(ev, function (e) { e.preventDefault(); }, { passive: false });
+  });
   if (!GOOGLE_CLIENT_ID) {
     noteInline('note-google', 'FALTA EL CLIENT ID DE GOOGLE: EL LOGIN NO FUNCIONARÁ.');
   }
