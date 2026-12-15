@@ -419,6 +419,21 @@ var MIN_CARD_ZOOM = 12;
    -> solo pin); lo que cabe se queda, varias a la vez (Alex rechazó
    «una sola tarjeta a la vez» en 0.15.4). */
 var FULL_CARD_ZOOM = 14;
+/* Agrupamiento de misiones en el mismo lugar (0.15.16, reporte de
+   Alex 14 dic: dos misiones en Altama, solo se veía una). Se agrupa
+   por ESPACIO EN PANTALLA, no por dirección escrita («Altama» vs
+   «Cinépolis Altama» son textos distintos) ni por coordenadas exactas
+   (cada misión se resolvió por separado y difieren por metros): si
+   los pines caen a menos de CLUSTER_PIN_PX entre sí forman un grupo
+   con un solo pin con número y lista al tocar (Alex descartó el
+   abanico). Dinámico por zoom: al acercar, los pines se separan en
+   pantalla y el grupo se deshace solo. Histéresis de 10 px como la
+   anti-colisión de la 0.15.15: para entrar al grupo hay que estar a
+   menos de 44 px; para salir, a más de 54 px, y mover el mapa
+   levemente no hace parpadear el pin de grupo. */
+var CLUSTER_PIN_PX = 44;
+var CLUSTER_HYSTERESIS_PX = 10;
+var CLUSTER_PIN_SIZE = 48; /* Diámetro del pin con número (CSS .cluster-pin). */
 /* Radio de búsqueda de lugares (8 dic 2026, pedido de Alex): los lugares
    se buscan a 30 km como máximo desde donde esté el usuario, no solo en
    Tampico / Madero / Altamira. Sin ubicación, el respaldo es Tampico/Madero. */
@@ -5378,7 +5393,7 @@ function attachLongPressCreate() {
   container.__longPressAttached = true;
   function onEmptyTarget(t) {
     if (!t || !t.closest) return true;
-    return !t.closest('.map-pin, .poi-marker, .map-card, .mapboxgl-ctrl, .mapboxgl-popup, button, a, input, select, textarea');
+    return !t.closest('.map-pin, .cluster-pin, .cluster-list, .poi-marker, .map-card, .mapboxgl-ctrl, .mapboxgl-popup, button, a, input, select, textarea');
   }
   function cancel() {
     if (longPressTimer) { clearTimeout(longPressTimer); longPressTimer = null; }
@@ -7176,7 +7191,7 @@ function renderMapCards() {
   mapCards = {};
   var zoom = MIN_CARD_ZOOM;
   try { zoom = map.getZoom(); } catch (e) { zoom = MIN_CARD_ZOOM; }
-  if (zoom < MIN_CARD_ZOOM) return; /* Alejado: sin tarjetas (0.0.17). */
+  if (zoom < MIN_CARD_ZOOM) { positionMapCards(); return; } /* Alejado: sin tarjetas (0.0.17); 0.15.16: el agrupamiento de pines sí se actualiza. */
   missions.forEach(function (m) {
     /* 0.4.0: las ocultas no tienen tarjeta. 0.5.0: tampoco las de una
        categoría oculta. 0.15.10: las programadas a más de 2 días SÍ
@@ -7308,11 +7323,263 @@ function cardPriorityCompare(a, b) {
   return a.m.id < b.m.id ? -1 : (a.m.id > b.m.id ? 1 : 0);
 }
 
+/* ---------------- Pin con número y lista (0.15.16) ----------------
+   Misiones cuyos pines caen a menos de CLUSTER_PIN_PX en pantalla se
+   agrupan en un solo pin con el conteo; tocarlo abre la lista del
+   grupo y tocar una misión la selecciona y abre su tarjeta completa
+   con prioridad máxima, igual que tocar un pin. Sin agrupar, la
+   segunda misión quedaba colapsada a pin exactamente debajo del otro
+   pin: invisible e intocable (reporte de Alex, Altama/Cinépolis). */
+var clusterPins = {}; /* firma del grupo (ids ordenados) -> elemento .cluster-pin */
+var clusterGroups = []; /* grupos vigentes [{sig, ids, x, y}] del último reposicionado */
+var clusterPrevOf = {}; /* id de misión -> firma de su grupo en el pase anterior (histéresis) */
+var clusterListEl = null; /* Hoja con la lista del grupo abierto, o null */
+var openClusterSig = null; /* Firma del grupo cuya lista está abierta, o null */
+var clusterOutsideHandler = null; /* pointerdown que cierra la lista al tocar fuera */
+
+function markerElement(id) {
+  var mk = markers[id];
+  if (!mk) return null;
+  return mk.getElement ? mk.getElement() : mk.el;
+}
+
+/* Calcula los grupos por espacio en pantalla, oculta los pines de los
+   miembros, dibuja/actualiza los pines con número y devuelve
+   { grouped: {id:true}, rects: [...] } para que positionMapCards
+   suprima tarjetas/etiquetas de miembros (salvo la seleccionada) y
+   trate cada pin de grupo como un elemento más de la anti-colisión.
+   Corre en cada reposicionado (move/zoom/rotate/resize), a cualquier
+   zoom: el problema existe también con solo pines (<12). */
+function computeMissionClusters() {
+  var layer = $('map-cards');
+  var result = { grouped: {}, rects: [] };
+  if (!layer || !map) return result;
+  var candidates = [];
+  Object.keys(markers).forEach(function (id) {
+    try {
+      var m = getMission(id);
+      if (!m || m.hidden || m.completed || m.lat == null || m.lng == null) return;
+      if (isCategoryHidden(m.type)) return;
+      if (filter !== 'todas' && m.type !== filter) return;
+      if (!pinOnScreen(m.lng, m.lat)) return;
+      var p = map.project([m.lng, m.lat]);
+      candidates.push({ id: id, m: m, x: p.x, y: p.y });
+    } catch (e) { /* Una misión con problema no aborta el agrupamiento. */ }
+  });
+  /* Orden estable por prioridad (la misma de las tarjetas): la semilla
+     de cada grupo es su misión prioritaria y el orden no baila. */
+  candidates.sort(cardPriorityCompare);
+  var assigned = {};
+  var groups = [];
+  candidates.forEach(function (seed) {
+    if (assigned[seed.id]) return;
+    var members = [seed];
+    var cx = seed.x, cy = seed.y;
+    candidates.forEach(function (c) {
+      if (c === seed || assigned[c.id]) return;
+      /* Histéresis: quien ya estaba en el grupo de la semilla en el
+         pase anterior se queda hasta CLUSTER_PIN_PX + 10; quien no,
+         entra solo a menos de CLUSTER_PIN_PX del centroide. */
+      var prevSig = clusterPrevOf[seed.id];
+      var radius = (prevSig && clusterPrevOf[c.id] === prevSig)
+        ? CLUSTER_PIN_PX + CLUSTER_HYSTERESIS_PX : CLUSTER_PIN_PX;
+      var dx = c.x - cx, dy = c.y - cy;
+      if (dx * dx + dy * dy < radius * radius) {
+        members.push(c);
+        cx = members.reduce(function (s, mm) { return s + mm.x; }, 0) / members.length;
+        cy = members.reduce(function (s, mm) { return s + mm.y; }, 0) / members.length;
+      }
+    });
+    members.forEach(function (mm) { assigned[mm.id] = true; });
+    if (members.length >= 2) {
+      groups.push({
+        sig: members.map(function (mm) { return mm.id; }).sort().join('|'),
+        ids: members.map(function (mm) { return mm.id; }),
+        x: cx, y: cy
+      });
+    }
+  });
+  /* Pines individuales: ocultos si su misión está agrupada, visibles
+     si no (también restaura los que salieron de la pantalla o del
+     grupo en este pase). */
+  var nextPrevOf = {};
+  groups.forEach(function (g) {
+    g.ids.forEach(function (id) { result.grouped[id] = true; nextPrevOf[id] = g.sig; });
+  });
+  Object.keys(markers).forEach(function (id) {
+    var el = markerElement(id);
+    if (el) el.style.display = result.grouped[id] ? 'none' : '';
+  });
+  clusterPrevOf = nextPrevOf;
+  /* Pines con número: reutilizar elementos por firma, quitar los que
+     ya no existen, crear los nuevos. */
+  var liveSigs = {};
+  groups.forEach(function (g) {
+    liveSigs[g.sig] = true;
+    var el = clusterPins[g.sig];
+    if (!el) {
+      el = document.createElement('div');
+      el.className = 'cluster-pin';
+      el.setAttribute('role', 'button');
+      el.addEventListener('click', function () { toggleClusterList(el._clusterSig); });
+      layer.appendChild(el);
+      clusterPins[g.sig] = el;
+    }
+    el._clusterSig = g.sig;
+    el._clusterIds = g.ids.slice();
+    var label = String(g.ids.length);
+    if (el.textContent !== label) el.textContent = label;
+    el.title = g.ids.length + ' misiones aquí';
+    el.style.left = g.x + 'px';
+    el.style.top = g.y + 'px';
+    el.classList.toggle('cluster-open', openClusterSig === g.sig);
+    result.rects.push({
+      left: g.x - CLUSTER_PIN_SIZE / 2, right: g.x + CLUSTER_PIN_SIZE / 2,
+      top: g.y - CLUSTER_PIN_SIZE / 2, bottom: g.y + CLUSTER_PIN_SIZE / 2
+    });
+  });
+  Object.keys(clusterPins).forEach(function (sig) {
+    if (!liveSigs[sig]) {
+      var el = clusterPins[sig];
+      if (el && el.parentNode) el.parentNode.removeChild(el);
+      delete clusterPins[sig];
+    }
+  });
+  clusterGroups = groups;
+  /* Si la lista abierta ya no corresponde a un grupo vigente (zoom
+     que desagrupó, misión completada/borrada), se cierra sola. */
+  if (openClusterSig && !liveSigs[openClusterSig]) closeClusterList();
+  return result;
+}
+
+function toggleClusterList(sig) {
+  if (openClusterSig === sig) { closeClusterList(); return; }
+  openClusterList(sig);
+}
+
+function openClusterList(sig) {
+  var group = null;
+  clusterGroups.forEach(function (g) { if (g.sig === sig) group = g; });
+  if (!group) return;
+  closeClusterList();
+  var members = group.ids.map(function (id) { return getMission(id); })
+    .filter(function (m) { return !!m; })
+    .map(function (m) { return { m: m }; })
+    .sort(cardPriorityCompare)
+    .map(function (c) { return c.m; });
+  if (!members.length) return;
+  var sheet = document.createElement('section');
+  sheet.className = 'cluster-list';
+  sheet.id = 'cluster-list';
+  var head = document.createElement('h4');
+  head.textContent = members.length + ' MISIONES AQUÍ';
+  sheet.appendChild(head);
+  members.forEach(function (m) {
+    var sched = missionScheduleState(m);
+    var blocked = (sched === 'soon' || sched === 'far');
+    var item = document.createElement('button');
+    item.type = 'button';
+    item.className = 'cluster-item' + (blocked ? ' scheduled-soon' : '');
+    var icon = document.createElement('span');
+    icon.className = 'cluster-item-icon';
+    icon.style.background = blocked ? '#3d3d3d' : categoryColor(m.type);
+    icon.innerHTML = categoryIcon(m.type);
+    var body = document.createElement('span');
+    body.className = 'cluster-item-body';
+    var title = document.createElement('span');
+    title.className = 'cluster-item-title';
+    title.textContent = m.title;
+    body.appendChild(title);
+    var place = document.createElement('span');
+    place.className = 'cluster-item-place';
+    place.textContent = (m.place || m.desc || 'Sin lugar').trim();
+    body.appendChild(place);
+    var meta = document.createElement('span');
+    meta.className = 'cluster-item-meta';
+    if (blocked) {
+      var blockedEl = document.createElement('span');
+      blockedEl.className = 'map-card-blocked';
+      blockedEl.textContent = 'BLOQUEADA HASTA EL ' + missionDueLabel(m);
+      meta.appendChild(blockedEl);
+    } else {
+      if (isNewMission(m)) {
+        var tag = document.createElement('span');
+        tag.className = 'map-card-new';
+        tag.textContent = 'NEW QUEST';
+        meta.appendChild(tag);
+      }
+      if (m.dueTime) {
+        var tm = document.createElement('span');
+        tm.className = 'map-card-time';
+        tm.textContent = m.dueTime;
+        meta.appendChild(tm);
+      }
+      var dist = missionDistanceText(m);
+      if (dist) {
+        var d = document.createElement('span');
+        d.className = 'map-card-dist';
+        d.textContent = dist;
+        meta.appendChild(d);
+      }
+    }
+    if (meta.childNodes.length) body.appendChild(meta);
+    var xp = document.createElement('span');
+    xp.className = 'cluster-item-xp';
+    xp.textContent = '+' + displayXp(m) + ' XP';
+    item.appendChild(icon);
+    item.appendChild(body);
+    item.appendChild(xp);
+    item.addEventListener('click', function () {
+      /* Igual que tocar un pin: selecciona, su tarjeta completa se
+         abre con prioridad máxima y la ficha popup se abre igual. */
+      closeClusterList();
+      selectedId = m.id;
+      renderMapCards();
+      openMissionPopup(m);
+    });
+    sheet.appendChild(item);
+  });
+  document.body.appendChild(sheet);
+  clusterListEl = sheet;
+  openClusterSig = sig;
+  var pin = clusterPins[sig];
+  if (pin) pin.classList.add('cluster-open');
+  /* Tocar fuera cierra la lista (mismo patrón que PIN COLOCADO); el
+     pin de grupo se excluye porque su click alterna abrir/cerrar. */
+  clusterOutsideHandler = function (e) {
+    if (clusterListEl && clusterListEl.contains(e.target)) return;
+    if (e.target && e.target.closest && e.target.closest('.cluster-pin')) return;
+    closeClusterList();
+  };
+  document.addEventListener('pointerdown', clusterOutsideHandler, true);
+  refreshOverlayState();
+}
+
+function closeClusterList() {
+  if (clusterOutsideHandler) {
+    document.removeEventListener('pointerdown', clusterOutsideHandler, true);
+    clusterOutsideHandler = null;
+  }
+  if (clusterListEl && clusterListEl.parentNode) clusterListEl.parentNode.removeChild(clusterListEl);
+  clusterListEl = null;
+  if (openClusterSig && clusterPins[openClusterSig]) {
+    clusterPins[openClusterSig].classList.remove('cluster-open');
+  }
+  openClusterSig = null;
+  refreshOverlayState();
+}
+
 function positionMapCards() {
   var layer = $('map-cards');
   if (!layer || !map) return;
   var zoom = MIN_CARD_ZOOM;
   try { zoom = map.getZoom(); } catch (e) { zoom = MIN_CARD_ZOOM; }
+  /* 0.15.16: primero el agrupamiento por pantalla (a cualquier zoom:
+     el pin tapado existe también con solo pines). Los miembros de un
+     grupo no muestran tarjeta ni etiqueta, salvo la seleccionada; el
+     pin con número participa en la anti-colisión como un elemento
+     más (sus rects siembran placedRects). */
+  var clusters = computeMissionClusters();
   /* Primera pasada (0.15.5: cada tarjeta en su propio try/catch, una
      que falla no aborta a las demás): candidatas a la vista con su
      posición en pantalla; el resto se oculta como siempre. */
@@ -7333,6 +7600,10 @@ function positionMapCards() {
          (pinOnScreen), no por los límites: en vista inclinada los límites
          se inflan y la tarjeta se quedaba pegada. */
       if (zoom < MIN_CARD_ZOOM || !pinOnScreen(m.lng, m.lat)) { el.style.display = 'none'; delete cardLevelState[id]; return; }
+      /* 0.15.16: miembro de un grupo: sin tarjeta ni etiqueta (lo
+         representa el pin con número), salvo la seleccionada, cuya
+         tarjeta completa se muestra como hoy. */
+      if (clusters.grouped[id] && id !== selectedId) { el.style.display = 'none'; cardLevelState[id] = 'pin'; return; }
       var p = map.project([m.lng, m.lat]);
       candidates.push({ id: id, el: el, m: m, x: p.x, top: p.y - 14 });
     } catch (e) {
@@ -7353,7 +7624,7 @@ function positionMapCards() {
      estaba colapsada necesita hueco claro antes de expandirse, para
      que mover el mapa levemente no haga parpadear tarjetas. */
   candidates.sort(cardPriorityCompare);
-  var placedRects = [];
+  var placedRects = clusters.rects.slice(); /* 0.15.16: los pines de grupo ya ocupan su sitio. */
   candidates.forEach(function (c) {
     try {
       var desired = (c.id === selectedId || zoom >= FULL_CARD_ZOOM) ? 'full' : 'chip';
@@ -7416,12 +7687,13 @@ function refreshOverlayState() {
   var mapShown = isWideLayout() || currentView === 'mapa';
   var open = !$('mission-form-wrap').hidden ||
     !$('mission-panel').hidden ||
-    (mapShown && (!!currentPopup || !!homeCard || !!pinPlacedCard || !!placeCard || !!eventCard));
+    (mapShown && (!!currentPopup || !!homeCard || !!pinPlacedCard || !!placeCard || !!eventCard || !!clusterListEl));
   app.classList.toggle('overlay-open', open);
 }
 
 function closeMissionPopup() {
   if (currentPopup) { currentPopup.remove(); currentPopup = null; }
+  closeClusterList(); /* 0.15.16: la lista del grupo también se cierra aquí. */
   closeHomeCard();
   closePlaceCard(); /* 0.15.2: la ficha de lugar/encargo también se cierra aquí. */
   closeEventCard(); /* 0.15.4: la tarjeta de evento también se cierra aquí. */

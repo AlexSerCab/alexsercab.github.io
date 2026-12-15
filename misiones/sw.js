@@ -5,7 +5,7 @@
 
 'use strict';
 
-var CACHE_NAME = 'misiones-v0.15.15'; /* 0.15.15 (14 dic 2026): sin zoom de página en Safari (touch-action + gesturestart + viewport) y tarjetas sin encimes: anti-colisión con niveles por zoom (pin / etiqueta corta / tarjeta completa). */
+var CACHE_NAME = 'misiones-v0.15.16'; /* 0.15.16 (14 dic 2026): misiones en el mismo lugar se agrupan por espacio en pantalla (<44 px) en un pin con número y lista al tocar; antes la segunda quedaba tapada bajo el otro pin. */
 var APP_SHELL = [
   './',
   './index.html',

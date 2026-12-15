@@ -3282,3 +3282,128 @@ button { cursor: pointer; }
     padding-bottom: calc(88px + env(safe-area-inset-bottom, 0px));
   }
 }
+
+/* Pin de grupo y lista (0.15.16): misiones cuyos pines caen a menos
+   de 44 px en pantalla se agrupan en un solo pin rosa con el número
+   (Alex eligió pin+lista sobre el abanico); tocarlo abre la lista
+   del grupo. Mismo lenguaje visual que las tarjetas: fondo oscuro,
+   rosa sólido #ff2d78 sin degradados, iconos de línea. */
+.cluster-pin {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  background: var(--vice-pink);
+  border: 2.5px solid #fff;
+  box-shadow: 0 2px 12px rgba(0, 0, 0, 0.7);
+  color: #fff;
+  font-size: 19px;
+  font-weight: 800;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  pointer-events: auto;
+  touch-action: none; /* El gesto es de la app, nunca zoom de página. */
+  z-index: 2;
+}
+.cluster-pin.cluster-open {
+  background: #fff;
+  color: var(--vice-pink);
+  border-color: var(--vice-pink);
+}
+.cluster-list {
+  position: fixed;
+  left: 10px;
+  right: 10px;
+  bottom: calc(92px + env(safe-area-inset-bottom, 0px));
+  z-index: 950;
+  max-height: 50dvh;
+  overflow-y: auto;
+  background: rgba(11, 8, 18, 0.96);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 10px;
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.65);
+  touch-action: pan-y; /* Scroll de la lista sin zoom de página. */
+}
+.cluster-list h4 {
+  margin: 0 0 8px;
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  color: var(--muted);
+  font-weight: 700;
+}
+.cluster-item {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  padding: 8px;
+  margin-bottom: 6px;
+  border: 0;
+  border-radius: 10px;
+  background: #1d1d29;
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+  touch-action: pan-y;
+}
+.cluster-item:last-child { margin-bottom: 0; }
+.cluster-item.scheduled-soon { opacity: 0.75; }
+.cluster-item-icon {
+  flex-shrink: 0;
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #fff;
+}
+.cluster-item-icon svg { width: 17px; height: 17px; display: block; }
+.cluster-item-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.cluster-item-title {
+  font-family: "Anton", "Arial Black", "Helvetica Neue", Arial, sans-serif;
+  font-size: 13px;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  line-height: 1.15;
+  overflow-wrap: break-word;
+}
+.cluster-item-place {
+  font-size: 11px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.cluster-item-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 2px;
+}
+.cluster-item-xp {
+  margin-left: auto;
+  color: var(--xp);
+  font-size: 12px;
+  font-weight: 900;
+  white-space: nowrap;
+}
+@media (min-width: 768px) {
+  .cluster-list {
+    left: 100px;
+    right: auto;
+    width: 340px;
+    bottom: 24px;
+  }
+}
